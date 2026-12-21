@@ -215,7 +215,7 @@ public final class Terminal: @unchecked Sendable {
     public func scrollViewportDelta(_ rows: Int64) {
         var behavior = GhosttyTerminalScrollViewport()
         behavior.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA
-        behavior.value.delta = rows
+        behavior.value.delta = Int(rows)
         _ = ghostty_terminal_scroll_viewport(handle, behavior)
     }
 

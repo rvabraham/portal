@@ -57,7 +57,7 @@ public final class KeyEncoder: @unchecked Sendable {
 
         let encodeCall: () -> GhosttyResult = {
             buf.withUnsafeMutableBufferPointer { dst in
-                ghostty_key_encoder_encode(encoder, event, dst.baseAddress, dst.count, &written)
+                ghostty_key_encoder_encode(self.encoder, event, dst.baseAddress, dst.count, &written)
             }
         }
 
