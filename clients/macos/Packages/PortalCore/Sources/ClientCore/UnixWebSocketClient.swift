@@ -201,7 +201,7 @@ public final class NIOWebSocketConnection: @unchecked Sendable {
             UInt8.random(in: 0...255),
             UInt8.random(in: 0...255),
             UInt8.random(in: 0...255),
-        ])
+        ])!
     }
 }
 
@@ -268,7 +268,7 @@ private final class WebSocketInboundHandler: ChannelInboundHandler, @unchecked S
 
         switch frame.opcode {
         case .ping:
-            var copy = frame.unmaskedData
+            let copy = frame.unmaskedData
             let pong = WebSocketFrame(fin: true, opcode: .pong, maskKey: nil, data: copy)
             context.writeAndFlush(wrapOutboundOut(pong), promise: nil)
             return

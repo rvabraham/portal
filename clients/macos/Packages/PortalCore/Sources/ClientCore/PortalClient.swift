@@ -66,7 +66,7 @@ public struct InputPart: Encodable, Sendable {
     public static func key(_ value: String) -> InputPart { InputPart(text: nil, paste: nil, key: value) }
 }
 
-public struct LayoutSpec: Encodable, Sendable {
+public final class LayoutSpec: Encodable, Sendable {
     public struct BlockSpec: Encodable, Sendable {
         public let flavor: String
         public let label: String?
@@ -94,6 +94,11 @@ public struct LayoutSpec: Encodable, Sendable {
     public let block: BlockSpec?
     public let split: SplitSpec?
 
+    public init(block: BlockSpec? = nil, split: SplitSpec? = nil) {
+        self.block = block
+        self.split = split
+    }
+
     public static func terminal(label: String? = nil) -> LayoutSpec {
         LayoutSpec(block: BlockSpec(flavor: PortalProtocol.flavorTerminalShell, label: label), split: nil)
     }
@@ -106,6 +111,10 @@ public struct LayoutSpec: Encodable, Sendable {
     ) -> LayoutSpec {
         LayoutSpec(block: nil, split: SplitSpec(direction: direction, ratio: ratio, before: before, after: after))
     }
+}
+
+private struct ControlResponseWrapper<T: Decodable>: Decodable {
+    let payload: T?
 }
 
 public struct InitialWindowSpec: Encodable, Sendable {
@@ -214,7 +223,7 @@ public actor PortalClient {
 
         let controlEndpoint = endpoint.withPath(PortalProtocol.controlPath)
         let conn = try await NIOWebSocketConnection.connect(
-            to: controlEndpoint,
+            endpoint: controlEndpoint,
             subprotocol: PortalProtocol.subprotocolControl,
             eventLoopGroup: eventLoopGroup
         )
@@ -308,7 +317,7 @@ public actor PortalClient {
                 case .binary:
                     // Control channel carries text JSON only.
                     break
-                case .close:
+                case .closed:
                     await self.handleConnectionLost()
                     return
                 }
@@ -398,15 +407,12 @@ public actor PortalClient {
                 do {
                     try await conn.sendText(text)
                 } catch {
-                    await self.failPending(id: id, error: error)
+                    self.failPending(id: id, error: error)
                 }
             }
         }
 
-        struct ResponseWrapper<T: Decodable>: Decodable {
-            let payload: T?
-        }
-        let decoded = try JSONDecoder().decode(ResponseWrapper<Result>.self, from: rawResponse)
+        let decoded = try JSONDecoder().decode(ControlResponseWrapper<Result>.self, from: rawResponse)
         guard let result = decoded.payload else {
             throw PortalClientError.invalidResponse("missing payload for \(method)")
         }
@@ -428,7 +434,7 @@ public actor PortalClient {
                 do {
                     try await conn.sendText(text)
                 } catch {
-                    await self.failPending(id: id, error: error)
+                    self.failPending(id: id, error: error)
                 }
             }
         }
@@ -737,7 +743,7 @@ public actor TerminalDataStream {
 
     public func connect(ticket: DataToken) async throws {
         let conn = try await NIOWebSocketConnection.connect(
-            to: endpoint,
+            endpoint: endpoint,
             subprotocol: subprotocol,
             eventLoopGroup: eventLoopGroup
         )
@@ -750,7 +756,7 @@ public actor TerminalDataStream {
             throw PortalClientError.invalidTicket("no resume token available")
         }
         let conn = try await NIOWebSocketConnection.connect(
-            to: endpoint,
+            endpoint: endpoint,
             subprotocol: subprotocol,
             eventLoopGroup: eventLoopGroup
         )
@@ -795,7 +801,7 @@ public actor TerminalDataStream {
                     await self.handleBinaryFrame(data)
                 case .text(let text):
                     await self.handleBinaryFrame(Data(text.utf8))
-                case .close:
+                case .closed:
                     await self.handleDisconnect()
                     return
                 }

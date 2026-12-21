@@ -336,8 +336,8 @@ public final class MetalTerminalRenderer {
                 }
             }
 
-            // Cursor + optional trail effect.
-            if pane.frame.cursor.visible && pane.frame.cursor.visibleInViewport {
+            // Cursor + optional trail effect (suppressed under active IME pre-edit).
+            if pane.preedit == nil && pane.frame.cursor.visible && pane.frame.cursor.visibleInViewport {
                 let curX = originX + Float(pane.frame.cursor.x) * cw
                 let curY = originY + Float(pane.frame.cursor.y) * ch
                 let curColor = PortalTheme.rgba(pane.frame.cursorColor, alpha: pane.isActive ? 0.92 : 0.45)

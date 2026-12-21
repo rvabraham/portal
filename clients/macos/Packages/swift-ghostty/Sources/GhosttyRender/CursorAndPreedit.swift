@@ -105,10 +105,17 @@ public struct PreeditPlan: Equatable, Sendable {
     public let segments: [Segment]
     public let caretOffset: Int
 
+    private static func displayWidth(of text: String) -> Int {
+        text.reduce(0) { sum, ch in
+            let isWide = ch.unicodeScalars.first.map { $0.value >= 0x1100 && ($0.value <= 0x115F || $0.value >= 0x2E80) } ?? false
+            return sum + (isWide ? 2 : 1)
+        }
+    }
+
     public init(anchorCol: Int, anchorRow: Int, text: String, selectedRange: NSRange? = nil) {
         self.anchorCol = anchorCol
         self.anchorRow = anchorRow
-        self.caretOffset = selectedRange.map { NSMaxRange($0) } ?? text.count
+        self.caretOffset = selectedRange.map { NSMaxRange($0) } ?? Self.displayWidth(of: text)
         if let selectedRange, selectedRange.length > 0,
            let range = Range(selectedRange, in: text) {
             var segs: [Segment] = []
@@ -117,17 +124,20 @@ public struct PreeditPlan: Equatable, Sendable {
             let after = String(text[range.upperBound...])
             var col = 0
             if !before.isEmpty {
-                segs.append(Segment(text: before, colOffset: col, widthCells: before.count, isSelected: false))
-                col += before.count
+                let w = Self.displayWidth(of: before)
+                segs.append(Segment(text: before, colOffset: col, widthCells: w, isSelected: false))
+                col += w
             }
-            segs.append(Segment(text: active, colOffset: col, widthCells: active.count, isSelected: true))
-            col += active.count
+            let activeW = Self.displayWidth(of: active)
+            segs.append(Segment(text: active, colOffset: col, widthCells: activeW, isSelected: true))
+            col += activeW
             if !after.isEmpty {
-                segs.append(Segment(text: after, colOffset: col, widthCells: after.count, isSelected: false))
+                let w = Self.displayWidth(of: after)
+                segs.append(Segment(text: after, colOffset: col, widthCells: w, isSelected: false))
             }
             self.segments = segs
         } else {
-            self.segments = [Segment(text: text, colOffset: 0, widthCells: text.count, isSelected: false)]
+            self.segments = [Segment(text: text, colOffset: 0, widthCells: Self.displayWidth(of: text), isSelected: false)]
         }
     }
 }

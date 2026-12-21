@@ -110,7 +110,7 @@ final class ClientCoreTests: XCTestCase {
         }
         XCTAssertTrue(ready, "Go portal server socket did not appear at \(socketPath)")
 
-        let client = PortalClient(endpoint: .unixSocket(path: socketPath))
+        let client = PortalClient(endpoint: .unix(socketPath: socketPath))
         let welcome = try await client.connect(autoReconnect: false)
         XCTAssertEqual(welcome.protocol, PortalProtocol.subprotocolControl)
         XCTAssertEqual(welcome.api_server_revision, PortalProtocol.apiRevision)

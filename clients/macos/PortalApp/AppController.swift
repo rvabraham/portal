@@ -68,7 +68,7 @@ public final class AppController {
         let endpoint: WebSocketEndpoint
         switch config.kind {
         case .localUnix:
-            endpoint = .unixSocket(path: config.socketPath ?? HostConfiguration.defaultLocalSocketPath())
+            endpoint = .unix(socketPath: config.socketPath ?? HostConfiguration.defaultLocalSocketPath())
         case .ssh:
             // SSH direct-tcpip forwarding attaches to localhost forwarded endpoint.
             endpoint = .tcp(host: "127.0.0.1", port: config.sshPort)
