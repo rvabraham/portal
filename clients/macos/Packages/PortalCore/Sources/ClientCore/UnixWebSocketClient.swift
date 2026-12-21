@@ -105,7 +105,6 @@ public final class NIOWebSocketConnection: @unchecked Sendable {
             path: endpoint.requestURI,
             host: endpoint.hostHeader,
             subprotocol: subprotocol,
-            wsKey: wsKey,
             upgradePromise: upgradePromise
         )
 
@@ -212,24 +211,20 @@ private final class HTTPUpgradeRequestHandler: ChannelInboundHandler, RemovableC
     private let path: String
     private let host: String
     private let subprotocol: String
-    private let wsKey: String
     private let upgradePromise: EventLoopPromise<String?>
 
-    init(path: String, host: String, subprotocol: String, wsKey: String, upgradePromise: EventLoopPromise<String?>) {
+    init(path: String, host: String, subprotocol: String, upgradePromise: EventLoopPromise<String?>) {
         self.path = path
         self.host = host
         self.subprotocol = subprotocol
-        self.wsKey = wsKey
         self.upgradePromise = upgradePromise
     }
 
     func channelActive(context: ChannelHandlerContext) {
+        // NIOHTTPClientUpgradeHandler + NIOWebSocketClientUpgrader add Connection,
+        // Upgrade, Sec-WebSocket-Key, and Sec-WebSocket-Version automatically.
         var headers = HTTPHeaders()
         headers.add(name: "Host", value: host)
-        headers.add(name: "Upgrade", value: "websocket")
-        headers.add(name: "Connection", value: "Upgrade")
-        headers.add(name: "Sec-WebSocket-Key", value: wsKey)
-        headers.add(name: "Sec-WebSocket-Version", value: "13")
         headers.add(name: "Sec-WebSocket-Protocol", value: subprotocol)
 
         let head = HTTPRequestHead(version: .http1_1, method: .GET, uri: path, headers: headers)
