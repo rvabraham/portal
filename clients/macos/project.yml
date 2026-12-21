@@ -1,0 +1,55 @@
+name: Portal
+options:
+  bundleIdPrefix: dev.portal
+  deploymentTarget:
+    macOS: "15.0"
+  xcodeVersion: "16.0"
+  generateEmptyDirectories: true
+
+packages:
+  swift-ghostty:
+    path: Packages/swift-ghostty
+  PortalCore:
+    path: Packages/PortalCore
+
+targets:
+  Portal:
+    type: application
+    platform: macOS
+    deploymentTarget: "15.0"
+    sources:
+      - path: PortalApp
+        excludes:
+          - Info.plist
+    settings:
+      base:
+        PRODUCT_NAME: Portal
+        PRODUCT_BUNDLE_IDENTIFIER: dev.portal.app
+        INFOPLIST_FILE: PortalApp/Info.plist
+        SWIFT_VERSION: "6.0"
+        SWIFT_STRICT_CONCURRENCY: complete
+        MACOSX_DEPLOYMENT_TARGET: "15.0"
+        CODE_SIGNING_ALLOWED: "NO"
+        CODE_SIGNING_REQUIRED: "NO"
+        CODE_SIGN_IDENTITY: ""
+        ENABLE_HARDENED_RUNTIME: "NO"
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        DEAD_CODE_STRIPPING: "YES"
+        COMBINE_HIDPI_IMAGES: "YES"
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/../Frameworks"
+    dependencies:
+      - package: swift-ghostty
+        product: GhosttyVT
+      - package: swift-ghostty
+        product: GhosttyRender
+      - package: swift-ghostty
+        product: GhosttyTerminal
+      - package: PortalCore
+        product: ClientCore
+      - package: PortalCore
+        product: SplitEngine
+      - package: PortalCore
+        product: Sync
+      - package: PortalCore
+        product: Keymap

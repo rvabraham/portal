@@ -1,0 +1,156 @@
+name: macOS App (Portal.app)
+
+on:
+  pull_request:
+    paths:
+      - "clients/macos/**"
+      - ".github/workflows/macos-app.yml"
+      - "third_party/libghostty-vt/**"
+      - "scripts/**"
+  push:
+    branches: [main, m1-foundation]
+    paths:
+      - "clients/macos/**"
+      - ".github/workflows/macos-app.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos-app:
+    name: Portal.app (arm64) build, XCTest & Metal golden renders
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Cache libghostty-vt & Zig
+        uses: actions/cache@v4
+        with:
+          path: |
+            third_party/libghostty-vt/build/darwin_arm64
+            ~/.cache/portal/toolchains
+            ~/.cache/portal/downloads
+          key: vt-darwin-arm64-${{ hashFiles('third_party/libghostty-vt/VERSION', 'third_party/libghostty-vt/SHA256SUMS', 'third_party/libghostty-vt/build.sh') }}
+
+      - name: Ensure pkg-config and xcodegen are available
+        run: |
+          command -v pkg-config >/dev/null || brew install pkg-config
+          command -v xcodegen >/dev/null || brew install xcodegen
+
+      - name: Bootstrap libghostty-vt (1.1.0, darwin_arm64)
+        run: ./scripts/bootstrap-macos.sh
+
+      - name: Build Go portal server helper
+        run: ./scripts/build.sh
+
+      - name: Export Go server libghostty-vt ABI JSON
+        env:
+          PKG_CONFIG_PATH: ${{ github.workspace }}/third_party/libghostty-vt/build/darwin_arm64/lib/pkgconfig
+          CGO_ENABLED: "1"
+        run: |
+          TMP_MAIN="${{ github.workspace }}/.tmp_dump_abi.go"
+          trap 'rm -f "$TMP_MAIN"' EXIT
+          cat > "$TMP_MAIN" << 'EOF'
+          //go:build ignore
+
+          package main
+
+          import (
+              "fmt"
+              "go.mitchellh.com/libghostty"
+          )
+
+          func main() {
+              fmt.Print(libghostty.TypeJSON())
+          }
+          EOF
+          go run "$TMP_MAIN" > "$RUNNER_TEMP/server-libghostty-vt-abi.json"
+          ls -lh "$RUNNER_TEMP/server-libghostty-vt-abi.json"
+
+      - name: Stage static CGhosttyVT XCFramework
+        run: |
+          chmod +x clients/macos/scripts/build-xcframework.sh
+          ./clients/macos/scripts/build-xcframework.sh arm64
+
+      - name: Cache SwiftPM dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            clients/macos/Packages/PortalCore/.build
+            clients/macos/Packages/swift-ghostty/.build
+          key: spm-macos15-${{ hashFiles('clients/macos/Packages/*/Package.swift') }}
+          restore-keys: |
+            spm-macos15-
+
+      - name: Run swift-ghostty tests (ABI parity + offscreen Metal renders)
+        env:
+          PORTAL_SERVER_ABI_JSON: ${{ runner.temp }}/server-libghostty-vt-abi.json
+          PORTAL_RENDER_OUTPUT_DIR: ${{ runner.temp }}/portal-render-pngs
+        run: |
+          mkdir -p "$PORTAL_RENDER_OUTPUT_DIR"
+          cd clients/macos/Packages/swift-ghostty
+          swift test -v
+          ls -lh "$PORTAL_RENDER_OUTPUT_DIR"
+
+      - name: Upload offscreen Metal rendered PNGs (1-day retention)
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: portal-macos-metal-renders
+          path: ${{ runner.temp }}/portal-render-pngs/*.png
+          retention-days: 1
+          if-no-files-found: warn
+
+      - name: Run PortalCore tests (SplitEngine, Keymap 133, live SwiftNIO-to-Go)
+        env:
+          PORTAL_SERVER_BIN: ${{ github.workspace }}/bin/portal
+        run: |
+          cd clients/macos/Packages/PortalCore
+          swift test -v
+
+      - name: Generate Xcode project and build unsigned Portal.app
+        run: |
+          cd clients/macos
+          xcodegen generate
+          xcodebuild \
+            -project Portal.xcodeproj \
+            -scheme Portal \
+            -configuration Release \
+            -destination 'platform=macOS,arch=arm64' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Stage bundled Go portal helper and verify Portal.app layout
+        run: |
+          APP="$RUNNER_TEMP/DerivedData/Build/Products/Release/Portal.app"
+          test -d "$APP"
+
+          HELPERS="$APP/Contents/Helpers/Versions"
+          mkdir -p "$HELPERS/1.0/PortalServer.app/Contents/MacOS"
+          cp "${{ github.workspace }}/bin/portal" "$HELPERS/1.0/PortalServer.app/Contents/MacOS/portal"
+          chmod +x "$HELPERS/1.0/PortalServer.app/Contents/MacOS/portal"
+          ln -sfn "1.0" "$HELPERS/Current"
+
+          echo "=== Portal.app Info.plist ==="
+          plutil -p "$APP/Contents/Info.plist"
+          plutil -extract CFBundleIdentifier raw "$APP/Contents/Info.plist" | grep -qx "dev.portal.app"
+          plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw "$APP/Contents/Info.plist" | grep -qx "portal"
+
+          echo "=== Portal.app bundle layout ==="
+          find "$APP/Contents" -maxdepth 6 | sort
+
+          echo "=== Linked libraries check (zero Go runtime in Portal binary) ==="
+          otool -L "$APP/Contents/MacOS/Portal"
+          ! otool -L "$APP/Contents/MacOS/Portal" | grep -qi "libgo"
+
+          echo "=== Bundled Go server helper smoke ==="
+          "$APP/Contents/Helpers/Versions/Current/PortalServer.app/Contents/MacOS/portal" version
