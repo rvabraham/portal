@@ -5,7 +5,7 @@ import GhosttyVT
 import GhosttyRender
 
 @MainActor
-public final class TerminalSurfaceView: NSView, NSTextInputClient {
+public final class TerminalSurfaceView: NSView, @preconcurrency NSTextInputClient {
     public let surface: TerminalSurface
     private var renderer: MetalTerminalRenderer?
     private let metalLayer = CAMetalLayer()
