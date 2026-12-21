@@ -1,5 +1,3 @@
-import ClientCore
-import Keymap
 import SwiftUI
 
 @main
@@ -48,21 +46,8 @@ struct PortalApp: App {
         }
 
         Settings {
-            Form {
-                Text("Portal \(PortalProtocol.clientVersion)")
-                    .font(.headline)
-                Text("Bundle ID: \(PortalProtocol.appBundleID)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Text("API Revision: \(PortalProtocol.apiRevision) (min \(PortalProtocol.apiMinRevision))")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Text("Default Keymap Entries: \(DefaultKeymap.entries.count)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(24)
-            .frame(width: 380)
+            PreferencesView(controller: controller)
+                .preferredColorScheme(.dark)
         }
     }
 }

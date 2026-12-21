@@ -1,8 +1,11 @@
+import Actions
 import ClientCore
+import Features
 import Keymap
 import SplitEngine
 import SwiftUI
 import Sync
+import UniformTypeIdentifiers
 
 struct MainWindowView: View {
     @Bindable var controller: AppController
@@ -17,7 +20,7 @@ struct MainWindowView: View {
             HStack(spacing: 0) {
                 if controller.store.sidebarVisible {
                     sidebarView
-                        .frame(width: 248)
+                        .frame(width: 256)
                         .background(bgSidebar)
                     Rectangle()
                         .fill(borderColor)
@@ -26,7 +29,7 @@ struct MainWindowView: View {
 
                 VStack(spacing: 0) {
                     topBarView
-                        .frame(height: 40)
+                        .frame(height: 42)
                         .background(bgSidebar.opacity(0.85))
                     Rectangle()
                         .fill(borderColor)
@@ -37,13 +40,43 @@ struct MainWindowView: View {
                         Rectangle().fill(borderColor).frame(height: 1)
                     }
 
+                    if controller.store.copyMode.isActive {
+                        copyModeBanner
+                        Rectangle().fill(borderColor).frame(height: 1)
+                    }
+
                     workspaceView
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(bgBase)
+                        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+                            for provider in providers {
+                                _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                                    if let url {
+                                        Task { @MainActor in
+                                            controller.handleDroppedFiles([url])
+                                        }
+                                    }
+                                }
+                            }
+                            return true
+                        }
                 }
             }
             .background(bgBase)
 
+            // Floating in-app notice toast
+            if let notice = controller.store.activity.notices.first {
+                VStack {
+                    HStack {
+                        Spacer()
+                        noticeToast(notice)
+                            .padding(16)
+                    }
+                    Spacer()
+                }
+            }
+
+            // Session Switcher (`cmd+k`)
             if controller.store.sessionPickerOpen {
                 overlayModal(title: "Switch Session", query: $controller.commandQuery) {
                     ForEach(controller.store.sortedSessions) { sess in
@@ -69,19 +102,72 @@ struct MainWindowView: View {
                 }
             }
 
-            if controller.store.commandPaletteOpen {
-                overlayModal(title: "Command Palette", query: $controller.commandQuery) {
-                    ForEach(DefaultKeymap.entries.prefix(24), id: \.id) { entry in
+            // Go to Anything (`cmd+p`)
+            if controller.store.goToAnythingOpen {
+                overlayModal(title: "Go to Anything", query: $controller.goToQuery) {
+                    let results = GoToAnythingEngine.filter(query: controller.goToQuery, items: controller.goToItems())
+                    ForEach(results) { item in
                         Button {
-                            controller.store.commandPaletteOpen = false
-                            controller.performAction(entry.action)
+                            controller.store.goToAnythingOpen = false
+                            if let aid = item.actionID {
+                                controller.performAction(aid)
+                            } else if let sid = item.sessionID {
+                                Task {
+                                    await controller.selectSession(hostID: item.hostID ?? "local", sessionID: sid)
+                                    if let bid = item.blockID { await controller.focusPane(blockID: bid) }
+                                }
+                            }
                         } label: {
                             HStack {
-                                Text(entry.summary.capitalized)
+                                Text(item.kind.rawValue.uppercased())
+                                    .font(.system(size: 9, weight: .bold, design: .monospaced))
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 2)
+                                    .background(accentBlue.opacity(0.2))
+                                    .clipShape(RoundedRectangle(cornerRadius: 3))
+                                VStack(alignment: .leading) {
+                                    Text(item.title).font(.system(size: 12, weight: .medium))
+                                    if !item.subtitle.isEmpty {
+                                        Text(item.subtitle).font(.caption2).foregroundStyle(.secondary)
+                                    }
+                                }
                                 Spacer()
-                                Text(entry.key)
-                                    .font(.system(.caption, design: .monospaced))
-                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.vertical, 4)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                } onDismiss: {
+                    controller.store.goToAnythingOpen = false
+                }
+            }
+
+            // Command Palette (`cmd+shift+p`) over all 238 actions
+            if controller.store.commandPaletteOpen {
+                overlayModal(title: "Command Palette (238 actions)", query: $controller.commandQuery) {
+                    let matches = controller.dispatcher.palette.search(controller.commandQuery, limit: 40)
+                    ForEach(matches) { match in
+                        Button {
+                            controller.store.commandPaletteOpen = false
+                            controller.performAction(match.action.id, source: .palette)
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(match.action.title)
+                                        .font(.system(size: 12, weight: .medium))
+                                    Text("\(match.action.group) · \(match.action.id)")
+                                        .font(.system(size: 10, design: .monospaced))
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if let sc = match.action.defaultShortcuts.first {
+                                    Text(sc)
+                                        .font(.system(.caption2, design: .monospaced))
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 2)
+                                        .background(Color.white.opacity(0.08))
+                                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                                }
                             }
                             .padding(.vertical, 4)
                         }
@@ -100,6 +186,12 @@ struct MainWindowView: View {
                 controller.showAddHostSheet = false
             }
         }
+        .sheet(isPresented: $controller.store.portForwardSheetOpen) {
+            PortForwardingSheet(controller: controller)
+        }
+        .sheet(isPresented: $controller.store.preferencesOpen) {
+            PreferencesView(controller: controller)
+        }
     }
 
     private var sidebarView: some View {
@@ -110,6 +202,12 @@ struct MainWindowView: View {
                     .foregroundStyle(.secondary)
                 Spacer()
                 Button {
+                    controller.store.activitySidebarMode.toggle()
+                } label: {
+                    Image(systemName: controller.store.activitySidebarMode ? "bell.badge.fill" : "bell")
+                }
+                .buttonStyle(.borderless)
+                Button {
                     Task { await controller.createSession() }
                 } label: {
                     Image(systemName: "plus")
@@ -118,6 +216,43 @@ struct MainWindowView: View {
             }
             .padding(.horizontal, 14)
             .padding(.top, 18)
+
+            // Activity Capsules section
+            let capsules = controller.store.activity.capsules()
+            if !capsules.isEmpty || controller.store.activitySidebarMode {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("ACTIVITY")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 14)
+                    if capsules.isEmpty {
+                        Text("All quiet")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                            .padding(.horizontal, 14)
+                    } else {
+                        ForEach(capsules.prefix(5)) { cap in
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(activityColor(cap.state))
+                                    .frame(width: 7, height: 7)
+                                Text(cap.label)
+                                    .font(.caption.weight(.medium))
+                                    .lineLimit(1)
+                                Spacer()
+                                Text(cap.blockedKind?.rawValue ?? cap.state.rawValue)
+                                    .font(.system(size: 9, design: .monospaced))
+                                    .foregroundStyle(activityColor(cap.state))
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(activityColor(cap.state).opacity(0.12))
+                            .clipShape(Capsule())
+                            .padding(.horizontal, 8)
+                        }
+                    }
+                }
+            }
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
@@ -179,21 +314,60 @@ struct MainWindowView: View {
                 }
             }
             Spacer()
+
+            HStack {
+                Button {
+                    controller.store.preferencesOpen = true
+                } label: {
+                    Label("Settings", systemImage: "gearshape")
+                        .font(.caption)
+                }
+                .buttonStyle(.borderless)
+                Spacer()
+                Text(controller.store.activeThemeID)
+                    .font(.system(size: 9, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 14)
+            .padding(.bottom, 12)
         }
     }
 
     private var topBarView: some View {
         HStack(spacing: 10) {
-            Button {
-                controller.performAction("client.sidebar.toggle")
-            } label: {
+            Button { controller.performAction("client.sidebar.toggle") } label: {
                 Image(systemName: "sidebar.left")
             }
             .buttonStyle(.borderless)
 
             Text(controller.store.activeSession?.label ?? "Portal")
                 .font(.system(size: 13, weight: .medium))
+
+            if controller.store.activity.dockBadgeCount > 0 {
+                Text("\(controller.store.activity.dockBadgeCount)")
+                    .font(.system(size: 10, weight: .bold))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.orange)
+                    .foregroundStyle(.black)
+                    .clipShape(Capsule())
+            }
+
             Spacer()
+
+            Button { controller.store.portForwardSheetOpen = true } label: {
+                Image(systemName: "point.3.connected.trianglepath.dotted")
+            }
+            .buttonStyle(.borderless)
+            .help("Port Forwarding")
+
+            Button { controller.store.audioControlsOpen.toggle() } label: {
+                Image(systemName: controller.store.audioStatus.microphoneEnabled ? "waveform.circle.fill" : "waveform")
+            }
+            .buttonStyle(.borderless)
+            .popover(isPresented: $controller.store.audioControlsOpen) {
+                AudioControlsView(controller: controller)
+            }
 
             Button { controller.performAction("pane.split.right") } label: {
                 Image(systemName: "rectangle.split.2x1")
@@ -207,6 +381,11 @@ struct MainWindowView: View {
                 Image(systemName: "arrow.up.left.and.arrow.down.right")
             }
             .buttonStyle(.borderless)
+            Button { controller.performAction("client.palette.toggle") } label: {
+                Image(systemName: "command")
+            }
+            .buttonStyle(.borderless)
+            .help("Command Palette (⌘⇧P)")
         }
         .padding(.horizontal, 14)
     }
@@ -214,15 +393,50 @@ struct MainWindowView: View {
     private var findBarView: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Find in terminal…", text: $controller.findQuery)
+            TextField("Find in terminal…", text: $controller.store.findBar.query)
                 .textFieldStyle(.plain)
-            Button { controller.performAction("client.find.close") } label: {
-                Image(systemName: "xmark")
+            Toggle("Aa", isOn: $controller.store.findBar.isCaseSensitive)
+                .toggleStyle(.button)
+                .font(.caption2)
+            Toggle(".*", isOn: $controller.store.findBar.isRegex)
+                .toggleStyle(.button)
+                .font(.caption2)
+            if !controller.store.findBar.statusLabel.isEmpty {
+                Text(controller.store.findBar.statusLabel)
+                    .font(.system(.caption2, design: .monospaced))
+                    .foregroundStyle(.secondary)
             }
-            .buttonStyle(.borderless)
+            Button { controller.performAction("client.find.previous") } label: { Image(systemName: "chevron.up") }
+                .buttonStyle(.borderless)
+            Button { controller.performAction("client.find.next") } label: { Image(systemName: "chevron.down") }
+                .buttonStyle(.borderless)
+            Button { controller.performAction("client.find.close") } label: { Image(systemName: "xmark") }
+                .buttonStyle(.borderless)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 6)
+        .background(bgSidebar)
+    }
+
+    private var copyModeBanner: some View {
+        HStack(spacing: 8) {
+            Text(controller.store.copyMode.statusMessage)
+                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                .foregroundStyle(.black)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Color.yellow)
+                .clipShape(RoundedRectangle(cornerRadius: 4))
+            Text("hjkl move · v/V/^v select · y yank · / search · q exit")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Button("Exit") { controller.performAction("pane.copy_mode.exit") }
+                .buttonStyle(.borderless)
+                .font(.caption)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 5)
         .background(bgSidebar)
     }
 
@@ -252,6 +466,32 @@ struct MainWindowView: View {
                             Task { await controller.focusPane(blockID: rect.paneID) }
                         }
                     }
+
+                    // Parked floating pane capsules
+                    let parked = controller.store.floatingPanes.parkedPanes(in: win.id)
+                    if !parked.isEmpty {
+                        VStack {
+                            Spacer()
+                            HStack {
+                                Spacer()
+                                ForEach(parked) { fp in
+                                    Button {
+                                        controller.store.floatingPanes.toggleMinimize(id: fp.id)
+                                    } label: {
+                                        Label(fp.title, systemImage: "macwindow")
+                                            .font(.caption)
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 5)
+                                            .background(bgSidebar.opacity(0.95))
+                                            .clipShape(Capsule())
+                                            .overlay(Capsule().stroke(accentBlue.opacity(0.5), lineWidth: 1))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(12)
+                        }
+                    }
                 }
             }
         } else {
@@ -269,6 +509,28 @@ struct MainWindowView: View {
                 }
             }
         }
+    }
+
+    private func noticeToast(_ notice: InAppNotice) -> some View {
+        HStack(spacing: 10) {
+            Circle().fill(activityColor(notice.state)).frame(width: 8, height: 8)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(notice.title).font(.caption.weight(.semibold))
+                if !notice.body.isEmpty {
+                    Text(notice.body).font(.caption2).foregroundStyle(.secondary)
+                }
+            }
+            Button {
+                controller.performAction("client.notice.dismiss")
+            } label: {
+                Image(systemName: "xmark")
+            }
+            .buttonStyle(.borderless)
+        }
+        .padding(10)
+        .background(bgSidebar.opacity(0.96))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(borderColor, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 
     private func overlayModal<Content: View>(
@@ -295,10 +557,10 @@ struct MainWindowView: View {
                         content()
                     }
                 }
-                .frame(maxHeight: 280)
+                .frame(maxHeight: 320)
             }
             .padding(16)
-            .frame(width: 440)
+            .frame(width: 500)
             .background(bgSidebar)
             .overlay(RoundedRectangle(cornerRadius: 10).stroke(borderColor, lineWidth: 1))
             .clipShape(RoundedRectangle(cornerRadius: 10))
@@ -311,6 +573,16 @@ struct MainWindowView: View {
         case .connecting, .reconnecting: return .orange
         case .disconnected: return .gray
         case .error: return .red
+        }
+    }
+
+    private func activityColor(_ state: ProgramStatusState) -> Color {
+        switch state {
+        case .blocked: return .orange
+        case .error: return .red
+        case .done: return .green
+        case .working: return .blue
+        case .idle: return .gray
         }
     }
 }

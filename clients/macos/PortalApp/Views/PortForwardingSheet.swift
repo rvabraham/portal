@@ -1,0 +1,109 @@
+import ClientCore
+import SwiftUI
+
+struct PortForwardingSheet: View {
+    @Bindable var controller: AppController
+    @State private var direction: PortForwardDirection = .local
+    @State private var bindAddress = "127.0.0.1"
+    @State private var listenPort = "8080"
+    @State private var targetHost = "localhost"
+    @State private var targetPort = "3000"
+    @State private var errorMessage: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Label("Port Forwarding", systemImage: "point.3.connected.trianglepath.dotted")
+                    .font(.headline)
+                Spacer()
+                Button("Done") { controller.store.portForwardSheetOpen = false }
+                    .keyboardShortcut(.cancelAction)
+            }
+
+            Form {
+                Picker("Direction", selection: $direction) {
+                    Text("Local (-L)").tag(PortForwardDirection.local)
+                    Text("Remote (-R)").tag(PortForwardDirection.remote)
+                }
+                .pickerStyle(.segmented)
+
+                HStack {
+                    TextField("Bind Address", text: $bindAddress)
+                    TextField("Listen Port", text: $listenPort)
+                        .frame(width: 90)
+                }
+                HStack {
+                    TextField("Target Host", text: $targetHost)
+                    TextField("Target Port", text: $targetPort)
+                        .frame(width: 90)
+                }
+
+                if let errorMessage {
+                    Text(errorMessage).font(.caption).foregroundStyle(.red)
+                }
+
+                Button("Add Forward") {
+                    guard let lp = Int(listenPort), let tp = Int(targetPort) else {
+                        errorMessage = "Ports must be valid integers."
+                        return
+                    }
+                    let rule = PortForwardRule(
+                        hostID: controller.store.activeHostID ?? "local",
+                        direction: direction,
+                        bindAddress: bindAddress,
+                        listenPort: lp,
+                        targetHost: targetHost,
+                        targetPort: tp
+                    )
+                    do {
+                        try controller.store.portForwards.add(rule)
+                        errorMessage = nil
+                    } catch {
+                        errorMessage = error.localizedDescription
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+            }
+
+            Divider()
+
+            Text("Active Forwards (\(controller.store.portForwards.rules.count))")
+                .font(.subheadline.weight(.semibold))
+
+            if controller.store.portForwards.rules.isEmpty {
+                Text("No active port forwards.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 8)
+            } else {
+                List {
+                    ForEach(controller.store.portForwards.rules) { rule in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(rule.summary)
+                                    .font(.system(.body, design: .monospaced))
+                                Text("\(rule.hostID) · \(rule.direction.flavor)")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if let url = rule.openBrowserURL {
+                                Button("Open") { NSWorkspace.shared.open(url) }
+                                    .buttonStyle(.borderless)
+                            }
+                            Button(role: .destructive) {
+                                try? controller.store.portForwards.remove(id: rule.id)
+                            } label: {
+                                Image(systemName: "trash")
+                            }
+                            .buttonStyle(.borderless)
+                        }
+                    }
+                }
+                .frame(height: 160)
+            }
+        }
+        .padding(20)
+        .frame(width: 500)
+    }
+}

@@ -11,6 +11,10 @@ let package = Package(
         .library(name: "SplitEngine", targets: ["SplitEngine"]),
         .library(name: "Sync", targets: ["Sync"]),
         .library(name: "Keymap", targets: ["Keymap"]),
+        .library(name: "Actions", targets: ["Actions"]),
+        .library(name: "Settings", targets: ["Settings"]),
+        .library(name: "Features", targets: ["Features"]),
+        .library(name: "PortalMigrate", targets: ["PortalMigrate"]),
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.77.0"),
@@ -35,12 +39,28 @@ let package = Package(
             dependencies: []
         ),
         .target(
-            name: "Sync",
-            dependencies: ["ClientCore", "SplitEngine"]
-        ),
-        .target(
             name: "Keymap",
             dependencies: []
+        ),
+        .target(
+            name: "Actions",
+            dependencies: []
+        ),
+        .target(
+            name: "Settings",
+            dependencies: ["Actions"]
+        ),
+        .target(
+            name: "Features",
+            dependencies: ["Actions", "ClientCore"]
+        ),
+        .target(
+            name: "PortalMigrate",
+            dependencies: ["Keymap"]
+        ),
+        .target(
+            name: "Sync",
+            dependencies: ["ClientCore", "SplitEngine", "Features"]
         ),
         .testTarget(
             name: "SplitEngineTests",
@@ -53,6 +73,10 @@ let package = Package(
         .testTarget(
             name: "ClientCoreTests",
             dependencies: ["ClientCore"]
+        ),
+        .testTarget(
+            name: "PortalM6Tests",
+            dependencies: ["Actions", "Settings", "Features", "PortalMigrate", "ClientCore", "Keymap"]
         ),
     ],
     swiftLanguageModes: [.v6]

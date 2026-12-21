@@ -13,6 +13,27 @@ packages:
     path: Packages/PortalCore
 
 targets:
+  PortalDockTile:
+    type: bundle
+    platform: macOS
+    deploymentTarget: "15.0"
+    sources:
+      - path: PortalDockTile
+        excludes:
+          - Info.plist
+    settings:
+      base:
+        PRODUCT_NAME: PortalDockTile
+        PRODUCT_BUNDLE_IDENTIFIER: dev.portal.app.docktile
+        WRAPPER_EXTENSION: docktileplugin
+        INFOPLIST_FILE: PortalDockTile/Info.plist
+        SWIFT_VERSION: "6.0"
+        SWIFT_STRICT_CONCURRENCY: complete
+        MACOSX_DEPLOYMENT_TARGET: "15.0"
+        CODE_SIGNING_ALLOWED: "NO"
+        CODE_SIGNING_REQUIRED: "NO"
+        CODE_SIGN_IDENTITY: ""
+
   Portal:
     type: application
     platform: macOS
@@ -21,6 +42,9 @@ targets:
       - path: PortalApp
         excludes:
           - Info.plist
+          - Portal.sdef
+      - path: PortalApp/Portal.sdef
+        buildPhase: resources
     settings:
       base:
         PRODUCT_NAME: Portal
@@ -39,6 +63,11 @@ targets:
         COMBINE_HIDPI_IMAGES: "YES"
         LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/../Frameworks"
     dependencies:
+      - target: PortalDockTile
+        embed: true
+        codeSign: false
+        copy:
+          destination: plugins
       - package: swift-ghostty
         product: GhosttyVT
       - package: swift-ghostty
@@ -53,3 +82,11 @@ targets:
         product: Sync
       - package: PortalCore
         product: Keymap
+      - package: PortalCore
+        product: Actions
+      - package: PortalCore
+        product: Settings
+      - package: PortalCore
+        product: Features
+      - package: PortalCore
+        product: PortalMigrate

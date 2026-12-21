@@ -105,7 +105,7 @@ jobs:
           retention-days: 1
           if-no-files-found: warn
 
-      - name: Run PortalCore tests (SplitEngine, Keymap 133, live SwiftNIO-to-Go)
+      - name: Run PortalCore tests (SplitEngine, Keymap 133, PortalM6Tests, live SwiftNIO-to-Go)
         env:
           PORTAL_SERVER_BIN: ${{ github.workspace }}/bin/portal
         run: |
@@ -142,6 +142,20 @@ jobs:
           plutil -p "$APP/Contents/Info.plist"
           plutil -extract CFBundleIdentifier raw "$APP/Contents/Info.plist" | grep -qx "dev.portal.app"
           plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw "$APP/Contents/Info.plist" | grep -qx "portal"
+          plutil -extract NSDockTilePlugIn raw "$APP/Contents/Info.plist" | grep -qx "PortalDockTile.docktileplugin"
+          plutil -extract OSAScriptingDefinition raw "$APP/Contents/Info.plist" | grep -qx "Portal.sdef"
+          plutil -extract NSServices xml1 -o - "$APP/Contents/Info.plist" | grep -q "newTabAtFolder"
+          plutil -extract NSUserActivityTypes xml1 -o - "$APP/Contents/Info.plist" | grep -q "rex.handoff.pane"
+
+          echo "=== M6 bundle integrity checks ==="
+          test -d "$APP/Contents/PlugIns/PortalDockTile.docktileplugin"
+          plutil -extract CFBundleIdentifier raw "$APP/Contents/PlugIns/PortalDockTile.docktileplugin/Contents/Info.plist" | grep -qx "dev.portal.app.docktile"
+          test -f "$APP/Contents/Resources/Portal.sdef"
+          xmllint --noout "$APP/Contents/Resources/Portal.sdef"
+          THEMES_JSON=$(find "$APP/Contents/Resources" -name "themes.json" | head -n 1)
+          test -n "$THEMES_JSON"
+          echo "Found bundled themes.json at: $THEMES_JSON"
+          python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert len(d)==41, f'expected 41 themes, got {len(d)}'" "$THEMES_JSON"
 
           echo "=== Portal.app bundle layout ==="
           find "$APP/Contents" -maxdepth 6 | sort

@@ -1,4 +1,5 @@
 import ClientCore
+import Features
 import Foundation
 import Observation
 import SplitEngine
@@ -108,7 +109,25 @@ public final class PortalStore {
     public var findBarOpen: Bool = false
     public var sessionPickerOpen: Bool = false
     public var commandPaletteOpen: Bool = false
+    public var goToAnythingOpen: Bool = false
+    public var preferencesOpen: Bool = false
+    public var portForwardSheetOpen: Bool = false
+    public var audioControlsOpen: Bool = false
+    public var activitySidebarMode: Bool = false
     public var fontSizePoints: Double = 13.0
+    public var activeThemeID: String = "portal-obsidian"
+
+    public var activity = ActivityTracker()
+    public var copyMode = CopyModeState()
+    public var findBar = FindBarState()
+    public var quickTerminalConfig = QuickTerminalConfig()
+    public var quickTerminalVisible: Bool = false
+    public var floatingPanes = FloatingPaneManager()
+    public var portForwards = PortForwardManager()
+    public var audioStatus = AudioStatus()
+    public var clipboardPolicy = ClipboardPolicyController()
+    public var updateConfig = UpdateFeedConfig()
+    public var activeUploads: [FileUploadState] = []
 
     public init() {
         let local = HostState(
