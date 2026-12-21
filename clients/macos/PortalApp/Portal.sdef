@@ -1,0 +1,159 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE dictionary SYSTEM "file://localhost/System/Library/DTDs/sdef.dtd">
+<dictionary title="Portal Terminology">
+	<suite name="Standard Suite" code="????" description="Common terms that most applications understand.">
+		<command name="open" code="aevtodoc" description="Open folders in Portal, one tab per folder, matching Dock drops.">
+			<direct-parameter description="The folders to open.">
+				<type type="file"/>
+				<type type="file" list="yes"/>
+			</direct-parameter>
+		</command>
+
+		<command name="quit" code="aevtquit" description="Quit Portal.">
+			<cocoa class="NSQuitCommand"/>
+		</command>
+
+		<command name="count" code="corecnte" description="Return the number of elements of a particular class within an object.">
+			<cocoa class="NSCountCommand"/>
+			<access-group identifier="*"/>
+			<direct-parameter type="specifier" requires-access="r" description="The objects to be counted."/>
+			<parameter name="each" code="kocl" type="type" optional="yes" description="The class of objects to be counted." hidden="yes">
+				<cocoa key="ObjectClass"/>
+			</parameter>
+			<result type="integer" description="The count."/>
+		</command>
+
+		<command name="exists" code="coredoex" description="Verify that an object exists.">
+			<cocoa class="NSExistsCommand"/>
+			<access-group identifier="*"/>
+			<direct-parameter type="any" requires-access="r" description="The object to check."/>
+			<result type="boolean" description="Did the object exist?"/>
+		</command>
+
+		<class name="application" code="capp" description="The application's top-level scripting object.">
+			<cocoa class="NSApplication"/>
+			<property name="name" code="pnam" type="text" access="r" description="The name of the application."/>
+			<property name="frontmost" code="pisf" type="boolean" access="r" description="Is this the active application?">
+				<cocoa key="isActive"/>
+			</property>
+			<property name="version" code="vers" type="text" access="r" description="The version number of the application."/>
+			<responds-to command="open">
+				<cocoa method="handleOpenScriptCommand:"/>
+			</responds-to>
+			<responds-to command="quit">
+				<cocoa method="handleQuitScriptCommand:"/>
+			</responds-to>
+		</class>
+	</suite>
+
+	<suite name="Portal Suite" code="PrtS" description="Portal's sessions, hosts, and actions.">
+		<class-extension extends="application" description="Portal.">
+			<element type="session" access="r" description="Every session Portal lists, host by host.">
+				<cocoa key="scriptSessions"/>
+			</element>
+			<element type="host" access="r" description="This Mac's own server and every saved remote host.">
+				<cocoa key="scriptHosts"/>
+			</element>
+			<element type="action" access="r" description="The actions that the perform command can run.">
+				<cocoa key="scriptActions"/>
+			</element>
+			<property name="current session" code="PtCS" type="session" access="r" description="The session shown in the active window, or missing value when none is shown.">
+				<cocoa key="scriptCurrentSession"/>
+			</property>
+		</class-extension>
+
+		<class name="session" code="PtSn" description="A Portal session on this Mac or on a remote host.">
+			<cocoa class="PortalScriptSession"/>
+			<property name="id" code="ID  " type="text" access="r" description="The session's identifier.">
+				<cocoa key="uniqueID"/>
+			</property>
+			<property name="name" code="pnam" type="text" access="r" description="The session's name."/>
+			<property name="host name" code="PtHN" type="text" access="r" description="The name of the host running the session.">
+				<cocoa key="hostName"/>
+			</property>
+			<property name="remote" code="PtRm" type="boolean" access="r" description="Whether the session runs on a remote host.">
+				<cocoa key="isRemote"/>
+			</property>
+			<responds-to command="show">
+				<cocoa method="handleShowScriptCommand:"/>
+			</responds-to>
+		</class>
+
+		<class name="host" code="PtHs" description="A computer Portal connects to.">
+			<cocoa class="PortalScriptHost"/>
+			<property name="id" code="ID  " type="text" access="r" description="The host's identifier.">
+				<cocoa key="uniqueID"/>
+			</property>
+			<property name="name" code="pnam" type="text" access="r" description="The host's name."/>
+			<property name="connected" code="PtCo" type="boolean" access="r" description="Whether Portal is currently connected to the host.">
+				<cocoa key="isConnected"/>
+			</property>
+		</class>
+
+		<class name="action" code="PtAn" description="One of Portal's 238 actions, such as Split Pane Right or Toggle Sidebar.">
+			<cocoa class="PortalScriptAction"/>
+			<property name="id" code="ID  " type="text" access="r" description="The action's dotted ID, such as pane.split.right.">
+				<cocoa key="uniqueID"/>
+			</property>
+			<property name="name" code="pnam" type="text" access="r" description="The action's display title."/>
+			<property name="category" code="PtCt" type="text" access="r" description="The action's category group."/>
+			<property name="summary" code="PtDs" type="text" access="r" description="The action's description."/>
+			<responds-to command="perform">
+				<cocoa method="handlePerformScriptCommand:"/>
+			</responds-to>
+		</class>
+
+		<command name="run command" code="PrtSRunC" description="Open a new Portal tab and run a command line in the host's shell.">
+			<cocoa class="PortalRunCommandScriptCommand"/>
+			<direct-parameter type="text" description="The command line to run."/>
+			<parameter name="in" code="PtIn" optional="yes" description="The session to add the tab to.">
+				<cocoa key="session"/>
+				<type type="session"/>
+				<type type="text"/>
+			</parameter>
+			<parameter name="at" code="PtAt" optional="yes" description="The folder to run the command in.">
+				<cocoa key="folder"/>
+				<type type="file"/>
+				<type type="text"/>
+			</parameter>
+			<result type="session" description="The session holding the new tab."/>
+		</command>
+
+		<command name="new session" code="PrtSNewS" description="Create a Portal session and show it.">
+			<cocoa class="PortalNewSessionScriptCommand"/>
+			<parameter name="named" code="PtNm" type="text" optional="yes" description="The session's name.">
+				<cocoa key="name"/>
+			</parameter>
+			<parameter name="on" code="PtOn" optional="yes" description="The host to create the session on.">
+				<cocoa key="host"/>
+				<type type="host"/>
+				<type type="text"/>
+			</parameter>
+			<parameter name="at" code="PtAt" optional="yes" description="The starting folder.">
+				<cocoa key="folder"/>
+				<type type="file"/>
+				<type type="text"/>
+			</parameter>
+			<parameter name="running" code="PtRn" type="text" optional="yes" description="A command line to run in the first tab.">
+				<cocoa key="command"/>
+			</parameter>
+			<result type="session" description="The new session."/>
+		</command>
+
+		<command name="show" code="PrtSShow" description="Bring Portal to the front showing a session.">
+			<cocoa class="PortalShowScriptCommand"/>
+			<direct-parameter description="The session to show.">
+				<type type="session"/>
+				<type type="text"/>
+			</direct-parameter>
+		</command>
+
+		<command name="perform" code="PrtSPerf" description="Perform a Portal action in the active window.">
+			<cocoa class="PortalPerformScriptCommand"/>
+			<direct-parameter description="The action object, dotted ID, or title.">
+				<type type="action"/>
+				<type type="text"/>
+			</direct-parameter>
+		</command>
+	</suite>
+</dictionary>

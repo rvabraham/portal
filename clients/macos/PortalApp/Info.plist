@@ -1,0 +1,131 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>Portal</string>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Files and Folders</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.item</string>
+			</array>
+		</dict>
+	</array>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>$(PRODUCT_NAME)</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.1.0</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLName</key>
+			<string>dev.portal.url</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>portal</string>
+			</array>
+		</dict>
+	</array>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.productivity</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>15.0</string>
+	<key>MDItemKeywords</key>
+	<string>Terminal,Multiplexer,Portal</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>A program running in a Portal terminal wants to control other apps with AppleScript. Portal does not send these commands itself.</string>
+	<key>NSAppleScriptEnabled</key>
+	<true/>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>A program running in a Portal terminal wants to record system audio. Portal does not record audio itself.</string>
+	<key>NSDockTilePlugIn</key>
+	<string>PortalDockTile.docktileplugin</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Portal and programs running in its terminals use this to discover and connect to devices on your local network.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>A program running in a Portal terminal wants to use your microphone. Portal does not record audio itself.</string>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>NSServices</key>
+	<array>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>New Portal Tab at Folder</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>newTabAtFolder</string>
+			<key>NSPortName</key>
+			<string>Portal</string>
+			<key>NSRequiredContext</key>
+			<dict/>
+			<key>NSSendFileTypes</key>
+			<array>
+				<string>public.folder</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>New Portal Session at Folder</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>newSessionAtFolder</string>
+			<key>NSPortName</key>
+			<string>Portal</string>
+			<key>NSRequiredContext</key>
+			<dict/>
+			<key>NSSendFileTypes</key>
+			<array>
+				<string>public.folder</string>
+			</array>
+		</dict>
+	</array>
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>rex.handoff.pane</string>
+	</array>
+	<key>OSAScriptingDefinition</key>
+	<string>Portal.sdef</string>
+	<key>PortalBuildFlavor</key>
+	<string>development</string>
+	<key>PortalReleaseChannel</key>
+	<string>stable</string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUFeedURL</key>
+	<string>https://updates.portal.dev/macos/stable/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>PORTAL_SPARKLE_ED25519_PUBLIC_KEY_PLACEHOLDER</string>
+	<key>SURequireSignedFeed</key>
+	<true/>
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
+</dict>
+</plist>
