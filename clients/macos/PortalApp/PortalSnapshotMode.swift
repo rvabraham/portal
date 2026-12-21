@@ -29,7 +29,7 @@ enum PortalSnapshotRunner {
         let controller = makeSeededController()
 
         // 1. Dark theme: 3-pane rounded splits + Rex-style sidebar
-        controller.store.isDarkAppearance = true
+        controller.store.appearanceScheme = "dark"
         controller.store.activeThemeID = "portal-obsidian"
         controller.store.sidebarVisible = true
         controller.store.activitySidebarMode = false
@@ -60,7 +60,7 @@ enum PortalSnapshotRunner {
         controller.commandQuery = ""
 
         // 3. Light theme: Preferences window open on Themes pane (41 built-in themes)
-        controller.store.isDarkAppearance = false
+        controller.store.appearanceScheme = "light"
         controller.store.activeThemeID = "portal-daylight"
         controller.store.preferencesOpen = true
         renderView(

@@ -95,7 +95,7 @@ struct QuickTerminalContentView: View {
                         fontSize: CGFloat(controller.store.fontSizePoints),
                         paddingX: CGFloat(controller.store.panePaddingX),
                         paddingY: CGFloat(controller.store.panePaddingY),
-                        minimumContrast: Float(controller.store.minimumContrast),
+                        minimumContrast: controller.store.improveTextContrast ? 3.0 : 1.0,
                         inactiveContentOpacity: 1.0,
                         onKeyEvent: { controller.handleKeyEvent($0) }
                     )
