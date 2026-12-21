@@ -649,14 +649,26 @@ func (b *Browser) renderLocked() {
 	var sb strings.Builder
 	sb.WriteString("\x1b[H\x1b[2J")
 
-	// Row 0: header bar
+	// Row 0: header bar — preserve the item count and view mode tag even for long paths.
 	modeTag := "list"
 	if b.columnView {
 		modeTag = "columns"
 	}
-	hdr := fmt.Sprintf(" %s  [%d items | %s]", b.dir, len(b.entries), modeTag)
-	if len(hdr) > b.cols {
-		hdr = hdr[:b.cols]
+	suffix := fmt.Sprintf("  [%d items | %s]", len(b.entries), modeTag)
+	hdr := " " + b.dir + suffix
+	if len([]rune(hdr)) > b.cols {
+		avail := b.cols - 1 - len([]rune(suffix))
+		dirRunes := []rune(b.dir)
+		if avail >= 4 && len(dirRunes) > avail {
+			hdr = " …" + string(dirRunes[len(dirRunes)-(avail-1):]) + suffix
+		} else if avail > 0 && len(dirRunes) > avail {
+			hdr = " " + string(dirRunes[len(dirRunes)-avail:]) + suffix
+		} else if len([]rune(suffix)) <= b.cols {
+			hdr = suffix
+		} else {
+			r := []rune(hdr)
+			hdr = string(r[:b.cols])
+		}
 	}
 	sb.WriteString(hdrStyle.Render(hdr))
 	sb.WriteString("\r\n")
