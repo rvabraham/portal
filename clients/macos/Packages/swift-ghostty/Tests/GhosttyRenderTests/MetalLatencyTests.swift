@@ -34,7 +34,7 @@ final class MetalLatencyTests: XCTestCase {
         // Reusable offscreen render target so we measure steady-state frame latency,
         // matching live CAMetalDrawable presentation (no per-frame texture alloc).
         let desc = MTLTextureDescriptor.texture2DDescriptor(
-            pixelFormat: renderer.pixelFormat,
+            pixelFormat: .bgra8Unorm,
             width: width,
             height: height,
             mipmapped: false

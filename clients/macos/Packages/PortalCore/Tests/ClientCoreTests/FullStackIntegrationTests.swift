@@ -181,7 +181,7 @@ final class FullStackIntegrationTests: XCTestCase {
     private struct HelpAllResponse: Decodable {
         struct Method: Decodable { let name: String }
         struct BlockType: Decodable {
-            let name: String
+            let creator: String
             let methods: [Method]?
         }
         let methods: [Method]
@@ -191,22 +191,26 @@ final class FullStackIntegrationTests: XCTestCase {
     private struct CreatorsListResponse: Decodable {
         struct Creator: Decodable {
             let name: String
-            let methods: [String]?
         }
         let creators: [Creator]
     }
 
     private struct ServerVersionResponse: Decodable {
-        let server_impl: String?
         let rex_version: String?
         let api_revision: Int?
     }
 
-    private struct NewBlockRequest: Encodable {
+    private struct TunnelOptions: Encodable {
+        let address: String
+        let port: Int
+        let client_target: String
+    }
+
+    private struct NewBlockRequest<Opts: Encodable>: Encodable {
         let session_id: String
         let flavor: String
         let label: String?
-        let options: [String: String]?
+        let options: Opts?
     }
 
     private struct NewBlockResponse: Decodable {
@@ -221,12 +225,9 @@ final class FullStackIntegrationTests: XCTestCase {
     }
 
     private struct TunnelInfoResp: Decodable {
-        struct Info: Decodable {
-            let flavor: String?
-            let address: String?
-            let client_target: String?
-        }
-        let result: Info?
+        let flavor: String?
+        let address: String?
+        let client_target: String?
     }
 
     private struct AudioStatusReq: Encodable {
@@ -237,11 +238,8 @@ final class FullStackIntegrationTests: XCTestCase {
     }
 
     private struct AudioStatusResp: Decodable {
-        struct Status: Decodable {
-            let flavor: String?
-            let backend: String?
-        }
-        let result: Status?
+        let flavor: String?
+        let backend: String?
     }
 
     private func spawnLiveServer() async throws -> (Process, URL, String, String, String) {
@@ -336,7 +334,7 @@ final class FullStackIntegrationTests: XCTestCase {
         let created = try await client.createSession(label: "m7-fullstack")
         let attached = try await client.attachSession(id: created.session_id)
         let termBlockID = try XCTUnwrap(attached.view.windows.first?.layers.first?.blocks.first?.block_id)
-        try await client.newSplit(sessionID: created.session_id, anchorID: termBlockID, direction: "right")
+        _ = try await client.newSplit(sessionID: created.session_id, anchorID: termBlockID, direction: "horizontal")
 
         // 3. Swift BytesStream upload & download over rex.data.bytes.v1 with exact SHA-256 match.
         let payload = Data((0..<(256 * 1024)).map { UInt8(($0 * 31 + 7) & 0xff) })
@@ -458,19 +456,19 @@ final class FullStackIntegrationTests: XCTestCase {
                 session_id: created.session_id,
                 flavor: "com.superlogical.tunnel.listen",
                 label: "m7-tunnel",
-                options: ["address": "127.0.0.1", "port": "0", "client_target": "127.0.0.1:9999"]
+                options: TunnelOptions(address: "127.0.0.1", port: 0, client_target: "127.0.0.1:9999")
             )
         )
         let tInfo: TunnelInfoResp = try await client.call(
             method: "block.method",
             payload: TunnelInfoReq(session_id: created.session_id, block_id: tunnelBlk.block_id, method: "info", args: EmptyObj())
         )
-        XCTAssertEqual(tInfo.result?.client_target, "127.0.0.1:9999")
+        XCTAssertEqual(tInfo.client_target, "127.0.0.1:9999")
 
         // 5. Audio block streaming with canonical oracle subprotocol rex.data.audio.microphone.pcm16k.v1.
         let audioBlk: NewBlockResponse = try await client.call(
             method: "session.new_block",
-            payload: NewBlockRequest(
+            payload: NewBlockRequest<[String: String]>(
                 session_id: created.session_id,
                 flavor: "com.superlogical.audio.microphone",
                 label: "m7-mic",
@@ -481,7 +479,7 @@ final class FullStackIntegrationTests: XCTestCase {
             method: "block.method",
             payload: AudioStatusReq(session_id: created.session_id, block_id: audioBlk.block_id, method: "status", args: EmptyObj())
         )
-        XCTAssertEqual(aStatus.result?.flavor, "microphone")
+        XCTAssertEqual(aStatus.flavor, "microphone")
 
         let micTicketResp = try await client.dataConnect(
             sessionID: created.session_id,
@@ -585,7 +583,8 @@ final class FullStackIntegrationTests: XCTestCase {
         XCTAssertEqual(sshWelcome.api_server_revision, 57)
 
         let sshVer: ServerVersionResponse = try await sshPortalClient.call(method: "server.version", payload: EmptyObj())
-        XCTAssertEqual(sshVer.server_impl, "portal")
+        XCTAssertEqual(sshVer.api_revision, 57)
+        XCTAssertEqual(sshVer.rex_version, "1.1.0-preview.1")
 
         await sshPortalClient.disconnect()
         await sshTransport.disconnect()
