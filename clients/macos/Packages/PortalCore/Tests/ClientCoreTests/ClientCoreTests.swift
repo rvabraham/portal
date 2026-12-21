@@ -130,6 +130,7 @@ final class ClientCoreTests: XCTestCase {
         )
 
         let pump = PacketPump(stream: dataStream.packets)
+        await pump.start()
         var sawGhostSNP = false
         var sawResizeControl = false
         var collected = Data()
@@ -208,26 +209,74 @@ final class ClientCoreTests: XCTestCase {
 }
 
 private actor PacketPump {
-    private var iterator: AsyncStream<DataStreamPacket>.Iterator
+    private let stream: AsyncStream<DataStreamPacket>
+    private var buffer: [DataStreamPacket] = []
+    private var waiter: CheckedContinuation<DataStreamPacket?, Never>?
+    private var finished = false
+    private var task: Task<Void, Never>?
 
     init(stream: AsyncStream<DataStreamPacket>) {
-        self.iterator = stream.makeAsyncIterator()
+        self.stream = stream
     }
 
-    private func pull() async -> DataStreamPacket? {
-        await iterator.next()
+    func start() {
+        guard task == nil else { return }
+        let input = stream
+        task = Task { [weak self] in
+            for await pkt in input {
+                await self?.enqueue(pkt)
+            }
+            await self?.finish()
+        }
+    }
+
+    private func enqueue(_ pkt: DataStreamPacket) {
+        if let cont = waiter {
+            waiter = nil
+            cont.resume(returning: pkt)
+        } else {
+            buffer.append(pkt)
+        }
+    }
+
+    private func finish() {
+        finished = true
+        if let cont = waiter {
+            waiter = nil
+            cont.resume(returning: nil)
+        }
+    }
+
+    private func cancelWaiter() {
+        if let cont = waiter {
+            waiter = nil
+            cont.resume(returning: nil)
+        }
     }
 
     func next(timeoutSeconds: TimeInterval) async -> DataStreamPacket? {
-        await withTaskGroup(of: DataStreamPacket?.self) { group in
-            group.addTask { await self.pull() }
-            group.addTask {
-                try? await Task.sleep(nanoseconds: UInt64(timeoutSeconds * 1_000_000_000))
-                return nil
-            }
-            let first = await group.next() ?? nil
-            group.cancelAll()
-            return first
+        if !buffer.isEmpty {
+            return buffer.removeFirst()
         }
+        if finished {
+            return nil
+        }
+        let timer = Task {
+            try? await Task.sleep(nanoseconds: UInt64(timeoutSeconds * 1_000_000_000))
+            if !Task.isCancelled {
+                await self.cancelWaiter()
+            }
+        }
+        let result = await withCheckedContinuation { (cont: CheckedContinuation<DataStreamPacket?, Never>) in
+            if !buffer.isEmpty {
+                cont.resume(returning: buffer.removeFirst())
+            } else if finished {
+                cont.resume(returning: nil)
+            } else {
+                waiter = cont
+            }
+        }
+        timer.cancel()
+        return result
     }
 }
