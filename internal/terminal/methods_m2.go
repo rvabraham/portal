@@ -157,8 +157,9 @@ func (b *Block) methodPorts(_ json.RawMessage) (any, error) {
 	b.mu.Unlock()
 	status, ports := scanListeningPortsForPID(pid)
 	return map[string]any{
-		"status": status,
-		"ports":  ports,
+		"status":    status,
+		"ports":     ports,
+		"processes": []any{},
 	}, nil
 }
 

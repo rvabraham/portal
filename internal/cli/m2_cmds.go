@@ -238,18 +238,7 @@ func addM2Commands(root *cobra.Command, gf *GlobalFlags) {
 						return callSimple(cmd, gf, "session.zoom_block", map[string]any{"block_id": args[0]})
 					},
 				},
-				&cobra.Command{
-					Use:   "call BLOCK METHOD [JSON]",
-					Short: "Call a block method directly",
-					Args:  cobra.RangeArgs(2, 3),
-					RunE: func(cmd *cobra.Command, args []string) error {
-						raw := json.RawMessage("{}")
-						if len(args) == 3 {
-							raw = json.RawMessage(args[2])
-						}
-						return callSimple(cmd, gf, "block.method", map[string]any{"block_id": args[0], "method": args[1], "args": raw})
-					},
-				},
+				newBlockCallCmd(gf),
 				&cobra.Command{
 					Use:   "rename BLOCK LABEL",
 					Short: "Rename a block",
@@ -1253,6 +1242,60 @@ Restart=on-failure
 [Install]
 WantedBy=default.target
 `, exe)
+}
+
+func newBlockCallCmd(gf *GlobalFlags) *cobra.Command {
+	var callSession, callBlock string
+	cmd := &cobra.Command{
+		Use:   "call [BLOCK] METHOD [JSON]",
+		Short: "Call a block method directly",
+		Args:  cobra.RangeArgs(1, 3),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx, cancel := context.WithTimeout(cmd.Context(), gf.Timeout)
+			defer cancel()
+			c, err := gf.dial(ctx)
+			if err != nil {
+				return err
+			}
+			defer c.Close()
+
+			blockRef := callBlock
+			var method string
+			raw := json.RawMessage("{}")
+			if blockRef != "" {
+				method = args[0]
+				if len(args) >= 2 {
+					raw = json.RawMessage(args[1])
+				}
+			} else {
+				if len(args) < 2 {
+					return fmt.Errorf("specify BLOCK and METHOD, or pass --block BLOCK METHOD")
+				}
+				blockRef = args[0]
+				method = args[1]
+				if len(args) >= 3 {
+					raw = json.RawMessage(args[2])
+				}
+			}
+			sid, bid, err := resolveBlock(ctx, c, callSession, blockRef)
+			if err != nil {
+				return err
+			}
+			var out any
+			if err := c.Call(ctx, "block.method", map[string]any{
+				"session_id": sid,
+				"block_id":   bid,
+				"method":     method,
+				"args":       raw,
+			}, &out); err != nil {
+				return err
+			}
+			return printJSON(out)
+		},
+	}
+	cmd.Flags().StringVarP(&callSession, "session", "s", "", "session containing the block")
+	cmd.Flags().StringVarP(&callBlock, "block", "b", "", "block ID or label")
+	return cmd
 }
 
 func newServerInstallCmd(gf *GlobalFlags) *cobra.Command {
