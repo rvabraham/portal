@@ -31,7 +31,7 @@ jobs:
           key: vt-linux-amd64-${{ hashFiles('third_party/libghostty-vt/VERSION', 'third_party/libghostty-vt/SHA256SUMS', 'third_party/libghostty-vt/build.sh') }}
 
       - name: Install system build deps
-        run: sudo apt-get update && sudo apt-get install -y pkg-config xz-utils
+        run: sudo apt-get update && sudo apt-get install -y pkg-config xz-utils libpam0g-dev
 
       - name: Bootstrap libghostty-vt
         run: ./scripts/bootstrap-linux.sh

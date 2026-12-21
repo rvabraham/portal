@@ -234,14 +234,14 @@ func (r *Router) handleM3(ctx context.Context, srv *server.Server, conn *server.
 			return nil, true, server.ErrBadRequest("input: validating: key is required")
 		}
 		var keyStr string
+		var keyObj struct {
+			Key    string `json:"key"`
+			Mods   string `json:"mods"`
+			Text   string `json:"text"`
+			Action string `json:"action"`
+		}
 		var isObject bool
 		if err := json.Unmarshal(in.Key, &keyStr); err != nil {
-			var keyObj struct {
-				Key    string `json:"key"`
-				Mods   string `json:"mods"`
-				Text   string `json:"text"`
-				Action string `json:"action"`
-			}
 			if oerr := json.Unmarshal(in.Key, &keyObj); oerr != nil {
 				return nil, true, server.ErrBadRequest("input: decoding: " + err.Error())
 			}
@@ -278,9 +278,25 @@ func (r *Router) handleM3(ctx context.Context, srv *server.Server, conn *server.
 				return map[string]any{"handled": true}, true, nil
 			}
 		}
-		// Let methods_m2 forward unhandled object key events to the terminal block.
-		if isObject {
-			return nil, false, nil
+		if isObject && in.SessionID != "" && in.BlockID != "" {
+			if sess, ok := srv.SessionByID(in.SessionID); ok {
+				var part map[string]any
+				if keyObj.Text != "" {
+					part = map[string]any{"text": keyObj.Text}
+				} else if keyObj.Key != "" {
+					k := keyObj.Key
+					if keyObj.Mods != "" {
+						k = keyObj.Mods + "+" + k
+					}
+					part = map[string]any{"key": k}
+				}
+				if part != nil {
+					args, _ := json.Marshal(map[string]any{"parts": []map[string]any{part}})
+					if _, err := srv.CallBlockMethod(server.WithCallInfo(ctx, r.callInfoFor(srv, conn, sess, in.BlockID)), sess, in.BlockID, "input", args); err == nil {
+						return map[string]any{"handled": true}, true, nil
+					}
+				}
+			}
 		}
 		return map[string]any{"handled": false}, true, nil
 	}

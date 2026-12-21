@@ -6,10 +6,16 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
 	"os"
+	"os/exec"
+	"os/signal"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/coder/websocket"
@@ -273,11 +279,91 @@ func addM2Commands(root *cobra.Command, gf *GlobalFlags) {
 					},
 				},
 				&cobra.Command{
-					Use:   "stream BLOCK",
+					Use:   "stream BLOCK [DATA_REF]",
 					Short: "Stream raw output bytes from a block",
-					Args:  cobra.ExactArgs(1),
+					Args:  cobra.RangeArgs(1, 2),
 					RunE: func(cmd *cobra.Command, args []string) error {
-						return fmt.Errorf("use portal attach for interactive streaming of %s", args[0])
+						dataRef := "terminal"
+						if len(args) == 2 && args[1] != "" {
+							dataRef = args[1]
+						}
+						ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
+						defer stop()
+						c, err := gf.dial(ctx)
+						if err != nil {
+							return err
+						}
+						defer c.Close()
+						sid, bid, err := resolveBlock(ctx, c, "", args[0])
+						if err != nil {
+							return err
+						}
+						if err := c.Call(ctx, "session.attach", map[string]any{"session_id": sid}, &map[string]any{}); err != nil {
+							return err
+						}
+						subproto := brand.SubprotocolTerminal
+						if dataRef != "terminal" {
+							subproto = brand.SubprotocolBytes
+						}
+						var dc struct {
+							Ticket string `json:"ticket"`
+						}
+						if err := c.Call(ctx, "data.connect", map[string]any{
+							"session_id":  sid,
+							"block_id":    bid,
+							"data_ref_id": dataRef,
+							"subprotocol": subproto,
+						}, &dc); err != nil {
+							return err
+						}
+						tok, err := protocol.ParseTicket(dc.Ticket)
+						if err != nil {
+							return err
+						}
+						ws, err := client.DialData(ctx, gf.endpoint(), subproto)
+						if err != nil {
+							return err
+						}
+						defer ws.Close(websocket.StatusNormalClosure, "")
+						if err := ws.Write(ctx, websocket.MessageBinary, protocol.EncodeHello(tok)); err != nil {
+							return err
+						}
+						_, welcome, err := ws.Read(ctx)
+						if err != nil {
+							return err
+						}
+						if len(welcome) == 0 || welcome[0] != protocol.DataWelcome {
+							return fmt.Errorf("unexpected stream handshake reply: %x", welcome)
+						}
+						if subproto == brand.SubprotocolBytes {
+							_ = ws.Write(ctx, websocket.MessageBinary, []byte{})
+						}
+						for {
+							_, msg, err := ws.Read(ctx)
+							if err != nil {
+								if ctx.Err() != nil || websocket.CloseStatus(err) == websocket.StatusNormalClosure {
+									return nil
+								}
+								return err
+							}
+							if len(msg) == 0 {
+								return nil
+							}
+							if subproto == brand.SubprotocolTerminal {
+								if rmsg, rest, ok := protocol.DecodeRex1(msg); ok {
+									if len(rest) > 0 {
+										_, _ = cmd.OutOrStdout().Write(rest)
+									}
+									if rmsg.Type == "child_exited" {
+										return nil
+									}
+									continue
+								}
+								_, _ = cmd.OutOrStdout().Write(msg)
+							} else {
+								_, _ = cmd.OutOrStdout().Write(msg)
+							}
+						}
 					},
 				},
 			)
@@ -308,8 +394,7 @@ func addM2Commands(root *cobra.Command, gf *GlobalFlags) {
 				Use:   "nu",
 				Short: "Generate Nushell completion script",
 				RunE: func(cmd *cobra.Command, _ []string) error {
-					fmt.Fprintln(cmd.OutOrStdout(), "# Portal Nushell completion stub")
-					return nil
+					return writeNushellCompletion(cmd.Root(), cmd.OutOrStdout())
 				},
 			})
 		case "api":
@@ -354,7 +439,40 @@ func newOpenCmd(gf *GlobalFlags) *cobra.Command {
 		Short: "Open a URL or file",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return fmt.Errorf("no client connected to open %s", args[0])
+			target := args[0]
+			ctx, cancel := context.WithTimeout(cmd.Context(), gf.Timeout)
+			defer cancel()
+			if c, err := gf.dial(ctx); err == nil {
+				defer c.Close()
+				var cl struct {
+					Clients []struct {
+						ClientID string `json:"client_id"`
+					} `json:"clients"`
+				}
+				if err := c.Call(ctx, "client.list", map[string]any{}, &cl); err == nil {
+					for _, rec := range cl.Clients {
+						var out any
+						if err := c.Call(ctx, "client.perform", map[string]any{
+							"client_id": rec.ClientID,
+							"action":    "client.open",
+							"args":      map[string]any{"target": target},
+							"origin":    "cli",
+						}, &out); err == nil {
+							return nil
+						}
+					}
+				}
+			}
+			// Fallback to OS opener when no interactive client handled it.
+			opener := "xdg-open"
+			if runtime.GOOS == "darwin" {
+				opener = "open"
+			}
+			bin, err := exec.LookPath(opener)
+			if err != nil {
+				return fmt.Errorf("no client connected to open %s (and %s not found)", target, opener)
+			}
+			return exec.CommandContext(ctx, bin, target).Start()
 		},
 	}
 }
@@ -365,8 +483,16 @@ func newAppCmd(gf *GlobalFlags) *cobra.Command {
 		Short: "Open a session in the Portal desktop app",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			fmt.Fprintln(cmd.OutOrStdout(), "Portal desktop app integration is not available on this platform.")
-			return nil
+			if runtime.GOOS == "darwin" {
+				u := "portal://"
+				if len(args) == 1 && args[0] != "" {
+					u = "portal://session/" + args[0]
+				}
+				if err := exec.CommandContext(cmd.Context(), "open", "-a", "Portal", u).Run(); err == nil {
+					return nil
+				}
+			}
+			return fmt.Errorf("Portal desktop app is not available on this platform")
 		},
 	}
 }
@@ -672,6 +798,118 @@ func newLoginServerCmd(gf *GlobalFlags) *cobra.Command {
 
 func newHostsCmd(gf *GlobalFlags) *cobra.Command {
 	cmd := &cobra.Command{Use: "hosts", Short: "Manage saved remote hosts"}
+	var editLabel string
+	var editAddr string
+	var editUser string
+	editCmd := &cobra.Command{
+		Use:   "edit ID",
+		Short: "Edit a saved host",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if editLabel == "" && editAddr == "" && editUser == "" {
+				return fmt.Errorf("specify at least one of --label, --address, or --user")
+			}
+			ctx, cancel := context.WithTimeout(cmd.Context(), gf.Timeout)
+			defer cancel()
+			c, err := gf.dial(ctx)
+			if err != nil {
+				return err
+			}
+			defer c.Close()
+			var list struct {
+				Hosts []struct {
+					ID      string            `json:"id"`
+					Label   string            `json:"label"`
+					Address string            `json:"address"`
+					User    string            `json:"user"`
+					Options map[string]string `json:"options"`
+				} `json:"hosts"`
+			}
+			if err := c.Call(ctx, "hosts.list", map[string]any{}, &list); err != nil {
+				return err
+			}
+			target := args[0]
+			for _, h := range list.Hosts {
+				if h.ID == target || strings.EqualFold(h.Label, target) {
+					if editLabel != "" {
+						h.Label = editLabel
+					}
+					if editAddr != "" {
+						h.Address = editAddr
+					}
+					if editUser != "" {
+						h.User = editUser
+					}
+					var out any
+					if err := c.Call(ctx, "hosts.put", map[string]any{"host": h}, &out); err != nil {
+						return err
+					}
+					return printJSON(out)
+				}
+			}
+			return fmt.Errorf("host %q not found", target)
+		},
+	}
+	editCmd.Flags().StringVar(&editLabel, "label", "", "new label for the host")
+	editCmd.Flags().StringVar(&editAddr, "address", "", "new endpoint address for the host")
+	editCmd.Flags().StringVar(&editUser, "user", "", "new SSH username for the host")
+
+	var checkJSON bool
+	checkCmd := &cobra.Command{
+		Use:   "check [ID...]",
+		Short: "Check reachability of saved hosts",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ctx, cancel := context.WithTimeout(cmd.Context(), gf.Timeout)
+			defer cancel()
+			c, err := gf.dial(ctx)
+			if err != nil {
+				return err
+			}
+			defer c.Close()
+			var list struct {
+				Hosts []struct {
+					ID      string `json:"id"`
+					Label   string `json:"label"`
+					Address string `json:"address"`
+				} `json:"hosts"`
+			}
+			if err := c.Call(ctx, "hosts.list", map[string]any{}, &list); err != nil {
+				return err
+			}
+			filter := map[string]bool{}
+			for _, a := range args {
+				filter[strings.ToLower(a)] = true
+			}
+			type checkResult struct {
+				ID      string `json:"id"`
+				Label   string `json:"label"`
+				Address string `json:"address"`
+				Status  string `json:"status"`
+				Detail  string `json:"detail,omitempty"`
+			}
+			results := make([]checkResult, 0, len(list.Hosts))
+			for _, h := range list.Hosts {
+				if len(filter) > 0 && !filter[strings.ToLower(h.ID)] && !filter[strings.ToLower(h.Label)] {
+					continue
+				}
+				status, detail := probeHostEndpoint(ctx, h.Address)
+				results = append(results, checkResult{ID: h.ID, Label: h.Label, Address: h.Address, Status: status, Detail: detail})
+			}
+			if checkJSON {
+				return printJSON(map[string]any{"results": results})
+			}
+			for _, r := range results {
+				if r.Detail != "" {
+					fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\t%s\t(%s)\n", r.Label, r.Address, r.Status, r.Detail)
+				} else {
+					fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\t%s\n", r.Label, r.Address, r.Status)
+				}
+			}
+			return nil
+		},
+	}
+	checkCmd.Flags().BoolVar(&checkJSON, "json", false, "output JSON")
+
 	cmd.AddCommand(
 		&cobra.Command{
 			Use:   "list",
@@ -688,14 +926,7 @@ func newHostsCmd(gf *GlobalFlags) *cobra.Command {
 				return callSimple(cmd, gf, "hosts.put", map[string]any{"address": args[0], "label": args[0]})
 			},
 		},
-		&cobra.Command{
-			Use:   "edit ID",
-			Short: "Edit a saved host",
-			Args:  cobra.ExactArgs(1),
-			RunE: func(cmd *cobra.Command, args []string) error {
-				return callSimple(cmd, gf, "hosts.list", map[string]any{})
-			},
-		},
+		editCmd,
 		&cobra.Command{
 			Use:   "remove ID",
 			Short: "Remove a saved host",
@@ -704,15 +935,72 @@ func newHostsCmd(gf *GlobalFlags) *cobra.Command {
 				return callSimple(cmd, gf, "hosts.remove", map[string]any{"id": args[0]})
 			},
 		},
-		&cobra.Command{
-			Use:   "check [ID]",
-			Short: "Check reachability of saved hosts",
-			RunE: func(cmd *cobra.Command, _ []string) error {
-				return callSimple(cmd, gf, "hosts.list", map[string]any{})
-			},
-		},
+		checkCmd,
 	)
 	return cmd
+}
+
+func probeHostEndpoint(ctx context.Context, addr string) (string, string) {
+	if addr == "" {
+		return "not reachable from here", "empty endpoint"
+	}
+	scheme, target := transport.ParseEndpoint(addr)
+	var d net.Dialer
+	d.Timeout = 2 * time.Second
+	switch scheme {
+	case "unix":
+		conn, err := d.DialContext(ctx, "unix", target)
+		if err != nil {
+			return "not reachable from here", err.Error()
+		}
+		_ = conn.Close()
+		return "reachable", ""
+	case "ssh":
+		u, err := url.Parse(addr)
+		if err != nil || u.Host == "" {
+			return "not reachable from here", "invalid ssh endpoint"
+		}
+		host, port, err := net.SplitHostPort(u.Host)
+		if err != nil {
+			host = u.Host
+			port = "22"
+		}
+		conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(host, port))
+		if err != nil {
+			return "not reachable from here", err.Error()
+		}
+		_ = conn.Close()
+		return "reachable", "ssh tcp port open"
+	case "ws", "http":
+		u, err := url.Parse(addr)
+		if err != nil || u.Host == "" {
+			return "not reachable from here", "invalid endpoint url"
+		}
+		host, port, err := net.SplitHostPort(u.Host)
+		if err != nil {
+			host = u.Host
+			if u.Scheme == "wss" || u.Scheme == "https" {
+				port = "443"
+			} else {
+				port = "80"
+			}
+		}
+		conn, err := d.DialContext(ctx, "tcp", net.JoinHostPort(host, port))
+		if err != nil {
+			return "not reachable from here", err.Error()
+		}
+		_ = conn.Close()
+		return "reachable", ""
+	case "tailnet":
+		return "not reachable from here", "tailnet check requires active tailscale daemon"
+	default:
+		conn, err := d.DialContext(ctx, "tcp", target)
+		if err != nil {
+			return "not reachable from here", err.Error()
+		}
+		_ = conn.Close()
+		return "reachable", ""
+	}
 }
 
 func newTerminfoCmd(gf *GlobalFlags) *cobra.Command {
@@ -893,22 +1181,127 @@ func newServerTailscaleCmd(gf *GlobalFlags) *cobra.Command {
 	return newM4ServerTailscaleCmd(gf)
 }
 
+func writeNushellCompletion(root *cobra.Command, w io.Writer) error {
+	fmt.Fprintln(w, "# Nushell completions for portal")
+	var walk func(cmd *cobra.Command, path string)
+	walk = func(cmd *cobra.Command, path string) {
+		if cmd.Hidden {
+			return
+		}
+		desc := strings.ReplaceAll(cmd.Short, `"`, `'`)
+		if desc != "" {
+			fmt.Fprintf(w, "# %s\n", desc)
+		}
+		fmt.Fprintf(w, "export extern \"%s\" [\n", path)
+		fmt.Fprintln(w, "    --help(-h) # Show help")
+		fmt.Fprintln(w, "]")
+		for _, sub := range cmd.Commands() {
+			if sub.Hidden || sub.Name() == "help" {
+				continue
+			}
+			walk(sub, path+" "+sub.Name())
+		}
+	}
+	walk(root, root.Name())
+	return nil
+}
+
+func defaultServiceUnitPath(dir string) string {
+	home, _ := os.UserHomeDir()
+	if runtime.GOOS == "darwin" {
+		if dir == "" {
+			dir = filepath.Join(home, "Library", "LaunchAgents")
+		}
+		return filepath.Join(dir, "dev.portal.server.plist")
+	}
+	if dir == "" {
+		dir = filepath.Join(home, ".config", "systemd", "user")
+	}
+	return filepath.Join(dir, "portal.service")
+}
+
+func renderServiceUnit(exe string) string {
+	if runtime.GOOS == "darwin" {
+		return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>dev.portal.server</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>%s</string>
+    <string>server</string>
+    <string>run</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+</dict>
+</plist>
+`, exe)
+	}
+	return fmt.Sprintf(`[Unit]
+Description=Portal Terminal Server
+After=network.target
+
+[Service]
+ExecStart=%s server run
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+`, exe)
+}
+
 func newServerInstallCmd(gf *GlobalFlags) *cobra.Command {
-	return &cobra.Command{
+	var dir string
+	var dryRun bool
+	cmd := &cobra.Command{
 		Use:   "install [TARGET]",
-		Short: "Install the Portal server service",
+		Short: "Install the Portal server service unit",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return fmt.Errorf("service installation requires systemd/launchd setup")
+			exe, err := os.Executable()
+			if err != nil {
+				return err
+			}
+			unitPath := defaultServiceUnitPath(dir)
+			content := renderServiceUnit(exe)
+			if dryRun {
+				_, err := io.WriteString(cmd.OutOrStdout(), content)
+				return err
+			}
+			if err := os.MkdirAll(filepath.Dir(unitPath), 0o755); err != nil {
+				return err
+			}
+			if err := os.WriteFile(unitPath, []byte(content), 0o644); err != nil {
+				return err
+			}
+			return printJSON(map[string]any{"installed": true, "path": unitPath})
 		},
 	}
+	cmd.Flags().StringVar(&dir, "dir", "", "override target unit directory")
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "print the unit file without writing it")
+	return cmd
 }
 
 func newServerUninstallCmd(gf *GlobalFlags) *cobra.Command {
-	return &cobra.Command{
+	var dir string
+	cmd := &cobra.Command{
 		Use:   "uninstall",
-		Short: "Uninstall the Portal server service",
+		Short: "Uninstall the Portal server service unit",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return fmt.Errorf("service uninstall requires systemd/launchd setup")
+			unitPath := defaultServiceUnitPath(dir)
+			if err := os.Remove(unitPath); err != nil {
+				if os.IsNotExist(err) {
+					return printJSON(map[string]any{"removed": false, "path": unitPath})
+				}
+				return err
+			}
+			return printJSON(map[string]any{"removed": true, "path": unitPath})
 		},
 	}
+	cmd.Flags().StringVar(&dir, "dir", "", "override target unit directory")
+	return cmd
 }

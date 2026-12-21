@@ -9,9 +9,11 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/rvabraham/portal/internal/tailscale"
+	_ "github.com/rvabraham/portal/internal/tailscale/tsnet"
 )
 
 func main() {
@@ -22,14 +24,33 @@ func main() {
 	listenAddr := flag.String("listen", "", "serve rex.tailnet.tcp.v1 on ADDR instead of stdio RPC")
 	dialHelper := flag.String("dial-helper", "", "connect to a rex.tailnet.tcp.v1 helper listener at ADDR")
 	dialTarget := flag.String("target", "", "target host:port for --dial-helper")
-	mock := flag.Bool("mock", true, "use deterministic loopback/mock backend")
+	backendMode := flag.String("backend", "", "backend mode: tsnet (default) or loopback")
+	mock := flag.Bool("mock", false, "legacy alias for --backend=loopback")
 	flag.Parse()
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	mode := strings.ToLower(strings.TrimSpace(*backendMode))
+	if mode == "" {
+		mode = strings.ToLower(strings.TrimSpace(os.Getenv("PORTAL_TAILSCALE_BACKEND")))
+	}
+	if *mock {
+		mode = "loopback"
+	}
+	if mode == "" {
+		mode = "tsnet"
+	}
+
 	var backend tailscale.Backend
-	if !*mock && tailscale.TsnetFactory != nil {
+	switch mode {
+	case "loopback", "mock":
+		backend = tailscale.NewLoopbackBackend(*hostname)
+	case "tsnet":
+		if tailscale.TsnetFactory == nil {
+			fmt.Fprintln(os.Stderr, "portal-net-tailscale: tsnet backend not registered")
+			os.Exit(1)
+		}
 		var err error
 		backend, err = tailscale.TsnetFactory(tailscale.TsnetConfig{
 			Hostname:   *hostname,
@@ -41,8 +62,9 @@ func main() {
 			fmt.Fprintf(os.Stderr, "portal-net-tailscale: tsnet init: %v\n", err)
 			os.Exit(1)
 		}
-	} else {
-		backend = tailscale.NewLoopbackBackend(*hostname)
+	default:
+		fmt.Fprintf(os.Stderr, "portal-net-tailscale: unknown backend %q (want tsnet or loopback)\n", mode)
+		os.Exit(2)
 	}
 	defer backend.Close()
 

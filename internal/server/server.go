@@ -65,6 +65,7 @@ type Server struct {
 	undo         []*undoEntry
 	hosts        map[string]HostEntry
 	focusHist    map[string][]focusPoint
+	pendingCalls *pendingCallStore
 
 	registry *Registry
 	// Router dispatches control requests; set before serving.
