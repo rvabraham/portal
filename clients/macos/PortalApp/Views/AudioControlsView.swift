@@ -1,10 +1,12 @@
 import ClientCore
 import SwiftUI
+import Sync
 
 struct AudioControlsView: View {
-    @Bindable var controller: AppController
+    let controller: AppController
 
     var body: some View {
+        @Bindable var store = controller.store
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Label("Portal Audio", systemImage: "waveform")
@@ -15,10 +17,10 @@ struct AudioControlsView: View {
                     .foregroundStyle(.secondary)
             }
 
-            Toggle("Microphone Stream", isOn: $controller.store.audioStatus.microphoneEnabled)
-            Toggle("Speaker Stream", isOn: $controller.store.audioStatus.speakerEnabled)
+            Toggle("Microphone Stream", isOn: $store.audioStatus.microphoneEnabled)
+            Toggle("Speaker Stream", isOn: $store.audioStatus.speakerEnabled)
 
-            Picker("PCM Subprotocol", selection: $controller.store.audioStatus.activeSubprotocol) {
+            Picker("PCM Subprotocol", selection: $store.audioStatus.activeSubprotocol) {
                 ForEach(AudioSubprotocol.allCases, id: \.self) { proto in
                     Text(proto.displayName).tag(proto)
                 }

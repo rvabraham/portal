@@ -20,7 +20,7 @@ public enum PortalAutomationRegistry {
 }
 
 @objc(PortalScriptSession)
-public final class PortalScriptSession: NSObject {
+public final class PortalScriptSession: NSObject, Sendable {
     @objc public let uniqueID: String
     @objc public let name: String
     @objc public let hostName: String
@@ -42,7 +42,7 @@ public final class PortalScriptSession: NSObject {
 }
 
 @objc(PortalScriptHost)
-public final class PortalScriptHost: NSObject {
+public final class PortalScriptHost: NSObject, Sendable {
     @objc public let uniqueID: String
     @objc public let name: String
     @objc public let isConnected: Bool
@@ -56,7 +56,7 @@ public final class PortalScriptHost: NSObject {
 }
 
 @objc(PortalScriptAction)
-public final class PortalScriptAction: NSObject {
+public final class PortalScriptAction: NSObject, Sendable {
     @objc public let uniqueID: String
     @objc public let name: String
     @objc public let category: String
@@ -85,9 +85,10 @@ public final class PortalRunCommandScriptCommand: NSScriptCommand {
             ?? (evaluatedArguments?["session"] as? String)
         let folder = (evaluatedArguments?["folder"] as? URL)?.path
             ?? (evaluatedArguments?["folder"] as? String)
-        return MainActor.assumeIsolated {
+        let result: PortalScriptSession? = MainActor.assumeIsolated {
             PortalAutomationRegistry.bridge?.runCommand(cmd, sessionID: session, folder: folder).map(PortalScriptSession.init(dto:))
         }
+        return result
     }
 }
 
@@ -100,9 +101,10 @@ public final class PortalNewSessionScriptCommand: NSScriptCommand {
         let folder = (evaluatedArguments?["folder"] as? URL)?.path
             ?? (evaluatedArguments?["folder"] as? String)
         let cmd = evaluatedArguments?["command"] as? String
-        return MainActor.assumeIsolated {
+        let result: PortalScriptSession? = MainActor.assumeIsolated {
             PortalAutomationRegistry.bridge?.createSession(name: name, host: host, folder: folder, command: cmd).map(PortalScriptSession.init(dto:))
         }
+        return result
     }
 }
 
@@ -123,9 +125,10 @@ public final class PortalPerformScriptCommand: NSScriptCommand {
     public override func performDefaultImplementation() -> Any? {
         let idOrTitle = (directParameter as? PortalScriptAction)?.uniqueID ?? (directParameter as? String)
         guard let idOrTitle else { return nil }
-        return MainActor.assumeIsolated {
+        let result: String? = MainActor.assumeIsolated {
             PortalAutomationRegistry.bridge?.performAction(idOrTitle: idOrTitle).message
         }
+        return result
     }
 }
 

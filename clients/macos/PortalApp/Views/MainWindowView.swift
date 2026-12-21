@@ -16,6 +16,7 @@ struct MainWindowView: View {
     private let accentBlue = Color(red: 0.369, green: 0.612, blue: 1.0)
 
     var body: some View {
+        @Bindable var store = controller.store
         ZStack {
             HStack(spacing: 0) {
                 if controller.store.sidebarVisible {
@@ -186,10 +187,10 @@ struct MainWindowView: View {
                 controller.showAddHostSheet = false
             }
         }
-        .sheet(isPresented: $controller.store.portForwardSheetOpen) {
+        .sheet(isPresented: $store.portForwardSheetOpen) {
             PortForwardingSheet(controller: controller)
         }
-        .sheet(isPresented: $controller.store.preferencesOpen) {
+        .sheet(isPresented: $store.preferencesOpen) {
             PreferencesView(controller: controller)
         }
     }
@@ -334,6 +335,7 @@ struct MainWindowView: View {
     }
 
     private var topBarView: some View {
+        @Bindable var store = controller.store
         HStack(spacing: 10) {
             Button { controller.performAction("client.sidebar.toggle") } label: {
                 Image(systemName: "sidebar.left")
@@ -365,7 +367,7 @@ struct MainWindowView: View {
                 Image(systemName: controller.store.audioStatus.microphoneEnabled ? "waveform.circle.fill" : "waveform")
             }
             .buttonStyle(.borderless)
-            .popover(isPresented: $controller.store.audioControlsOpen) {
+            .popover(isPresented: $store.audioControlsOpen) {
                 AudioControlsView(controller: controller)
             }
 
@@ -391,14 +393,15 @@ struct MainWindowView: View {
     }
 
     private var findBarView: some View {
+        @Bindable var store = controller.store
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Find in terminal…", text: $controller.store.findBar.query)
+            TextField("Find in terminal…", text: $store.findBar.query)
                 .textFieldStyle(.plain)
-            Toggle("Aa", isOn: $controller.store.findBar.isCaseSensitive)
+            Toggle("Aa", isOn: $store.findBar.isCaseSensitive)
                 .toggleStyle(.button)
                 .font(.caption2)
-            Toggle(".*", isOn: $controller.store.findBar.isRegex)
+            Toggle(".*", isOn: $store.findBar.isRegex)
                 .toggleStyle(.button)
                 .font(.caption2)
             if !controller.store.findBar.statusLabel.isEmpty {
