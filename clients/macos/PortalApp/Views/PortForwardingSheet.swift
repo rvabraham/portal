@@ -18,6 +18,7 @@ struct PortForwardingSheet: View {
                 Spacer()
                 Button("Done") { controller.store.portForwardSheetOpen = false }
                     .keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier("portal.portForward.done")
             }
 
             Form {
@@ -26,16 +27,21 @@ struct PortForwardingSheet: View {
                     Text("Remote (-R)").tag(PortForwardDirection.remote)
                 }
                 .pickerStyle(.segmented)
+                .accessibilityIdentifier("portal.portForward.direction")
 
                 HStack {
                     TextField("Bind Address", text: $bindAddress)
+                        .accessibilityIdentifier("portal.portForward.bindAddress")
                     TextField("Listen Port", text: $listenPort)
                         .frame(width: 90)
+                        .accessibilityIdentifier("portal.portForward.listenPort")
                 }
                 HStack {
                     TextField("Target Host", text: $targetHost)
+                        .accessibilityIdentifier("portal.portForward.targetHost")
                     TextField("Target Port", text: $targetPort)
                         .frame(width: 90)
+                        .accessibilityIdentifier("portal.portForward.targetPort")
                 }
 
                 if let errorMessage {
@@ -63,6 +69,7 @@ struct PortForwardingSheet: View {
                     }
                 }
                 .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("portal.portForward.add")
             }
 
             Divider()

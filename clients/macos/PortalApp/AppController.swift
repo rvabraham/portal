@@ -30,14 +30,18 @@ public final class AppController: PortalAutomationBridge {
     public var goToQuery: String = ""
     public var customThemes: [PortalThemeDocument] = []
     public var lastError: String?
+    /// Optional lines per block ID used by live Find/Copy Mode previews and snapshots.
+    public var previewLinesByBlock: [String: [String]] = [:]
 
     private let serverManager = BundledServerManager()
     private var clients: [String: PortalClient] = [:]
     private var streams: [String: TerminalDataStream] = [:]
     private var streamTasks: [String: Task<Void, Never>] = [:]
     private var surfaces: [String: TerminalSurface] = [:]
+    private var actionRouter: PortalActionRouter?
 
     public init() {
+        store.syncAllSettings(from: settings)
         registerActionHandlers()
         PortalAutomationRegistry.bridge = self
         NSApp?.servicesProvider = services
@@ -56,33 +60,159 @@ public final class AppController: PortalAutomationBridge {
             }
         }
 
-        // Keep dispatcher remote-control gate synced with Settings.
+        // Keep dispatcher remote-control gate and all live store properties synced with Settings.
         dispatcher.remoteControlEnabled = settings.bool(for: "general.client_info.remote_control")
         settings.onChange = { [weak self] ev in
             guard let self else { return }
+            self.store.applySetting(key: ev.key, value: ev.value)
             if ev.key == "general.client_info.remote_control" {
                 self.dispatcher.remoteControlEnabled = self.settings.bool(for: ev.key)
-            } else if ev.key == "terminal.typography.size" {
-                self.store.fontSizePoints = self.settings.double(for: ev.key)
-            } else if ev.key == "themes.dark.palette" || ev.key == "themes.light.palette" {
-                if let doc = ThemeLibrary.shared.theme(id: ev.value) {
-                    self.applyTheme(doc)
+            } else if ev.key == "themes.dark.palette" || ev.key == "themes.light.palette" || ev.key == "interface.appearance.scheme" {
+                if let doc = ThemeLibrary.shared.theme(id: self.store.activeThemeID) {
+                    self.applyTheme(doc, persistSetting: false)
                 }
             }
         }
     }
 
     private func registerActionHandlers() {
-        // Route all 87 `client.setting.*` actions directly through SettingsStore.
-        dispatcher.registerPrefix("client.setting.") { [weak self] id, args, _ in
+        let callbacks = PortalActionCallbacks()
+        callbacks.onCreateSession = { [weak self] hostID, label in
+            guard let self else { return }
+            let targetHost = hostID ?? self.store.activeHostID ?? "local"
+            if self.clients[targetHost] != nil {
+                Task { await self.createSession(hostID: hostID, label: label) }
+            } else {
+                _ = self.store.createLocalSession(hostID: targetHost, label: label)
+            }
+        }
+        callbacks.onSelectSession = { [weak self] hostID, sessionID in
+            guard let self else { return }
+            if self.clients[hostID] != nil {
+                Task { await self.selectSession(hostID: hostID, sessionID: sessionID) }
+            } else {
+                self.store.activeHostID = hostID
+                self.store.activeSessionID = sessionID
+                self.store.recordNavigationVisit()
+            }
+        }
+        callbacks.onSplitPane = { [weak self] dir, side in
+            guard let self else { return }
+            if let hid = self.store.activeHostID, self.clients[hid] != nil {
+                Task { await self.splitFocusedPane(direction: dir, side: side) }
+            } else if let sid = self.store.activeSessionID,
+                      var sess = self.store.sessions[sid],
+                      let widx = sess.windows.firstIndex(where: { $0.id == sess.activeWindow?.id }),
+                      let anchor = sess.windows[widx].splitTree.focusedPaneID {
+                let newID = "pane-\(UUID().uuidString.prefix(6).lowercased())"
+                sess.windows[widx].splitTree.split(
+                    anchorID: anchor,
+                    newPaneID: newID,
+                    splitID: "sp-\(UUID().uuidString.prefix(6).lowercased())",
+                    direction: dir,
+                    side: side
+                )
+                sess.windows[widx].blocks[newID] = BlockState(
+                    from: ViewBlock(block_id: newID, label: "shell", creator_name: PortalProtocol.creatorTerminal, flavor: PortalProtocol.flavorTerminalShell)
+                )
+                self.store.sessions[sid] = sess
+            }
+        }
+        callbacks.onZoomPane = { [weak self] in
+            guard let self else { return }
+            if let hid = self.store.activeHostID, self.clients[hid] != nil {
+                Task { await self.toggleZoomFocusedPane() }
+            } else {
+                self.store.updateActiveWindowSplitTree { $0.toggleZoom() }
+            }
+        }
+        callbacks.onClosePane = { [weak self] in
+            guard let self else { return }
+            if let hid = self.store.activeHostID, self.clients[hid] != nil {
+                Task { await self.closeFocusedPane() }
+            } else {
+                self.store.updateActiveWindowSplitTree { tree in
+                    if let pid = tree.focusedPaneID { tree.remove(paneID: pid) }
+                }
+            }
+        }
+        callbacks.onFocusPane = { [weak self] bid in
+            guard let self else { return }
+            if let hid = self.store.activeHostID, self.clients[hid] != nil {
+                Task { await self.focusPane(blockID: bid) }
+            } else {
+                self.store.updateActiveWindowSplitTree { $0.focusedPaneID = bid }
+            }
+        }
+        callbacks.onToggleQuickTerminal = { [weak self] in
+            guard let self else { return }
+            self.quickTerminal.toggle(visible: self.store.quickTerminalVisible, config: self.store.quickTerminalConfig) {
+                AnyView(QuickTerminalContentView(controller: self))
+            }
+        }
+        callbacks.onChangeTheme = { [weak self] query in
             guard let self else { return .rejected("Controller unavailable.") }
-            return self.settings.applySettingAction(id: id, args: args)
+            if let q = query, let doc = ThemeLibrary.shared.fuzzyMatch(q, custom: self.customThemes).first {
+                self.applyTheme(doc)
+                return .ok("Theme set to \(doc.name)")
+            }
+            self.store.preferencesOpen = true
+            return .ok("Opened theme picker")
+        }
+        callbacks.onImportTheme = { [weak self] path in
+            guard let self else { return .rejected("Controller unavailable.") }
+            do {
+                let doc = try ThemeImporter.importFile(at: URL(fileURLWithPath: path))
+                self.customThemes.append(doc)
+                self.applyTheme(doc)
+                return .ok("Imported theme \(doc.name)")
+            } catch {
+                return .rejected(error.localizedDescription)
+            }
+        }
+        callbacks.onOpenURL = { url in
+            NSWorkspace.shared.open(url)
+        }
+        callbacks.onCopyString = { text in
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
+        }
+        callbacks.onPasteClipboard = {
+            NSPasteboard.general.string(forType: .string)
+        }
+        callbacks.onSendKey = { [weak self] key in
+            guard let self, let bid = self.store.activeWindow?.splitTree.focusedPaneID else { return }
+            self.surfaces[bid]?.sendText(key)
+        }
+        callbacks.onScrollPane = { [weak self] delta in
+            guard let self, let bid = self.store.activeWindow?.splitTree.focusedPaneID else { return }
+            self.surfaces[bid]?.scrollDelta(delta)
+        }
+        callbacks.onTerminalClear = { [weak self] in
+            guard let self, let bid = self.store.activeWindow?.splitTree.focusedPaneID else { return }
+            self.surfaces[bid]?.sendText("\u{0C}")
+        }
+        callbacks.onTerminalReset = { [weak self] in
+            guard let self, let bid = self.store.activeWindow?.splitTree.focusedPaneID else { return }
+            self.surfaces[bid]?.sendText("\u{1B}c")
+        }
+        callbacks.onSyncDockBadge = { [weak self] in
+            self?.syncDockBadge()
+        }
+        callbacks.onCloseWindow = {
+            NSApp?.keyWindow?.performClose(nil)
+        }
+        callbacks.onActiveLines = { [weak self] in
+            guard let self, let bid = self.store.activeWindow?.splitTree.focusedPaneID else { return [] }
+            return self.previewLinesByBlock[bid] ?? []
         }
 
-        dispatcher.setFallback { [weak self] id, args, _ in
-            guard let self else { return .rejected("Controller unavailable.") }
-            return self.handleBuiltInAction(id, args: args)
-        }
+        self.actionRouter = PortalActionRouter(
+            store: store,
+            settings: settings,
+            dispatcher: dispatcher,
+            callbacks: callbacks
+        )
     }
 
     public func bootstrap() async {
@@ -351,13 +481,15 @@ public final class AppController: PortalAutomationBridge {
         return ThemeLibrary.shared.builtInThemes.first ?? PortalThemeDocument.fallbackObsidian
     }
 
-    public func applyTheme(_ doc: PortalThemeDocument) {
+    public func applyTheme(_ doc: PortalThemeDocument, persistSetting: Bool = true) {
         store.activeThemeID = doc.id
         let theme = doc.toPortalTheme()
         for surface in surfaces.values {
             surface.setDefaultTheme(theme)
         }
-        settings.set(doc.id, for: doc.isDark ? "themes.dark.palette" : "themes.light.palette")
+        if persistSetting {
+            settings.set(doc.id, for: doc.isDark ? "themes.dark.palette" : "themes.light.palette")
+        }
     }
 
     public func promptImportThemeFile(completion: @escaping (String) -> Void) {
@@ -456,137 +588,6 @@ public final class AppController: PortalAutomationBridge {
 
     public func performAction(_ action: String, args: [String: String] = [:], source: ActionSource = .palette) {
         _ = dispatcher.dispatch(action, args: args, source: source)
-    }
-
-    private func handleBuiltInAction(_ action: String, args: [String: String]) -> ActionResult {
-        switch action {
-        case "session.new":
-            Task { await createSession() }
-        case "session.switch":
-            store.sessionPickerOpen.toggle()
-        case "pane.go_to":
-            store.goToAnythingOpen.toggle()
-        case "client.palette.toggle":
-            store.commandPaletteOpen.toggle()
-        case "client.settings":
-            store.preferencesOpen = true
-        case "client.sidebar.toggle":
-            store.sidebarVisible.toggle()
-        case "client.sidebar.activity.toggle":
-            store.activitySidebarMode.toggle()
-        case "client.sidebar.activity.by_session":
-            store.activity.sortOrder = .bySession
-        case "client.sidebar.activity.by_priority":
-            store.activity.sortOrder = .byPriority
-        case "client.find.open":
-            store.findBarOpen = true
-            store.findBar.isOpen = true
-        case "client.find.next":
-            _ = store.findBar.next()
-        case "client.find.previous":
-            _ = store.findBar.previous()
-        case "client.find.close":
-            store.findBarOpen = false
-            store.findBar.isOpen = false
-        case "client.notice.dismiss":
-            _ = store.activity.dismissTopNotice()
-        case "client.font.increase":
-            store.fontSizePoints = min(36, store.fontSizePoints + 1)
-            settings.setDouble(store.fontSizePoints, for: "terminal.typography.size")
-        case "client.font.decrease":
-            store.fontSizePoints = max(9, store.fontSizePoints - 1)
-            settings.setDouble(store.fontSizePoints, for: "terminal.typography.size")
-        case "client.font.reset":
-            store.fontSizePoints = 13
-            settings.setDouble(13, for: "terminal.typography.size")
-        case "client.quick_terminal.toggle":
-            store.quickTerminalVisible.toggle()
-            quickTerminal.toggle(visible: store.quickTerminalVisible, config: store.quickTerminalConfig) {
-                AnyView(Text("Portal Quick Terminal").padding())
-            }
-        case "client.host.forward_port", "client.host.close_port_forward":
-            store.portForwardSheetOpen = true
-        case "client.theme.change":
-            if let q = args["name"], let doc = ThemeLibrary.shared.fuzzyMatch(q, custom: customThemes).first {
-                applyTheme(doc)
-                return .ok("Theme set to \(doc.name)")
-            }
-            store.preferencesOpen = true
-        case "client.theme.import":
-            if let path = args["path"] {
-                do {
-                    let doc = try ThemeImporter.importFile(at: URL(fileURLWithPath: path))
-                    customThemes.append(doc)
-                    applyTheme(doc)
-                    return .ok("Imported theme \(doc.name)")
-                } catch {
-                    return .rejected(error.localizedDescription)
-                }
-            }
-        case "client.update.status":
-            return .ok("Update status reported", data: store.updateConfig.statusReport)
-        case "client.update.set_channel":
-            if let raw = args["channel"], let ch = UpdateChannel(rawValue: raw) {
-                store.updateConfig.channel = ch
-                return .ok("Update channel set to \(ch.rawValue)")
-            }
-            return .rejected("Invalid update channel.")
-        case "client.update.set_automation":
-            if let raw = args["level"], let lvl = UpdateAutomationLevel(rawValue: raw) {
-                store.updateConfig.automation = lvl
-                return .ok("Update automation set to \(lvl.rawValue)")
-            }
-            return .rejected("Invalid update automation level.")
-        case "pane.split.right":
-            Task { await splitFocusedPane(direction: .horizontal, side: .after) }
-        case "pane.split.left":
-            Task { await splitFocusedPane(direction: .horizontal, side: .before) }
-        case "pane.split.down":
-            Task { await splitFocusedPane(direction: .vertical, side: .after) }
-        case "pane.split.up":
-            Task { await splitFocusedPane(direction: .vertical, side: .before) }
-        case "pane.zoom":
-            Task { await toggleZoomFocusedPane() }
-        case "pane.float":
-            if let win = store.activeWindow, let pid = win.splitTree.focusedPaneID {
-                _ = store.floatingPanes.floatPane(id: pid, title: win.blocks[pid]?.title ?? "pane", windowID: win.id)
-            }
-        case "pane.minimize_floating":
-            if let pid = store.activeWindow?.splitTree.focusedPaneID {
-                store.floatingPanes.toggleMinimize(id: pid)
-            }
-        case "pane.minimize_all_floating":
-            if let wid = store.activeWindow?.id {
-                store.floatingPanes.toggleMinimizeAll(in: wid)
-            }
-        case "pane.copy_mode.enter":
-            store.copyMode.enter(cursor: GridPosition(row: 0, col: 0), viewportTopRow: 0, viewportRows: 24, cols: 80)
-        case "pane.copy_mode.exit":
-            store.copyMode.exit()
-        case "pane.close":
-            Task { await closeFocusedPane() }
-        case "pane.copy_id":
-            if let pid = store.activeWindow?.splitTree.focusedPaneID {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(pid, forType: .string)
-            }
-        case "client.close":
-            NSApp.keyWindow?.performClose(nil)
-        case "client.tab.mute":
-            if let wid = args["window_id"] ?? store.activeWindow?.id {
-                _ = store.activity.toggleMuted(windowID: wid)
-                syncDockBadge()
-            }
-        case "client.tab.unread":
-            if let wid = args["window_id"] ?? store.activeWindow?.id {
-                let unread = args["unread"].map { $0 == "true" } ?? !store.activity.unreadWindowIDs.contains(wid)
-                store.activity.setUnread(windowID: wid, unread: unread)
-                syncDockBadge()
-            }
-        default:
-            break
-        }
-        return .ok("Executed \(action)")
     }
 
     public func syncDockBadge() {

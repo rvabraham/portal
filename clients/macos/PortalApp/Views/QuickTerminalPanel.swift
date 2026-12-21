@@ -51,3 +51,62 @@ public final class QuickTerminalPanelController {
         panel?.orderOut(nil)
     }
 }
+
+/// Content view rendered inside Portal's slide-down Quick Terminal NSPanel.
+struct QuickTerminalContentView: View {
+    @Bindable var controller: AppController
+
+    var body: some View {
+        let isDark = controller.store.isDarkAppearance
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: "bolt.horizontal.fill")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text("Quick Terminal")
+                    .font(.system(size: 12, weight: .semibold))
+                Text(controller.store.activeSession?.label ?? "shell")
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button {
+                    controller.performAction("client.quick_terminal.toggle")
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityIdentifier("portal.quickTerminal.close")
+                .accessibilityLabel("Hide Quick Terminal")
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(isDark ? Color.white.opacity(0.04) : Color.black.opacity(0.04))
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 6) {
+                if let win = controller.store.activeWindow, let pid = win.splitTree.focusedPaneID {
+                    TerminalPaneRepresentable(
+                        surface: controller.surface(for: pid),
+                        isActive: true,
+                        theme: controller.activeThemeDocument().toPortalTheme(),
+                        fontFamily: controller.store.terminalFontFamily,
+                        fontSize: CGFloat(controller.store.fontSizePoints),
+                        paddingX: CGFloat(controller.store.panePaddingX),
+                        paddingY: CGFloat(controller.store.panePaddingY),
+                        minimumContrast: controller.store.improveTextContrast ? 3.0 : 1.0,
+                        inactiveContentOpacity: 1.0,
+                        onKeyEvent: { controller.handleKeyEvent($0) }
+                    )
+                } else {
+                    Text("No active terminal pane.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+        }
+        .accessibilityIdentifier("portal.quickTerminal.panel")
+    }
+}

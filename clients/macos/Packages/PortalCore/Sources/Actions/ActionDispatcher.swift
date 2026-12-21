@@ -184,26 +184,120 @@ public final class ActionDispatcher {
             return .rejected("Remote control is disabled in Settings › General › Client Info.")
         }
 
+        // Resolve keymap shorthand aliases to canonical catalog actions before validation.
+        let resolved = Self.resolveAlias(actionID, args: args)
+        let targetID = resolved.id
+        let targetArgs = resolved.args
+
         // Validate against either the 238 client actions or the 30 block actions.
-        let isKnownClientAction = ActionCatalog.byID[actionID] != nil
-        let isKnownBlockAction = BlockActionCatalog.byID[actionID] != nil
+        let isKnownClientAction = ActionCatalog.byID[targetID] != nil
+        let isKnownBlockAction = BlockActionCatalog.byID[targetID] != nil
         guard isKnownClientAction || isKnownBlockAction else {
             return .rejected("Unknown action: \(actionID)")
         }
 
-        executionLog.append((id: actionID, source: source, args: args))
+        executionLog.append((id: targetID, source: source, args: targetArgs))
         if executionLog.count > 200 {
             executionLog.removeFirst(executionLog.count - 200)
         }
-        palette.recordExecution(actionID)
+        palette.recordExecution(targetID)
 
-        if let handler = handlers[actionID] {
-            return handler(actionID, args, source)
+        if let handler = handlers[targetID] {
+            return handler(targetID, targetArgs, source)
         }
         if let fallbackHandler {
-            return fallbackHandler(actionID, args, source)
+            return fallbackHandler(targetID, targetArgs, source)
         }
-        return .ok("Action \(actionID) recorded.")
+        return .rejected("Unhandled action: \(targetID)")
+    }
+
+    /// Maps keyboard-table shorthand IDs onto canonical catalog action IDs and arguments.
+    public static func resolveAlias(_ id: String, args: [String: String]) -> (id: String, args: [String: String]) {
+        var out = args
+        switch id {
+        case "session.new_on_host": return ("session.new.on_host", out)
+        case "client.tab.reopen": return ("session.undo_close", out)
+        case "client.edit.copy": return ("pane.copy", out)
+        case "client.edit.paste", "client.edit.paste_plain": return ("pane.paste", out)
+        case "client.edit.select_all": return ("pane.select_all", out)
+        case "client.sidebar.pin": return ("client.sidebar.toggle", out)
+        case "client.theme.next", "client.theme.picker": return ("client.theme.change", out)
+        case "pane.clear_scrollback": return ("com.superlogical.terminal.clear", out)
+        case "client.find.close":
+            out["close"] = "true"
+            return ("client.find.open", out)
+        case "client.find.clear":
+            out["clear"] = "true"
+            return ("client.find.open", out)
+        case "client.find.case_toggle":
+            out["toggle_case"] = "true"
+            return ("client.find.open", out)
+        case "client.find.use_selection":
+            out["use_selection"] = "true"
+            return ("client.find.open", out)
+        case "client.find.jump_to_selection":
+            return ("client.find.next", out)
+        case "pane.resize.left":
+            out["direction"] = "left"
+            return ("pane.resize", out)
+        case "pane.resize.right":
+            out["direction"] = "right"
+            return ("pane.resize", out)
+        case "pane.resize.up":
+            out["direction"] = "up"
+            return ("pane.resize", out)
+        case "pane.resize.down":
+            out["direction"] = "down"
+            return ("pane.resize", out)
+        case "pane.copy_mode.left":
+            out["to"] = "left"; return ("pane.copy_mode.move", out)
+        case "pane.copy_mode.right":
+            out["to"] = "right"; return ("pane.copy_mode.move", out)
+        case "pane.copy_mode.up":
+            out["to"] = "up"; return ("pane.copy_mode.move", out)
+        case "pane.copy_mode.down":
+            out["to"] = "down"; return ("pane.copy_mode.move", out)
+        case "pane.copy_mode.next_word":
+            out["to"] = "word_forward"; return ("pane.copy_mode.move", out)
+        case "pane.copy_mode.prev_word":
+            out["to"] = "word_backward"; return ("pane.copy_mode.move", out)
+        case "pane.copy_mode.line_start":
+            out["to"] = "line_start"; return ("pane.copy_mode.move", out)
+        case "pane.copy_mode.line_end":
+            out["to"] = "line_end"; return ("pane.copy_mode.move", out)
+        case "pane.copy_mode.top":
+            out["to"] = "history_top"; return ("pane.copy_mode.move", out)
+        case "pane.copy_mode.bottom":
+            out["to"] = "history_bottom"; return ("pane.copy_mode.move", out)
+        case "pane.copy_mode.half_page_up":
+            out["to"] = "half_page_up"; return ("pane.copy_mode.move", out)
+        case "pane.copy_mode.half_page_down":
+            out["to"] = "half_page_down"; return ("pane.copy_mode.move", out)
+        case "pane.copy_mode.select_left":
+            out["to"] = "left"; out["select"] = "true"; return ("pane.copy_mode.move", out)
+        case "pane.copy_mode.select_right":
+            out["to"] = "right"; out["select"] = "true"; return ("pane.copy_mode.move", out)
+        case "pane.copy_mode.select_up":
+            out["to"] = "up"; out["select"] = "true"; return ("pane.copy_mode.move", out)
+        case "pane.copy_mode.select_down":
+            out["to"] = "down"; out["select"] = "true"; return ("pane.copy_mode.move", out)
+        case "pane.copy_mode.select_line":
+            out["mode"] = "line"; return ("pane.copy_mode.select", out)
+        case "pane.copy_mode.search_forward":
+            out["direction"] = "forward"; return ("pane.copy_mode.search", out)
+        case "pane.copy_mode.search_backward":
+            out["direction"] = "backward"; return ("pane.copy_mode.search", out)
+        case "pane.copy_mode.search_next":
+            out["direction"] = "same"; return ("pane.copy_mode.search_again", out)
+        case "pane.copy_mode.search_previous":
+            out["direction"] = "opposite"; return ("pane.copy_mode.search_again", out)
+        default:
+            return (id, out)
+        }
+    }
+
+    public func hasHandler(for actionID: String) -> Bool {
+        handlers[actionID] != nil || fallbackHandler != nil
     }
 
     /// Parses `portal do <action> [key=value ...]` into an action invocation.

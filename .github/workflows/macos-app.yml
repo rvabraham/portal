@@ -199,6 +199,45 @@ jobs:
           done
           "$APP/Contents/Helpers/Versions/Current/PortalServer.app/Contents/MacOS/portal" version
 
+          echo "=== Live Portal.app NSWindow/NSHostingView snapshot capture (4 views) ==="
+          SNAP_DIR="$RUNNER_TEMP/m8-gui-screenshots"
+          mkdir -p "$SNAP_DIR"
+          "$APP/Contents/MacOS/Portal" --snapshot-dir "$SNAP_DIR"
+          ls -lh "$SNAP_DIR"
+          for f in m8-live-window-dark-splits.png m8-live-window-command-palette.png m8-live-window-light-preferences.png m8-live-window-light-activity.png; do
+            test -s "$SNAP_DIR/$f"
+          done
+
+          echo "=== Live Portal.app bundled Go server startup smoke test ==="
+          PORTAL_SRV="$APP/Contents/Helpers/Versions/Current/PortalServer.app/Contents/MacOS/portal"
+          TMP_RUN="$RUNNER_TEMP/portal-live-smoke"
+          mkdir -p "$TMP_RUN"
+          TMP_SOCK="$TMP_RUN/server.sock"
+          REX_BIN_DIR="$(dirname "$PORTAL_SRV")" "$PORTAL_SRV" server run --socket "$TMP_SOCK" --exit-empty > "$TMP_RUN/server.log" 2>&1 &
+          SRV_PID=$!
+          trap 'kill $SRV_PID 2>/dev/null || true' EXIT
+          for i in $(seq 1 50); do
+            if [ -S "$TMP_SOCK" ]; then break; fi
+            sleep 0.2
+          done
+          if [ ! -S "$TMP_SOCK" ]; then
+            echo "Server log:"
+            cat "$TMP_RUN/server.log" || true
+            exit 1
+          fi
+          echo "Bundled server started cleanly at $TMP_SOCK (pid=$SRV_PID)"
+          kill $SRV_PID 2>/dev/null || true
+          wait $SRV_PID 2>/dev/null || true
+
           echo "=== Package and verify unsigned Portal DMG ==="
           chmod +x scripts/package-macos-dmg.sh
           ./scripts/package-macos-dmg.sh "$APP" "0.1.0-preview.1" "$RUNNER_TEMP/dmg-out"
+
+      - name: Upload live NSWindow/NSHostingView GUI screenshots (1-day retention)
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: portal-m8-gui-screenshots
+          path: ${{ runner.temp }}/m8-gui-screenshots/*.png
+          retention-days: 1
+          if-no-files-found: error

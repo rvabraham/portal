@@ -18,13 +18,16 @@ struct AudioControlsView: View {
             }
 
             Toggle("Microphone Stream", isOn: $store.audioStatus.microphoneEnabled)
+                .accessibilityIdentifier("portal.audio.micToggle")
             Toggle("Speaker Stream", isOn: $store.audioStatus.speakerEnabled)
+                .accessibilityIdentifier("portal.audio.speakerToggle")
 
             Picker("PCM Subprotocol", selection: $store.audioStatus.activeSubprotocol) {
                 ForEach(AudioSubprotocol.allCases, id: \.self) { proto in
                     Text(proto.displayName).tag(proto)
                 }
             }
+            .accessibilityIdentifier("portal.audio.subprotocol")
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
@@ -36,6 +39,8 @@ struct AudioControlsView: View {
                         Image(systemName: controller.store.audioStatus.microphoneMuted ? "mic.slash.fill" : "mic.fill")
                     }
                     .buttonStyle(.borderless)
+                    .accessibilityIdentifier("portal.audio.micMute")
+                    .accessibilityLabel("Toggle microphone mute")
                 }
                 HStack {
                     Text("Output Level").font(.caption)
@@ -46,6 +51,8 @@ struct AudioControlsView: View {
                         Image(systemName: controller.store.audioStatus.speakerMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
                     }
                     .buttonStyle(.borderless)
+                    .accessibilityIdentifier("portal.audio.speakerMute")
+                    .accessibilityLabel("Toggle speaker mute")
                 }
             }
 

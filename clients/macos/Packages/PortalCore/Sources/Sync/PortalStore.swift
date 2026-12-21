@@ -2,6 +2,7 @@ import ClientCore
 import Features
 import Foundation
 import Observation
+import Settings
 import SplitEngine
 
 public struct HostState: Identifiable, Equatable, Sendable {
@@ -116,6 +117,120 @@ public final class PortalStore {
     public var activitySidebarMode: Bool = false
     public var fontSizePoints: Double = 13.0
     public var activeThemeID: String = "portal-obsidian"
+
+    // Live UI & chrome state backed by Actions & Settings
+    public var collapsedSessionIDs: Set<String> = []
+    public var toolbarLayout: String = "left" // "left", "right", "above"
+    public var toolbarBehavior: String = "always_show" // "always_show", "on_hover", "hidden"
+    public var toolbarRevealedTemporarily: Bool = false
+    public var paneHeaderBehavior: String = "always_show" // "always_show", "on_hover", "hidden"
+    public var paneHeaderRevealedTemporarily: Bool = false
+    public var paneDensity: String = "comfortable" // "comfortable", "compact"
+    public var panePaddingX: Double = 12.0
+    public var panePaddingY: Double = 8.0
+    public var activePaneBorderEnabled: Bool = true
+    public var activePaneBorderColor: String = "accent"
+    public var activePaneBorderOpacity: Double = 0.75
+    public var inactivePaneContentOpacity: Double = 0.88
+    public var inactivePaneSurfaceOpacity: Double = 0.95
+    public var tabFillAvailableSpace: Bool = false
+    public var tabIconCount: Int = 3
+    public var tabIconColorMode: String = "always"
+    public var appearanceScheme: String = "dark" // "auto", "light", "dark"
+    public var darkThemeID: String = "portal-obsidian"
+    public var lightThemeID: String = "portal-daylight"
+    public var interfaceStyle: String = "glass" // "glass", "classic"
+    public var tintWithTheme: Bool = true
+    public var sidebarTextSize: Double = 12.0
+    public var sidebarFilterQuery: String = ""
+    public var sidebarFilterFocusRequested: Bool = false
+    public var autobalanceSplits: Bool = false
+    public var focusFollowsMouse: Bool = false
+    public var animationStyle: String = "snappy"
+    public var developerModeEnabled: Bool = false
+    public var quickSwitcherExperiment: Bool = false
+    public var notificationPosition: String = "top_right"
+    public var showTabActivity: Bool = true
+    public var activitySoundsEnabled: Bool = true
+    public var activitySoundVolume: Double = 0.7
+    public var terminalNotificationsEnabled: Bool = true
+    public var confirmClose: Bool = true
+
+    // Live terminal renderer & input settings
+    public var terminalFontFamily: String = "Menlo"
+    public var lineHeight: Double = 1.15
+    public var characterSpacingPx: Double = 0.0
+    public var ligaturesEnabled: Bool = true
+    public var boldItalicMode: String = "both"
+    public var synthesizeStyles: Bool = false
+    public var fontSmoothing: Bool = true
+    public var fallbackFonts: String = ""
+    public var improveTextContrast: Bool = true
+    public var forceThemePalette: Bool = false
+    public var boldBrightMode: String = "off"
+    public var displayP3Enabled: Bool = true
+    public var cursorBlinkSpeed: String = "normal"
+    public var cursorBlinkIntervalMS: Double = 530.0
+    public var cursorStyle: String = "block"
+    public var forceCursorStyle: Bool = false
+    public var cursorShadersEnabled: Bool = true
+    public var cursorShaderName: String = "comet"
+    public var sequenceHintsEnabled: Bool = true
+    public var optionKeyMode: String = "automatic"
+    public var smoothScrolling: Bool = true
+    public var smoothResizing: Bool = true
+    public var copyOnSelect: Bool = false
+    public var playAnimationOnCopy: Bool = true
+    public var selectionRoundedCorners: Bool = true
+    public var preferGeneratedTitles: Bool = false
+    public var defaultNewSessionFolder: String = "~"
+    public var startupShellCommand: String = ""
+    public var terminalAnchor: String = "top"
+    public var sshAgentMode: String = "system"
+    public var sshAgentCustomPath: String = ""
+    public var windowBackgroundOpacity: Double = 1.0
+    public var scrollbackLines: Int = 10_000
+    public var bellEnabled: Bool = true
+
+    // Modal, key-mode & focus-history state
+    public var activeModeStack: [String] = []
+    public var keyHintsVisible: Bool = false
+    public var diagnosticsSheetOpen: Bool = false
+    public var onboardingOpen: Bool = false
+    public var permissionsOpen: Bool = false
+    public var pairDeviceOpen: Bool = false
+    public var shortcutsEditorOpen: Bool = false
+    public var quickLookOpen: Bool = false
+    public var addHostSheetOpen: Bool = false
+    public var goToDirectoryOpen: Bool = false
+    public var insertPathOpen: Bool = false
+    public var listSelectionIndex: Int = 0
+    public var lastStatusMessage: String = ""
+    public var pendingClipboardText: String?
+    public var navigationBackStack: [NavigationTarget] = []
+    public var navigationForwardStack: [NavigationTarget] = []
+    public var lastForwardedKey: String?
+    public var lastSentKey: String?
+
+    public struct NavigationTarget: Equatable, Sendable {
+        public let sessionID: String
+        public let windowID: String
+        public let blockID: String
+
+        public init(sessionID: String, windowID: String, blockID: String) {
+            self.sessionID = sessionID
+            self.windowID = windowID
+            self.blockID = blockID
+        }
+    }
+
+    public var isDarkAppearance: Bool {
+        switch appearanceScheme.lowercased() {
+        case "light": return false
+        case "dark": return true
+        default: return activeThemeID != lightThemeID
+        }
+    }
 
     public var activity = ActivityTracker()
     public var copyMode = CopyModeState()
@@ -255,6 +370,533 @@ public final class PortalStore {
         } else {
             hosts.append(host)
         }
+    }
+
+    public func removeHost(idOrName: String) -> Bool {
+        guard let idx = hosts.firstIndex(where: { ($0.id == idOrName || $0.name == idOrName) && !$0.isLocal }) else {
+            return false
+        }
+        let removed = hosts.remove(at: idx)
+        sessions = sessions.filter { $0.value.hostID != removed.id }
+        if activeHostID == removed.id {
+            activeHostID = hosts.first?.id
+            activeSessionID = sortedSessions.first?.id
+        }
+        return true
+    }
+
+    // MARK: - Live Settings Synchronization
+
+    public func syncAllSettings(from store: SettingsStore) {
+        for (key, value) in store.values {
+            applySetting(key: key, value: value)
+        }
+    }
+
+    public func applySetting(key: String, value: String) {
+        let asBool = { () -> Bool in
+            let v = value.lowercased()
+            return v == "true" || v == "1" || v == "yes"
+        }
+        let asDouble = { (fallback: Double) -> Double in
+            Double(value) ?? fallback
+        }
+
+        switch key {
+        case "interface.appearance.scheme":
+            appearanceScheme = value
+            if value == "light" {
+                activeThemeID = lightThemeID
+            } else if value == "dark" {
+                activeThemeID = darkThemeID
+            }
+        case "interface.appearance.style":
+            interfaceStyle = value
+        case "interface.appearance.tint":
+            tintWithTheme = asBool()
+        case "interface.toolbar.layout":
+            toolbarLayout = value
+            if value == "above" {
+                sidebarVisible = false
+            } else if value == "left" || value == "right" {
+                sidebarVisible = true
+            }
+        case "interface.toolbar.auto_hide_toolbar":
+            toolbarBehavior = value
+            toolbarRevealedTemporarily = (value == "always_show")
+        case "interface.tab_behavior.fill":
+            tabFillAvailableSpace = asBool()
+        case "interface.tabs.color":
+            tabIconColorMode = value
+        case "interface.tabs.count":
+            tabIconCount = max(0, min(5, Int(asDouble(3))))
+        case "interface.panes.density":
+            paneDensity = value
+        case "interface.panes.headers":
+            paneHeaderBehavior = value
+            paneHeaderRevealedTemporarily = (value == "always_show")
+        case "interface.window.sidebar_text_size":
+            sidebarTextSize = max(10, min(18, asDouble(12)))
+        case "interface.pane_padding.horizontal":
+            panePaddingX = max(0, min(48, asDouble(12)))
+        case "interface.pane_padding.vertical":
+            panePaddingY = max(0, min(48, asDouble(8)))
+        case "interface.active_panes.active_border":
+            activePaneBorderEnabled = asBool()
+        case "interface.active_panes.active_border_color":
+            activePaneBorderColor = value
+        case "interface.active_panes.active_border_opacity":
+            activePaneBorderOpacity = max(0, min(1, asDouble(0.75)))
+        case "interface.inactive_panes.content_opacity":
+            inactivePaneContentOpacity = max(0.2, min(1, asDouble(0.88)))
+        case "interface.inactive_panes.surface_opacity":
+            inactivePaneSurfaceOpacity = max(0.2, min(1, asDouble(0.95)))
+        case "interface.splits_focus.autobalance":
+            autobalanceSplits = asBool()
+        case "interface.splits_focus.focus_follows_mouse":
+            focusFollowsMouse = asBool()
+        case "interface.animation.style":
+            animationStyle = value
+        case "themes.dark.palette":
+            darkThemeID = value
+            if isDarkAppearance || appearanceScheme == "dark" {
+                activeThemeID = value
+            }
+        case "themes.light.palette":
+            lightThemeID = value
+            if !isDarkAppearance || appearanceScheme == "light" {
+                activeThemeID = value
+            }
+        case "terminal.typography.font":
+            if !value.isEmpty { terminalFontFamily = value }
+        case "terminal.typography.size":
+            fontSizePoints = max(9, min(36, asDouble(13)))
+        case "terminal.typography.line_height":
+            lineHeight = max(0.8, min(2.2, asDouble(1.15)))
+        case "terminal.advanced_fonts.character_spacing":
+            let cleaned = value.replacingOccurrences(of: "px", with: "").trimmingCharacters(in: .whitespaces)
+            characterSpacingPx = max(-4, min(12, Double(cleaned) ?? 0))
+        case "terminal.advanced_fonts.ligatures":
+            ligaturesEnabled = asBool()
+        case "terminal.advanced_fonts.bold_italic":
+            boldItalicMode = value
+        case "terminal.advanced_fonts.synthesize":
+            synthesizeStyles = asBool()
+        case "terminal.advanced_fonts.smoothing":
+            fontSmoothing = asBool()
+        case "terminal.advanced_fonts.fallback_fonts":
+            fallbackFonts = value
+        case "terminal.colors.contrast":
+            improveTextContrast = asBool()
+        case "terminal.colors.palette":
+            forceThemePalette = asBool()
+        case "terminal.colors.bold_bright":
+            boldBrightMode = value
+        case "terminal.colors.display_p3":
+            displayP3Enabled = asBool()
+        case "terminal.cursor.blink":
+            cursorBlinkSpeed = value
+        case "terminal.cursor.interval":
+            cursorBlinkIntervalMS = max(150, min(1500, asDouble(530)))
+        case "terminal.cursor.style":
+            cursorStyle = value
+        case "terminal.cursor.force":
+            forceCursorStyle = asBool()
+        case "terminal.cursor.shaders":
+            cursorShadersEnabled = asBool()
+        case "terminal.cursor.shader":
+            cursorShaderName = value
+        case "terminal.keyboard.sequence_hints":
+            sequenceHintsEnabled = asBool()
+        case "terminal.keyboard.option":
+            optionKeyMode = value
+        case "terminal.scrolling.smooth":
+            smoothScrolling = asBool()
+        case "terminal.resizing.smooth":
+            smoothResizing = asBool()
+        case "terminal.selection.copy_on_select":
+            copyOnSelect = asBool()
+        case "terminal.selection.play_animation_on_copy":
+            playAnimationOnCopy = asBool()
+        case "terminal.selection.corners":
+            selectionRoundedCorners = asBool()
+        case "terminal.titles.prefer_generated":
+            preferGeneratedTitles = asBool()
+        case "terminal.new_sessions.default_folder":
+            defaultNewSessionFolder = value
+        case "terminal.shell.command":
+            startupShellCommand = value
+        case "remote_hosts.ssh.agent":
+            sshAgentMode = value
+        case "remote_hosts.ssh.custom_path":
+            sshAgentCustomPath = value
+        case "developer.mode.enabled":
+            developerModeEnabled = asBool()
+        case "developer.experimental.terminal_anchor":
+            terminalAnchor = value
+        case "developer.experimental.new_quick_switcher":
+            quickSwitcherExperiment = asBool()
+        case "notifications.overview.position":
+            notificationPosition = value
+        case "notifications.activity.tab_activity":
+            showTabActivity = asBool()
+        case "notifications.activity.idle_in_activity":
+            activity.includeIdleInActivity = asBool()
+        case "notifications.activity.system_notifications":
+            activity.systemNotificationsEnabled = asBool()
+        case "notifications.activity.dock_badge":
+            activity.dockBadgeEnabled = asBool()
+        case "notifications.activity.sounds":
+            activitySoundsEnabled = asBool()
+        case "notifications.activity.sound_volume":
+            activitySoundVolume = max(0, min(2, asDouble(0.7)))
+        case "notifications.macos.terminal_notifications":
+            terminalNotificationsEnabled = asBool()
+        case "interface.quick_terminal_window.pin_to":
+            if let edge = QuickTerminalEdge(rawValue: value) {
+                quickTerminalConfig.pinnedEdge = edge
+            }
+        case "interface.quick_terminal_window.width":
+            quickTerminalConfig.widthPercent = max(20, min(100, asDouble(100)))
+        case "interface.quick_terminal_window.height":
+            quickTerminalConfig.heightPercent = max(15, min(100, asDouble(45)))
+        case "interface.quick_terminal_window.hide_during_screen_sharing":
+            quickTerminalConfig.hideDuringScreenSharing = asBool()
+        case "interface.quick_terminal.close_when_focus_is_lost":
+            quickTerminalConfig.closeOnFocusLoss = asBool()
+        case "override.window.appearance.window.transparency":
+            windowBackgroundOpacity = max(0.3, min(1.0, asDouble(1.0)))
+        case "ghostty.scrollback":
+            scrollbackLines = max(100, Int(asDouble(10_000)))
+        case "confirm.close":
+            confirmClose = asBool()
+        default:
+            break
+        }
+    }
+
+    // MARK: - Local Workspace Mutations (Tabs, Sessions, Splits, Navigation)
+
+    public func currentNavigationTarget() -> NavigationTarget? {
+        guard let sid = activeSessionID,
+              let win = activeWindow,
+              let bid = win.splitTree.focusedPaneID else {
+            return nil
+        }
+        return NavigationTarget(sessionID: sid, windowID: win.id, blockID: bid)
+    }
+
+    public func recordNavigationVisit() {
+        guard let cur = currentNavigationTarget() else { return }
+        if navigationBackStack.last != cur {
+            navigationBackStack.append(cur)
+            if navigationBackStack.count > 50 {
+                navigationBackStack.removeFirst(navigationBackStack.count - 50)
+            }
+            navigationForwardStack.removeAll()
+        }
+    }
+
+    @discardableResult
+    public func navigateBack() -> NavigationTarget? {
+        guard let prev = navigationBackStack.popLast() else { return nil }
+        if let cur = currentNavigationTarget() {
+            navigationForwardStack.append(cur)
+        }
+        applyNavigationTarget(prev)
+        return prev
+    }
+
+    @discardableResult
+    public func navigateForward() -> NavigationTarget? {
+        guard let next = navigationForwardStack.popLast() else { return nil }
+        if let cur = currentNavigationTarget() {
+            navigationBackStack.append(cur)
+        }
+        applyNavigationTarget(next)
+        return next
+    }
+
+    private func applyNavigationTarget(_ target: NavigationTarget) {
+        if var sess = sessions[target.sessionID] {
+            activeSessionID = target.sessionID
+            activeHostID = sess.hostID
+            sess.activeWindowID = target.windowID
+            if let idx = sess.windows.firstIndex(where: { $0.id == target.windowID }) {
+                sess.windows[idx].splitTree.focusedPaneID = target.blockID
+            }
+            sessions[target.sessionID] = sess
+        }
+    }
+
+    public func updateActiveWindowSplitTree(_ mutate: (inout SplitTreeState) -> Void) {
+        guard let sid = activeSessionID,
+              var sess = sessions[sid],
+              let activeID = sess.activeWindow?.id,
+              let idx = sess.windows.firstIndex(where: { $0.id == activeID }) else {
+            return
+        }
+        mutate(&sess.windows[idx].splitTree)
+        sessions[sid] = sess
+    }
+
+    @discardableResult
+    public func balanceActiveWindowSplits() -> Bool {
+        guard let sid = activeSessionID,
+              var sess = sessions[sid],
+              let activeID = sess.activeWindow?.id,
+              let idx = sess.windows.firstIndex(where: { $0.id == activeID }),
+              let root = sess.windows[idx].splitTree.root else {
+            return false
+        }
+        sess.windows[idx].splitTree.root = Self.balancedNode(root)
+        sessions[sid] = sess
+        return true
+    }
+
+    private static func balancedNode(_ node: SplitNode) -> SplitNode {
+        switch node {
+        case .leaf:
+            return node
+        case .split(let id, let dir, _, let before, let after):
+            return .split(id: id, direction: dir, ratio: 0.5, before: balancedNode(before), after: balancedNode(after))
+        }
+    }
+
+    public func resizeActiveSplit(direction: FocusDirection, amountPercent: Double = 5.0) {
+        let delta = max(0.01, min(0.4, amountPercent / 100.0))
+        updateActiveWindowSplitTree { tree in
+            guard let root = tree.root else { return }
+            let wantDir: SplitDirection = (direction == .left || direction == .right) ? .horizontal : .vertical
+            let sign: Double = (direction == .right || direction == .down) ? 1.0 : -1.0
+            tree.root = Self.adjustRatio(in: root, direction: wantDir, delta: delta * sign)
+        }
+    }
+
+    private static func adjustRatio(in node: SplitNode, direction: SplitDirection, delta: Double) -> SplitNode {
+        switch node {
+        case .leaf:
+            return node
+        case .split(let id, let dir, let ratio, let before, let after):
+            if dir == direction {
+                return .split(id: id, direction: dir, ratio: SplitTreeState.clampRatio(ratio + delta), before: before, after: after)
+            }
+            return .split(
+                id: id,
+                direction: dir,
+                ratio: ratio,
+                before: adjustRatio(in: before, direction: direction, delta: delta),
+                after: adjustRatio(in: after, direction: direction, delta: delta)
+            )
+        }
+    }
+
+    public func swapActivePane(direction: FocusDirection) {
+        updateActiveWindowSplitTree { tree in
+            guard let from = tree.focusedPaneID else { return }
+            let prev = from
+            guard let target = tree.focus(direction), target != prev, let root = tree.root else { return }
+            tree.root = Self.swapLeaves(in: root, a: prev, b: target)
+            tree.focusedPaneID = prev
+        }
+    }
+
+    private static func swapLeaves(in node: SplitNode, a: String, b: String) -> SplitNode {
+        switch node {
+        case .leaf(let id):
+            if id == a { return .leaf(paneID: b) }
+            if id == b { return .leaf(paneID: a) }
+            return node
+        case .split(let id, let dir, let ratio, let before, let after):
+            return .split(id: id, direction: dir, ratio: ratio, before: swapLeaves(in: before, a: a, b: b), after: swapLeaves(in: after, a: a, b: b))
+        }
+    }
+
+    public func closeOtherPanesInActiveWindow() {
+        guard let sid = activeSessionID,
+              var sess = sessions[sid],
+              let activeID = sess.activeWindow?.id,
+              let idx = sess.windows.firstIndex(where: { $0.id == activeID }),
+              let keep = sess.windows[idx].splitTree.focusedPaneID else {
+            return
+        }
+        for (bid, blk) in sess.windows[idx].blocks where bid != keep {
+            floatingPanes.recordClosed(ClosedPaneRecord(blockID: bid, sessionID: sid, windowID: activeID, label: blk.title))
+            sess.windows[idx].blocks.removeValue(forKey: bid)
+        }
+        sess.windows[idx].splitTree = SplitTreeState(root: .leaf(paneID: keep), focusedPaneID: keep)
+        sessions[sid] = sess
+    }
+
+    public func createLocalWindow(label: String? = nil) -> WindowState? {
+        guard let sid = activeSessionID, var sess = sessions[sid] else { return nil }
+        let idx = sess.windows.count + 1
+        let wid = "win-\(UUID().uuidString.prefix(8).lowercased())"
+        let bid = "blk-\(UUID().uuidString.prefix(8).lowercased())"
+        let block = BlockState(
+            from: ViewBlock(block_id: bid, label: label ?? "shell", creator_name: PortalProtocol.creatorTerminal, flavor: PortalProtocol.flavorTerminalShell)
+        )
+        let win = WindowState(
+            id: wid,
+            label: label ?? "Tab \(idx)",
+            splitTree: SplitTreeState(root: .leaf(paneID: bid), focusedPaneID: bid),
+            blocks: [bid: block]
+        )
+        sess.windows.append(win)
+        sess.activeWindowID = wid
+        sessions[sid] = sess
+        return win
+    }
+
+    public func selectTab(indexOneBased: Int) {
+        guard let sid = activeSessionID, var sess = sessions[sid], !sess.windows.isEmpty else { return }
+        let targetIdx: Int
+        if indexOneBased < 0 {
+            targetIdx = sess.windows.count - 1
+        } else {
+            targetIdx = max(0, min(sess.windows.count - 1, indexOneBased - 1))
+        }
+        sess.activeWindowID = sess.windows[targetIdx].id
+        sessions[sid] = sess
+        activity.markSeen(windowID: sess.windows[targetIdx].id)
+    }
+
+    public func cycleTab(delta: Int) {
+        guard let sid = activeSessionID, var sess = sessions[sid], !sess.windows.isEmpty else { return }
+        let cur = sess.windows.firstIndex(where: { $0.id == sess.activeWindowID }) ?? 0
+        let next = (cur + delta + sess.windows.count) % sess.windows.count
+        sess.activeWindowID = sess.windows[next].id
+        sessions[sid] = sess
+        activity.markSeen(windowID: sess.windows[next].id)
+    }
+
+    public func moveActiveTab(forward: Bool) {
+        guard let sid = activeSessionID, var sess = sessions[sid], sess.windows.count > 1,
+              let cur = sess.windows.firstIndex(where: { $0.id == sess.activeWindowID }) else { return }
+        let dst = forward ? min(sess.windows.count - 1, cur + 1) : max(0, cur - 1)
+        guard dst != cur else { return }
+        let item = sess.windows.remove(at: cur)
+        sess.windows.insert(item, at: dst)
+        sessions[sid] = sess
+    }
+
+    public func closeOtherTabsInActiveSession() {
+        guard let sid = activeSessionID, var sess = sessions[sid],
+              let active = sess.activeWindow else { return }
+        sess.windows = [active]
+        sessions[sid] = sess
+    }
+
+    public func moveActiveTabToSession(delta: Int) {
+        let list = sortedSessions
+        guard list.count > 1,
+              let sid = activeSessionID,
+              let curSessIdx = list.firstIndex(where: { $0.id == sid }),
+              var src = sessions[sid],
+              let win = src.activeWindow else { return }
+        let dstIdx = (curSessIdx + delta + list.count) % list.count
+        let dstID = list[dstIdx].id
+        guard var dst = sessions[dstID] else { return }
+        src.windows.removeAll { $0.id == win.id }
+        src.activeWindowID = src.windows.first?.id
+        dst.windows.append(win)
+        dst.activeWindowID = win.id
+        sessions[sid] = src
+        sessions[dstID] = dst
+        activeSessionID = dstID
+    }
+
+    public func moveFocusedPaneToNewTab() {
+        guard let sid = activeSessionID,
+              var sess = sessions[sid],
+              let activeID = sess.activeWindow?.id,
+              let idx = sess.windows.firstIndex(where: { $0.id == activeID }),
+              let pid = sess.windows[idx].splitTree.focusedPaneID,
+              let block = sess.windows[idx].blocks[pid],
+              sess.windows[idx].blocks.count > 1 else { return }
+        sess.windows[idx].splitTree.remove(paneID: pid)
+        sess.windows[idx].blocks.removeValue(forKey: pid)
+        let newWID = "win-\(UUID().uuidString.prefix(8).lowercased())"
+        let newWin = WindowState(
+            id: newWID,
+            label: block.title,
+            splitTree: SplitTreeState(root: .leaf(paneID: pid), focusedPaneID: pid),
+            blocks: [pid: block]
+        )
+        sess.windows.append(newWin)
+        sess.activeWindowID = newWID
+        sessions[sid] = sess
+    }
+
+    public func moveFocusedPane(toWindowID targetWID: String) {
+        guard let sid = activeSessionID,
+              var sess = sessions[sid],
+              let activeID = sess.activeWindow?.id,
+              activeID != targetWID,
+              let srcIdx = sess.windows.firstIndex(where: { $0.id == activeID }),
+              let dstIdx = sess.windows.firstIndex(where: { $0.id == targetWID }),
+              let pid = sess.windows[srcIdx].splitTree.focusedPaneID,
+              let block = sess.windows[srcIdx].blocks[pid] else { return }
+        sess.windows[srcIdx].splitTree.remove(paneID: pid)
+        sess.windows[srcIdx].blocks.removeValue(forKey: pid)
+        if let anchor = sess.windows[dstIdx].splitTree.focusedPaneID {
+            sess.windows[dstIdx].splitTree.split(
+                anchorID: anchor,
+                newPaneID: pid,
+                splitID: "s-\(UUID().uuidString.prefix(6).lowercased())",
+                direction: .horizontal
+            )
+        } else {
+            sess.windows[dstIdx].splitTree = SplitTreeState(root: .leaf(paneID: pid), focusedPaneID: pid)
+        }
+        sess.windows[dstIdx].blocks[pid] = block
+        sess.activeWindowID = targetWID
+        sessions[sid] = sess
+    }
+
+    public func cycleSession(delta: Int) {
+        let list = sortedSessions
+        guard !list.isEmpty else { return }
+        let cur = list.firstIndex(where: { $0.id == activeSessionID }) ?? 0
+        let next = list[(cur + delta + list.count) % list.count]
+        activeSessionID = next.id
+        activeHostID = next.hostID
+    }
+
+    public func renameSession(id: String, name: String) {
+        guard var sess = sessions[id], !name.isEmpty else { return }
+        sess.label = name
+        sessions[id] = sess
+    }
+
+    public func renameActiveTab(name: String) {
+        guard let sid = activeSessionID, var sess = sessions[sid],
+              let activeID = sess.activeWindow?.id,
+              let idx = sess.windows.firstIndex(where: { $0.id == activeID }),
+              !name.isEmpty else { return }
+        sess.windows[idx].label = name
+        sessions[sid] = sess
+    }
+
+    public func createLocalSession(hostID: String? = nil, label: String = "shell") -> SessionState {
+        let hid = hostID ?? activeHostID ?? hosts.first?.id ?? "local"
+        let sid = "sess-\(UUID().uuidString.prefix(8).lowercased())"
+        let wid = "win-\(UUID().uuidString.prefix(8).lowercased())"
+        let bid = "blk-\(UUID().uuidString.prefix(8).lowercased())"
+        let blk = BlockState(
+            from: ViewBlock(block_id: bid, label: label, creator_name: PortalProtocol.creatorTerminal, flavor: PortalProtocol.flavorTerminalShell)
+        )
+        let win = WindowState(
+            id: wid,
+            label: "Tab 1",
+            splitTree: SplitTreeState(root: .leaf(paneID: bid), focusedPaneID: bid),
+            blocks: [bid: blk]
+        )
+        let sess = SessionState(id: sid, hostID: hid, label: label, revision: 1, activeWindowID: wid, windows: [win])
+        sessions[sid] = sess
+        activeHostID = hid
+        activeSessionID = sid
+        return sess
     }
 
     public static func convertViewNode(_ node: ViewNode, fallbackID: String = "root") -> SplitNode? {

@@ -19,13 +19,50 @@ public final class TerminalSurfaceView: NSView, @preconcurrency NSTextInputClien
         didSet { needsDraw() }
     }
 
+    public var panePaddingX: CGFloat = 16 {
+        didSet {
+            if abs(oldValue - panePaddingX) > 0.1 { needsLayout = true; needsDraw() }
+        }
+    }
+
+    public var panePaddingY: CGFloat = 12 {
+        didSet {
+            if abs(oldValue - panePaddingY) > 0.1 { needsLayout = true; needsDraw() }
+        }
+    }
+
+    public var minimumContrast: Float = 1.0 {
+        didSet {
+            renderer?.minimumContrast = minimumContrast
+            needsDraw()
+        }
+    }
+
+    public var inactiveContentOpacity: CGFloat = 0.92 {
+        didSet {
+            alphaValue = isActivePane ? 1.0 : inactiveContentOpacity
+        }
+    }
+
+    public var currentTheme: PortalTheme {
+        didSet {
+            renderer?.theme = currentTheme
+            surface.setDefaultTheme(currentTheme)
+            needsDraw()
+        }
+    }
+
     public var onKeyEvent: ((NSEvent) -> Bool)?
 
     public init(surface: TerminalSurface, theme: PortalTheme = .portalObsidian) {
         self.surface = surface
+        self.currentTheme = theme
         super.init(frame: .zero)
 
         wantsLayer = true
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityIdentifier("portal.terminal.surface.\(surface.blockID)")
         metalLayer.device = MTLCreateSystemDefaultDevice()
         metalLayer.pixelFormat = .bgra8Unorm
         metalLayer.framebufferOnly = false
@@ -52,6 +89,23 @@ public final class TerminalSurfaceView: NSView, @preconcurrency NSTextInputClien
         self.latestFrame = surface.snapshotFrame()
     }
 
+    public func updateTypography(fontFamily: String, fontSize: CGFloat, theme: PortalTheme) {
+        currentTheme = theme
+        guard let dev = metalLayer.device else { return }
+        if let updated = try? MetalTerminalRenderer(
+            device: dev,
+            theme: theme,
+            fontFamily: fontFamily,
+            fontSize: fontSize,
+            scale: metalLayer.contentsScale
+        ) {
+            updated.minimumContrast = minimumContrast
+            self.renderer = updated
+            needsLayout = true
+            needsDraw()
+        }
+    }
+
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) is not supported")
@@ -67,8 +121,8 @@ public final class TerminalSurfaceView: NSView, @preconcurrency NSTextInputClien
         metalLayer.drawableSize = drawableSize
 
         if let renderer {
-            let padX: CGFloat = 16
-            let padY: CGFloat = 12
+            let padX: CGFloat = panePaddingX
+            let padY: CGFloat = panePaddingY
             let cellW = max(1, CGFloat(renderer.shaper.cellWidth))
             let cellH = max(1, CGFloat(renderer.shaper.cellHeight))
             let cols = UInt16(max(4, min(500, Int((drawableSize.width - padX * 2) / cellW))))
@@ -82,6 +136,7 @@ public final class TerminalSurfaceView: NSView, @preconcurrency NSTextInputClien
     }
 
     public func needsDraw() {
+        alphaValue = isActivePane ? 1.0 : inactiveContentOpacity
         guard let renderer,
               let frame = latestFrame ?? surface.snapshotFrame(),
               let drawable = metalLayer.nextDrawable() else {
@@ -90,8 +145,8 @@ public final class TerminalSurfaceView: NSView, @preconcurrency NSTextInputClien
         let cw = CGFloat(renderer.shaper.cellWidth)
         let ch = CGFloat(renderer.shaper.cellHeight)
         let curRect = CGRect(
-            x: 16.0 + CGFloat(frame.cursor.x) * cw,
-            y: 12.0 + CGFloat(frame.cursor.y) * ch,
+            x: panePaddingX + CGFloat(frame.cursor.x) * cw,
+            y: panePaddingY + CGFloat(frame.cursor.y) * ch,
             width: cw,
             height: ch
         )
@@ -99,6 +154,8 @@ public final class TerminalSurfaceView: NSView, @preconcurrency NSTextInputClien
         try? renderer.render(
             frame: frame,
             to: drawable.texture,
+            paddingX: Float(panePaddingX),
+            paddingY: Float(panePaddingY),
             cursorEffect: fx,
             preedit: surface.preedit,
             isActive: isActivePane
