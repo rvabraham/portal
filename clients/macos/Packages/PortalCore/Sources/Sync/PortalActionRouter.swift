@@ -586,7 +586,7 @@ public final class PortalActionRouter {
             let lines = callbacks.onActiveLines?() ?? [""]
             let count = args["count"].flatMap(Int.init)
             let extend = args["select"]?.lowercased() == "true"
-            store.copyMode.move(motion, count: count, lines: lines, extendSelection: extend)
+            store.copyMode.move(motion, lines: lines, count: count, extendSelection: extend)
             return .ok("Moved copy mode cursor \(raw)")
         case "pane.copy_mode.select":
             let mode = CopySelectionMode(rawValue: args["mode"] ?? "char") ?? .char
