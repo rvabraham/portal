@@ -1,0 +1,14 @@
+# Built binaries
+/bin/
+/portal
+/portaldev
+
+# Staged third-party build outputs and downloaded sources
+/third_party/libghostty-vt/build/
+/third_party/libghostty-vt/src/
+/third_party/libghostty-vt/*.tar.gz
+
+# Go test/coverage/profile outputs
+*.test
+*.out
+coverage.txt
