@@ -98,6 +98,10 @@ public struct HostConfiguration: Codable, Equatable, Identifiable, Sendable {
 
 // MARK: - SwiftNIO SSH Transport
 
+public enum SSHTransportError: Error, Sendable {
+    case hostKeyRejected
+}
+
 public final class AcceptAnyHostKeyValidator: NIOSSHClientServerAuthenticationDelegate, @unchecked Sendable {
     public var onHostKeySeen: ((NIOSSHPublicKey) -> Bool)?
 
@@ -107,7 +111,7 @@ public final class AcceptAnyHostKeyValidator: NIOSSHClientServerAuthenticationDe
 
     public func validateHostKey(hostKey: NIOSSHPublicKey, validationCompletePromise: EventLoopPromise<Void>) {
         if let onHostKeySeen, !onHostKeySeen(hostKey) {
-            validationCompletePromise.fail(NIOSSHError.invalidHostKey)
+            validationCompletePromise.fail(SSHTransportError.hostKeyRejected)
             return
         }
         validationCompletePromise.succeed(())

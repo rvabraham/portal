@@ -113,6 +113,13 @@ public final class LayoutSpec: Encodable, Sendable {
     }
 }
 
+private final class WebSocketIteratorBox: @unchecked Sendable {
+    var iterator: AsyncStream<WebSocketMessage>.Iterator
+    init(_ iterator: AsyncStream<WebSocketMessage>.Iterator) {
+        self.iterator = iterator
+    }
+}
+
 private struct ControlResponseWrapper<T: Decodable>: Decodable {
     let payload: T?
 }
@@ -307,9 +314,9 @@ public actor PortalClient {
 
     private func startReader(iterator: AsyncStream<WebSocketMessage>.Iterator) {
         readerTask?.cancel()
+        let box = WebSocketIteratorBox(iterator)
         readerTask = Task { [weak self] in
-            var iter = iterator
-            while let message = await iter.next() {
+            while let message = await box.iterator.next() {
                 guard let self else { return }
                 switch message {
                 case .text(let text):
@@ -792,9 +799,9 @@ public actor TerminalDataStream {
 
     private func startReader(iterator: AsyncStream<WebSocketMessage>.Iterator) {
         readerTask?.cancel()
+        let box = WebSocketIteratorBox(iterator)
         readerTask = Task { [weak self] in
-            var iter = iterator
-            while let msg = await iter.next() {
+            while let msg = await box.iterator.next() {
                 guard let self else { return }
                 switch msg {
                 case .binary(let data):
