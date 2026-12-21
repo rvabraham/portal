@@ -85,12 +85,26 @@ public struct TunnelInfoResponse: Codable, Equatable, Sendable {
     public let client_target: String?
     public let last_owner: String?
     public let connections: Int?
+
+    public init(flavor: String, address: String? = nil, client_target: String? = nil, last_owner: String? = nil, connections: Int? = nil) {
+        self.flavor = flavor
+        self.address = address
+        self.client_target = client_target
+        self.last_owner = last_owner
+        self.connections = connections
+    }
 }
 
 public struct TunnelConnectionRequestedEvent: Codable, Equatable, Sendable {
     public let ref: String
     public let peer: String
     public let client: String
+
+    public init(ref: String, peer: String, client: String) {
+        self.ref = ref
+        self.peer = peer
+        self.client = client
+    }
 }
 
 public enum PortForwardError: Error, LocalizedError, Equatable, Sendable {
