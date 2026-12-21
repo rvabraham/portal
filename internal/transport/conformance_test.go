@@ -31,8 +31,13 @@ import (
 
 func startTestServer(t *testing.T, extraCreators ...server.Creator) (string, *server.Server, *transport.Listener) {
 	t.Helper()
-	dir := t.TempDir()
-	sock := filepath.Join(dir, "server.sock")
+	// Use /tmp so the Unix socket path stays well below macOS's 104-byte sun_path limit.
+	dir, err := os.MkdirTemp("/tmp", "pt-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "s.sock")
 	reg := server.NewRegistry()
 	reg.Add(terminal.NewCreator())
 	for _, c := range extraCreators {
