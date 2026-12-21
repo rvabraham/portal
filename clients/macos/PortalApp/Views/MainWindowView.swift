@@ -1,6 +1,7 @@
 import Actions
 import ClientCore
 import Features
+import GhosttyRender
 import Keymap
 import SplitEngine
 import SwiftUI
@@ -10,45 +11,73 @@ import UniformTypeIdentifiers
 struct MainWindowView: View {
     @Bindable var controller: AppController
 
-    private let bgBase = Color(red: 0.043, green: 0.051, blue: 0.071)
-    private let bgSidebar = Color(red: 0.067, green: 0.082, blue: 0.114)
-    private let borderColor = Color(red: 0.118, green: 0.145, blue: 0.196)
-    private let accentBlue = Color(red: 0.369, green: 0.612, blue: 1.0)
+    private var isDark: Bool { controller.store.isDarkAppearance }
+    private var bgCanvas: Color {
+        isDark ? Color(red: 0.039, green: 0.043, blue: 0.059) : Color(red: 0.925, green: 0.933, blue: 0.949)
+    }
+    private var bgSidebar: Color {
+        isDark ? Color(red: 0.059, green: 0.067, blue: 0.090) : Color(red: 0.961, green: 0.965, blue: 0.973)
+    }
+    private var bgCard: Color {
+        isDark ? Color(red: 0.071, green: 0.082, blue: 0.110) : Color.white
+    }
+    private var bgCardHeader: Color {
+        isDark ? Color(red: 0.082, green: 0.094, blue: 0.125) : Color(red: 0.980, green: 0.982, blue: 0.988)
+    }
+    private var borderSubtle: Color {
+        isDark ? Color.white.opacity(0.085) : Color.black.opacity(0.085)
+    }
+    private var borderActive: Color {
+        let activeDoc = controller.activeThemeDocument().toPortalTheme()
+        let b = activeDoc.paneBorderActive
+        return Color(red: Double(b.r) / 255, green: Double(b.g) / 255, blue: Double(b.b) / 255)
+    }
+    private var textPrimary: Color {
+        isDark ? Color(red: 0.906, green: 0.922, blue: 0.953) : Color(red: 0.082, green: 0.098, blue: 0.133)
+    }
+    private var textMuted: Color {
+        isDark ? Color(red: 0.510, green: 0.545, blue: 0.620) : Color(red: 0.400, green: 0.435, blue: 0.506)
+    }
+    private var accentBlue: Color {
+        isDark ? Color(red: 0.369, green: 0.612, blue: 1.0) : Color(red: 0.145, green: 0.388, blue: 0.922)
+    }
 
     var body: some View {
         @Bindable var store = controller.store
         ZStack {
             HStack(spacing: 0) {
-                if controller.store.sidebarVisible {
+                if controller.store.sidebarVisible && controller.store.toolbarLayout == "left" {
                     sidebarView
-                        .frame(width: 256)
+                        .frame(width: 244)
                         .background(bgSidebar)
                     Rectangle()
-                        .fill(borderColor)
+                        .fill(borderSubtle)
                         .frame(width: 1)
                 }
 
                 VStack(spacing: 0) {
-                    topBarView
-                        .frame(height: 42)
-                        .background(bgSidebar.opacity(0.85))
-                    Rectangle()
-                        .fill(borderColor)
-                        .frame(height: 1)
+                    if controller.store.toolbarLayout == "above" || !controller.store.sidebarVisible {
+                        horizontalTabBar
+                            .frame(height: 44)
+                            .background(bgSidebar)
+                        Rectangle()
+                            .fill(borderSubtle)
+                            .frame(height: 1)
+                    }
 
                     if controller.store.findBarOpen {
                         findBarView
-                        Rectangle().fill(borderColor).frame(height: 1)
+                        Rectangle().fill(borderSubtle).frame(height: 1)
                     }
 
                     if controller.store.copyMode.isActive {
                         copyModeBanner
-                        Rectangle().fill(borderColor).frame(height: 1)
+                        Rectangle().fill(borderSubtle).frame(height: 1)
                     }
 
                     workspaceView
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(bgBase)
+                        .background(bgCanvas)
                         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
                             for provider in providers {
                                 _ = provider.loadObject(ofClass: URL.self) { url, _ in
@@ -63,7 +92,7 @@ struct MainWindowView: View {
                         }
                 }
             }
-            .background(bgBase)
+            .background(bgCanvas)
 
             // Floating in-app notice toast
             if let notice = controller.store.activity.notices.first {
@@ -79,24 +108,43 @@ struct MainWindowView: View {
 
             // Session Switcher (`cmd+k`)
             if controller.store.sessionPickerOpen {
-                overlayModal(title: "Switch Session", query: $controller.commandQuery) {
-                    ForEach(controller.store.sortedSessions) { sess in
+                overlayModal(
+                    title: "Switch Session",
+                    subtitle: "\(controller.store.sortedSessions.count) active",
+                    query: $controller.commandQuery,
+                    shortcutHint: "⌘K",
+                    modalIdentifier: "portal.modal.sessionPicker"
+                ) {
+                    let q = controller.commandQuery.lowercased()
+                    ForEach(controller.store.sortedSessions.filter { q.isEmpty || $0.label.lowercased().contains(q) }) { sess in
+                        let active = sess.id == controller.store.activeSessionID
                         Button {
                             controller.store.sessionPickerOpen = false
                             Task { await controller.selectSession(hostID: sess.hostID, sessionID: sess.id) }
                         } label: {
-                            HStack {
-                                Image(systemName: "terminal")
-                                    .foregroundStyle(accentBlue)
-                                Text(sess.label)
+                            HStack(spacing: 10) {
+                                Image(systemName: active ? "checkmark.circle.fill" : "terminal")
+                                    .foregroundStyle(active ? accentBlue : textMuted)
+                                    .frame(width: 16)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(sess.label)
+                                        .font(.system(size: 13, weight: active ? .semibold : .medium))
+                                        .foregroundStyle(textPrimary)
+                                    Text("\(sess.windows.count) tab\(sess.windows.count == 1 ? "" : "s") · \(sess.hostID)")
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(textMuted)
+                                }
                                 Spacer()
-                                Text(sess.hostID)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
                             }
-                            .padding(.vertical, 6)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 7)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(active ? accentBlue.opacity(isDark ? 0.18 : 0.12) : Color.clear)
+                            )
                         }
                         .buttonStyle(.plain)
+                        .accessibilityIdentifier("portal.sessionPicker.item.\(sess.id)")
                     }
                 } onDismiss: {
                     controller.store.sessionPickerOpen = false
@@ -105,7 +153,13 @@ struct MainWindowView: View {
 
             // Go to Anything (`cmd+p`)
             if controller.store.goToAnythingOpen {
-                overlayModal(title: "Go to Anything", query: $controller.goToQuery) {
+                overlayModal(
+                    title: "Go to Anything",
+                    subtitle: "Hosts, sessions, tabs, panes & activity",
+                    query: $controller.goToQuery,
+                    shortcutHint: "⌘P",
+                    modalIdentifier: "portal.modal.goToAnything"
+                ) {
                     let results = GoToAnythingEngine.filter(query: controller.goToQuery, items: controller.goToItems())
                     ForEach(results) { item in
                         Button {
@@ -119,24 +173,31 @@ struct MainWindowView: View {
                                 }
                             }
                         } label: {
-                            HStack {
+                            HStack(spacing: 10) {
                                 Text(item.kind.rawValue.uppercased())
                                     .font(.system(size: 9, weight: .bold, design: .monospaced))
-                                    .padding(.horizontal, 5)
+                                    .foregroundStyle(accentBlue)
+                                    .padding(.horizontal, 6)
                                     .padding(.vertical, 2)
-                                    .background(accentBlue.opacity(0.2))
-                                    .clipShape(RoundedRectangle(cornerRadius: 3))
-                                VStack(alignment: .leading) {
-                                    Text(item.title).font(.system(size: 12, weight: .medium))
+                                    .background(accentBlue.opacity(isDark ? 0.18 : 0.12))
+                                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(item.title)
+                                        .font(.system(size: 12.5, weight: .medium))
+                                        .foregroundStyle(textPrimary)
                                     if !item.subtitle.isEmpty {
-                                        Text(item.subtitle).font(.caption2).foregroundStyle(.secondary)
+                                        Text(item.subtitle)
+                                            .font(.system(size: 10.5))
+                                            .foregroundStyle(textMuted)
                                     }
                                 }
                                 Spacer()
                             }
-                            .padding(.vertical, 4)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityIdentifier("portal.goTo.item.\(item.id)")
                     }
                 } onDismiss: {
                     controller.store.goToAnythingOpen = false
@@ -145,46 +206,70 @@ struct MainWindowView: View {
 
             // Command Palette (`cmd+shift+p`) over all 238 actions
             if controller.store.commandPaletteOpen {
-                overlayModal(title: "Command Palette (238 actions)", query: $controller.commandQuery) {
-                    let matches = controller.dispatcher.palette.search(controller.commandQuery, limit: 40)
-                    ForEach(matches) { match in
+                overlayModal(
+                    title: "Command Palette",
+                    subtitle: "\(ActionCatalog.all.count) actions · \(BlockActionCatalog.all.count) block methods",
+                    query: $controller.commandQuery,
+                    shortcutHint: "⌘⇧P",
+                    modalIdentifier: "portal.modal.commandPalette"
+                ) {
+                    let matches = controller.dispatcher.palette.search(controller.commandQuery, limit: 18)
+                    ForEach(Array(matches.enumerated()), id: \.element.id) { idx, match in
+                        let isTop = (idx == 0)
                         Button {
                             controller.store.commandPaletteOpen = false
                             controller.performAction(match.action.id, source: .palette)
                         } label: {
-                            HStack {
+                            HStack(spacing: 10) {
+                                Image(systemName: actionIcon(for: match.action.group))
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(isTop ? accentBlue : textMuted)
+                                    .frame(width: 18)
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(match.action.title)
-                                        .font(.system(size: 12, weight: .medium))
+                                        .font(.system(size: 12.5, weight: isTop ? .semibold : .medium))
+                                        .foregroundStyle(textPrimary)
                                     Text("\(match.action.group) · \(match.action.id)")
                                         .font(.system(size: 10, design: .monospaced))
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(textMuted)
                                 }
                                 Spacer()
                                 if let sc = match.action.defaultShortcuts.first {
-                                    Text(sc)
-                                        .font(.system(.caption2, design: .monospaced))
-                                        .padding(.horizontal, 5)
-                                        .padding(.vertical, 2)
-                                        .background(Color.white.opacity(0.08))
-                                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                                    shortcutCap(sc)
                                 }
                             }
-                            .padding(.vertical, 4)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6.5)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(isTop ? accentBlue.opacity(isDark ? 0.20 : 0.12) : Color.clear)
+                            )
                         }
                         .buttonStyle(.plain)
+                        .accessibilityIdentifier("portal.palette.action.\(match.action.id)")
                     }
                 } onDismiss: {
                     controller.store.commandPaletteOpen = false
                 }
             }
         }
+        .accessibilityIdentifier("portal.mainWindow.root")
         .sheet(isPresented: $controller.showAddHostSheet) {
             AddSSHHostSheet { config in
                 controller.showAddHostSheet = false
+                controller.store.addHostSheetOpen = false
                 Task { await controller.connectHost(config) }
             } onCancel: {
                 controller.showAddHostSheet = false
+                controller.store.addHostSheetOpen = false
+            }
+        }
+        .sheet(isPresented: $store.addHostSheetOpen) {
+            AddSSHHostSheet { config in
+                controller.store.addHostSheetOpen = false
+                Task { await controller.connectHost(config) }
+            } onCancel: {
+                controller.store.addHostSheetOpen = false
             }
         }
         .sheet(isPresented: $store.portForwardSheetOpen) {
@@ -195,232 +280,483 @@ struct MainWindowView: View {
         }
     }
 
+    // MARK: - Left Sidebar (Rex 1:1 Layout)
+
     private var sidebarView: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text("PORTAL")
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 0) {
+            // Titlebar row with macOS traffic light clearance
+            HStack(spacing: 6) {
+                if controller.store.activitySidebarMode {
+                    Button {
+                        controller.store.activitySidebarMode = false
+                    } label: {
+                        Image(systemName: "sidebar.left")
+                            .font(.system(size: 12))
+                            .foregroundStyle(textMuted)
+                            .frame(width: 24, height: 24)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityIdentifier("portal.sidebar.collapse")
+                    .accessibilityLabel("Toggle Sidebar")
+                } else {
+                    Spacer().frame(width: 58)
+                }
+
                 Spacer()
+
+                // Activity Eye toggle with unread dot/count
                 Button {
-                    controller.store.activitySidebarMode.toggle()
+                    controller.performAction("client.sidebar.activity.toggle")
                 } label: {
-                    Image(systemName: controller.store.activitySidebarMode ? "bell.badge.fill" : "bell")
+                    ZStack(alignment: .topTrailing) {
+                        Image(systemName: controller.store.activitySidebarMode ? "eye.fill" : "eye")
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(controller.store.activitySidebarMode ? accentBlue : textMuted)
+                            .frame(width: 26, height: 26)
+                            .background(
+                                Circle()
+                                    .fill(controller.store.activitySidebarMode
+                                          ? (isDark ? Color.white.opacity(0.11) : Color.black.opacity(0.08))
+                                          : Color.clear)
+                            )
+                        let badge = controller.store.activity.dockBadgeCount
+                        if badge > 0 {
+                            Circle()
+                                .fill(accentBlue)
+                                .frame(width: 7, height: 7)
+                                .offset(x: -3, y: 4)
+                        }
+                    }
                 }
                 .buttonStyle(.borderless)
+                .help("Activity View")
+                .accessibilityIdentifier("portal.sidebar.activityToggle")
+                .accessibilityLabel("Toggle Activity View")
+
                 Button {
-                    Task { await controller.createSession() }
+                    controller.performAction("client.palette.toggle")
+                } label: {
+                    Image(systemName: "command")
+                        .font(.system(size: 12))
+                        .foregroundStyle(textMuted)
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(.borderless)
+                .help("Command Palette (⌘⇧P)")
+                .accessibilityIdentifier("portal.sidebar.paletteButton")
+                .accessibilityLabel("Open Command Palette")
+
+                Button {
+                    controller.performAction("session.new")
                 } label: {
                     Image(systemName: "plus")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(textMuted)
+                        .frame(width: 24, height: 24)
                 }
                 .buttonStyle(.borderless)
+                .help("New Session (⌘N)")
+                .accessibilityIdentifier("portal.sidebar.newSession")
+                .accessibilityLabel("New Session")
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 18)
+            .padding(.horizontal, 10)
+            .padding(.top, 10)
+            .padding(.bottom, 8)
 
-            // Activity Capsules section
-            let capsules = controller.store.activity.capsules()
-            if !capsules.isEmpty || controller.store.activitySidebarMode {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("ACTIVITY")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 14)
-                    if capsules.isEmpty {
-                        Text("All quiet")
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                            .padding(.horizontal, 14)
-                    } else {
-                        ForEach(capsules.prefix(5)) { cap in
-                            HStack(spacing: 6) {
-                                Circle()
-                                    .fill(activityColor(cap.state))
-                                    .frame(width: 7, height: 7)
-                                Text(cap.label)
-                                    .font(.caption.weight(.medium))
-                                    .lineLimit(1)
-                                Spacer()
-                                Text(cap.blockedKind?.rawValue ?? cap.state.rawValue)
-                                    .font(.system(size: 9, design: .monospaced))
-                                    .foregroundStyle(activityColor(cap.state))
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(activityColor(cap.state).opacity(0.12))
-                            .clipShape(Capsule())
-                            .padding(.horizontal, 8)
-                        }
-                    }
+            // Main Sidebar Scroll Area
+            ScrollView {
+                if controller.store.activitySidebarMode {
+                    activitySidebarContent
+                } else {
+                    workspaceSidebarContent
                 }
             }
 
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("HOSTS")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Add SSH") { controller.showAddHostSheet = true }
-                        .font(.caption2)
-                        .buttonStyle(.borderless)
-                }
-                .padding(.horizontal, 14)
+            Rectangle().fill(borderSubtle).frame(height: 1)
 
-                ForEach(controller.store.hosts) { host in
-                    HStack(spacing: 8) {
+            // Bottom Footer Toolbar
+            HStack(spacing: 10) {
+                Button {
+                    controller.performAction("client.settings")
+                } label: {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(textMuted)
+                }
+                .buttonStyle(.borderless)
+                .help("Settings (⌘,)")
+                .accessibilityIdentifier("portal.sidebar.settings")
+                .accessibilityLabel("Settings")
+
+                Button {
+                    controller.store.portForwardSheetOpen = true
+                } label: {
+                    Image(systemName: "point.3.connected.trianglepath.dotted")
+                        .font(.system(size: 12))
+                        .foregroundStyle(textMuted)
+                }
+                .buttonStyle(.borderless)
+                .help("Port Forwarding")
+                .accessibilityIdentifier("portal.sidebar.portForward")
+                .accessibilityLabel("Port Forwarding")
+
+                Spacer()
+
+                Button {
+                    controller.store.audioControlsOpen.toggle()
+                } label: {
+                    Image(systemName: controller.store.audioStatus.microphoneEnabled ? "waveform.circle.fill" : "waveform")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(controller.store.audioStatus.microphoneEnabled ? accentBlue : textMuted)
+                }
+                .buttonStyle(.borderless)
+                .help("Audio Controls")
+                .accessibilityIdentifier("portal.sidebar.audio")
+                .popover(isPresented: Bindable(controller.store).audioControlsOpen) {
+                    AudioControlsView(controller: controller)
+                }
+
+                Button {
+                    controller.performAction("client.tab_style.toggle")
+                } label: {
+                    Image(systemName: "dock.rectangle")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(textMuted)
+                }
+                .buttonStyle(.borderless)
+                .help("Switch to Top Tab Bar")
+                .accessibilityIdentifier("portal.sidebar.tabStyleToggle")
+
+                Button {
+                    controller.showAddHostSheet = true
+                } label: {
+                    Image(systemName: "globe")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(textMuted)
+                }
+                .buttonStyle(.borderless)
+                .help("Add Remote Host…")
+                .accessibilityIdentifier("portal.sidebar.addHost")
+                .accessibilityLabel("Add Remote Host")
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+        }
+        .accessibilityIdentifier("portal.sidebar.root")
+    }
+
+    private var workspaceSidebarContent: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ForEach(controller.store.hosts) { host in
+                let hostSessions = controller.store.sortedSessions.filter { $0.hostID == host.id }
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Image(systemName: host.isLocal ? "display" : "server.rack")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(textMuted)
+                        Text(host.name)
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(textPrimary.opacity(0.85))
                         Circle()
                             .fill(hostStatusColor(host.status))
-                            .frame(width: 7, height: 7)
-                        Text(host.name)
-                            .font(.system(size: 12, weight: .medium))
+                            .frame(width: 5.5, height: 5.5)
                         Spacer()
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 4)
-                }
-            }
+                    .padding(.horizontal, 12)
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text("SESSIONS")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 14)
+                    ForEach(hostSessions) { sess in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(sess.label)
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(textMuted)
+                                .padding(.horizontal, 12)
+                                .padding(.top, 2)
 
-                ScrollView {
-                    LazyVStack(spacing: 2) {
-                        ForEach(controller.store.sortedSessions) { sess in
-                            let selected = sess.id == controller.store.activeSessionID
-                            Button {
-                                Task { await controller.selectSession(hostID: sess.hostID, sessionID: sess.id) }
-                            } label: {
-                                HStack(spacing: 8) {
-                                    Image(systemName: "rectangle.split.2x1")
-                                        .font(.caption)
-                                        .foregroundStyle(selected ? accentBlue : .secondary)
-                                    Text(sess.label)
-                                        .font(.system(size: 12, weight: selected ? .semibold : .regular))
-                                        .lineLimit(1)
-                                    Spacer()
+                            ForEach(sess.windows) { win in
+                                let isSelected = (sess.id == controller.store.activeSessionID && win.id == controller.store.activeWindow?.id)
+                                let firstBlock = win.splitTree.focusedPaneID.flatMap { win.blocks[$0] } ?? win.blocks.values.first
+                                let rowTitle = firstBlock?.title ?? win.label
+                                let cap = controller.store.activity.capsules().first { $0.windowID == win.id }
+                                Button {
+                                    Task {
+                                        await controller.selectSession(hostID: sess.hostID, sessionID: sess.id)
+                                        controller.store.sessions[sess.id]?.activeWindowID = win.id
+                                    }
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        programBadge(title: rowTitle, state: cap?.state)
+                                        VStack(alignment: .leading, spacing: 0.5) {
+                                            HStack(spacing: 4) {
+                                                Text(rowTitle)
+                                                    .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                                                    .foregroundStyle(isSelected ? textPrimary : textPrimary.opacity(0.88))
+                                                    .lineLimit(1)
+                                            }
+                                            if let sub = cap?.message, !sub.isEmpty {
+                                                Text(sub)
+                                                    .font(.system(size: 10))
+                                                    .foregroundStyle(activityColor(cap!.state))
+                                                    .lineLimit(1)
+                                            }
+                                        }
+                                        Spacer()
+                                        if isSelected {
+                                            Image(systemName: "ellipsis")
+                                                .font(.system(size: 10))
+                                                .foregroundStyle(textMuted)
+                                        } else if let cap, cap.state == .blocked {
+                                            Circle()
+                                                .fill(Color.orange)
+                                                .frame(width: 6, height: 6)
+                                        }
+                                    }
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 5.5)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                            .fill(isSelected
+                                                  ? (isDark ? Color.white.opacity(0.11) : Color.white)
+                                                  : Color.clear)
+                                            .shadow(color: isSelected && !isDark ? Color.black.opacity(0.06) : Color.clear, radius: 2, y: 1)
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                            .stroke(isSelected ? borderSubtle : Color.clear, lineWidth: 1)
+                                    )
                                 }
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(selected ? accentBlue.opacity(0.16) : Color.clear)
-                                .clipShape(RoundedRectangle(cornerRadius: 6))
+                                .buttonStyle(.plain)
+                                .padding(.horizontal, 8)
+                                .accessibilityIdentifier("portal.sidebar.tab.\(win.id)")
                             }
-                            .buttonStyle(.plain)
-                            .padding(.horizontal, 8)
                         }
                     }
                 }
             }
-            Spacer()
+        }
+        .padding(.vertical, 4)
+    }
 
-            HStack {
+    private var activitySidebarContent: some View {
+        let capsules = controller.store.activity.capsules()
+        let working = capsules.filter { $0.state == .working || $0.state == .blocked }
+        let done = capsules.filter { $0.state == .done || $0.state == .error || $0.state == .idle }
+
+        return VStack(alignment: .leading, spacing: 14) {
+            if capsules.isEmpty {
+                VStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle")
+                        .font(.title3)
+                        .foregroundStyle(textMuted)
+                    Text("All quiet")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(textMuted)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 36)
+            } else {
+                if !working.isEmpty {
+                    activityGroup(title: "Working", items: working)
+                }
+                if !done.isEmpty {
+                    activityGroup(title: "Done", items: done)
+                }
+            }
+        }
+        .padding(.vertical, 6)
+        .accessibilityIdentifier("portal.sidebar.activityList")
+    }
+
+    private func activityGroup(title: String, items: [ActivityCapsule]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(textMuted)
+                .padding(.horizontal, 12)
+
+            ForEach(items) { cap in
+                let isSelected = (cap.windowID == controller.store.activeWindow?.id)
                 Button {
-                    controller.store.preferencesOpen = true
+                    Task {
+                        await controller.selectSession(hostID: controller.store.activeHostID ?? "local", sessionID: cap.sessionID)
+                        await controller.focusPane(blockID: cap.blockID)
+                    }
                 } label: {
-                    Label("Settings", systemImage: "gearshape")
-                        .font(.caption)
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(spacing: 8) {
+                            programBadge(title: cap.label, state: cap.state)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(cap.label)
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(textPrimary)
+                                    .lineLimit(1)
+                                Text(cap.sessionID)
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(textMuted)
+                            }
+                            Spacer()
+                            Circle()
+                                .fill(activityColor(cap.state))
+                                .frame(width: 6, height: 6)
+                        }
+                        if !cap.message.isEmpty {
+                            Text(cap.message)
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(textPrimary.opacity(0.82))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(
+                                    Capsule()
+                                        .fill(activityColor(cap.state).opacity(isDark ? 0.16 : 0.12))
+                                )
+                                .lineLimit(1)
+                        }
+                    }
+                    .padding(9)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(isSelected ? bgCard : Color.clear)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(isSelected ? borderSubtle : Color.clear, lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 8)
+                .accessibilityIdentifier("portal.activity.capsule.\(cap.blockID)")
+            }
+        }
+    }
+
+    // MARK: - Horizontal Top Tab Bar (Hero Tabs Mode)
+
+    private var horizontalTabBar: some View {
+        HStack(spacing: 8) {
+            if !controller.store.sidebarVisible {
+                Spacer().frame(width: 58)
+                Button { controller.performAction("client.sidebar.toggle") } label: {
+                    Image(systemName: "sidebar.left")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(textMuted)
                 }
                 .buttonStyle(.borderless)
-                Spacer()
-                Text(controller.store.activeThemeID)
-                    .font(.system(size: 9, design: .monospaced))
-                    .foregroundStyle(.tertiary)
+                .accessibilityIdentifier("portal.topbar.sidebarToggle")
             }
-            .padding(.horizontal, 14)
-            .padding(.bottom, 12)
-        }
-    }
 
-    @ViewBuilder
-    private var topBarView: some View {
-        @Bindable var store = controller.store
-        HStack(spacing: 10) {
-            Button { controller.performAction("client.sidebar.toggle") } label: {
-                Image(systemName: "sidebar.left")
+            Button { controller.performAction("session.switch") } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "display")
+                        .font(.system(size: 11))
+                        .foregroundStyle(textMuted)
+                    VStack(alignment: .leading, spacing: -1) {
+                        Text(controller.store.activeSession?.label ?? "Portal")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(textPrimary)
+                        Text(controller.store.hosts.first(where: { $0.id == controller.store.activeHostID })?.name ?? "This Mac")
+                            .font(.system(size: 9))
+                            .foregroundStyle(textMuted)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(
+                    Capsule()
+                        .fill(isDark ? Color.white.opacity(0.08) : Color.white)
+                )
+                .overlay(Capsule().stroke(borderSubtle, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("portal.topbar.sessionSwitcher")
+
+            if let session = controller.store.activeSession {
+                ForEach(session.windows) { win in
+                    let active = (win.id == controller.store.activeWindow?.id)
+                    Button {
+                        controller.store.sessions[session.id]?.activeWindowID = win.id
+                    } label: {
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(active ? accentBlue : textMuted.opacity(0.4))
+                                .frame(width: 6, height: 6)
+                            Text(win.label)
+                                .font(.system(size: 11.5, weight: active ? .semibold : .medium))
+                                .foregroundStyle(active ? textPrimary : textMuted)
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(
+                            Capsule()
+                                .fill(active ? (isDark ? Color.white.opacity(0.11) : Color.white) : Color.clear)
+                        )
+                        .overlay(Capsule().stroke(active ? borderSubtle : Color.clear, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("portal.topbar.tab.\(win.id)")
+                }
+            }
+
+            Button { controller.performAction("session.tab.new") } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(textMuted)
+                    .frame(width: 24, height: 24)
             }
             .buttonStyle(.borderless)
-
-            Text(controller.store.activeSession?.label ?? "Portal")
-                .font(.system(size: 13, weight: .medium))
-
-            if controller.store.activity.dockBadgeCount > 0 {
-                Text("\(controller.store.activity.dockBadgeCount)")
-                    .font(.system(size: 10, weight: .bold))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color.orange)
-                    .foregroundStyle(.black)
-                    .clipShape(Capsule())
-            }
+            .accessibilityIdentifier("portal.topbar.newTab")
 
             Spacer()
 
-            Button { controller.store.portForwardSheetOpen = true } label: {
-                Image(systemName: "point.3.connected.trianglepath.dotted")
-            }
-            .buttonStyle(.borderless)
-            .help("Port Forwarding")
-
-            Button { controller.store.audioControlsOpen.toggle() } label: {
-                Image(systemName: controller.store.audioStatus.microphoneEnabled ? "waveform.circle.fill" : "waveform")
-            }
-            .buttonStyle(.borderless)
-            .popover(isPresented: $store.audioControlsOpen) {
-                AudioControlsView(controller: controller)
-            }
-
-            Button { controller.performAction("pane.split.right") } label: {
-                Image(systemName: "rectangle.split.2x1")
-            }
-            .buttonStyle(.borderless)
-            Button { controller.performAction("pane.split.down") } label: {
-                Image(systemName: "rectangle.split.1x2")
-            }
-            .buttonStyle(.borderless)
-            Button { controller.performAction("pane.zoom") } label: {
-                Image(systemName: "arrow.up.left.and.arrow.down.right")
-            }
-            .buttonStyle(.borderless)
             Button { controller.performAction("client.palette.toggle") } label: {
                 Image(systemName: "command")
+                    .font(.system(size: 12))
+                    .foregroundStyle(textMuted)
             }
             .buttonStyle(.borderless)
-            .help("Command Palette (⌘⇧P)")
+            .accessibilityIdentifier("portal.topbar.palette")
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 12)
     }
+
+    // MARK: - Find Bar & Copy Mode Banner
 
     @ViewBuilder
     private var findBarView: some View {
         @Bindable var store = controller.store
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            Image(systemName: "magnifyingglass")
+                .font(.caption)
+                .foregroundStyle(textMuted)
             TextField("Find in terminal…", text: $store.findBar.query)
                 .textFieldStyle(.plain)
+                .font(.system(size: 12.5))
+                .accessibilityIdentifier("portal.findBar.query")
             Toggle("Aa", isOn: $store.findBar.isCaseSensitive)
                 .toggleStyle(.button)
                 .font(.caption2)
+                .accessibilityIdentifier("portal.findBar.caseSensitive")
             Toggle(".*", isOn: $store.findBar.isRegex)
                 .toggleStyle(.button)
                 .font(.caption2)
+                .accessibilityIdentifier("portal.findBar.regex")
             if !controller.store.findBar.statusLabel.isEmpty {
                 Text(controller.store.findBar.statusLabel)
                     .font(.system(.caption2, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(textMuted)
             }
             Button { controller.performAction("client.find.previous") } label: { Image(systemName: "chevron.up") }
                 .buttonStyle(.borderless)
+                .accessibilityIdentifier("portal.findBar.previous")
             Button { controller.performAction("client.find.next") } label: { Image(systemName: "chevron.down") }
                 .buttonStyle(.borderless)
+                .accessibilityIdentifier("portal.findBar.next")
             Button { controller.performAction("client.find.close") } label: { Image(systemName: "xmark") }
                 .buttonStyle(.borderless)
+                .accessibilityIdentifier("portal.findBar.close")
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 6)
+        .padding(.vertical, 7)
         .background(bgSidebar)
+        .accessibilityIdentifier("portal.findBar.root")
     }
 
     private var copyModeBanner: some View {
@@ -428,45 +764,47 @@ struct MainWindowView: View {
             Text(controller.store.copyMode.statusMessage)
                 .font(.system(size: 11, weight: .bold, design: .monospaced))
                 .foregroundStyle(.black)
-                .padding(.horizontal, 6)
+                .padding(.horizontal, 7)
                 .padding(.vertical, 2)
                 .background(Color.yellow)
-                .clipShape(RoundedRectangle(cornerRadius: 4))
+                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
             Text("hjkl move · v/V/^v select · y yank · / search · q exit")
                 .font(.caption2)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(textMuted)
             Spacer()
             Button("Exit") { controller.performAction("pane.copy_mode.exit") }
                 .buttonStyle(.borderless)
                 .font(.caption)
+                .accessibilityIdentifier("portal.copyMode.exit")
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 5)
+        .padding(.vertical, 6)
         .background(bgSidebar)
+        .accessibilityIdentifier("portal.copyMode.banner")
     }
+
+    // MARK: - Split Pane Workspace (Rounded Cards with Minimal Header Bars)
 
     @ViewBuilder
     private var workspaceView: some View {
         if let win = controller.store.activeWindow, win.splitTree.root != nil {
             GeometryReader { geo in
+                let gap: Double = 8
                 let rects = win.splitTree.layoutRects(
-                    width: Double(geo.size.width),
-                    height: Double(geo.size.height)
+                    width: max(1, Double(geo.size.width) - gap),
+                    height: max(1, Double(geo.size.height) - gap)
                 )
                 ZStack(alignment: .topLeading) {
                     ForEach(rects, id: \.paneID) { rect in
                         let isFocused = (rect.paneID == win.splitTree.focusedPaneID)
-                        TerminalPaneRepresentable(
-                            surface: controller.surface(for: rect.paneID),
-                            isActive: isFocused,
-                            onKeyEvent: { controller.handleKeyEvent($0) }
+                        let block = win.blocks[rect.paneID]
+                        paneCardView(
+                            paneID: rect.paneID,
+                            title: block?.title ?? "Terminal",
+                            isFocused: isFocused
                         )
-                        .frame(width: max(1, rect.width - 2), height: max(1, rect.height - 2))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 4)
-                                .stroke(isFocused ? accentBlue.opacity(0.65) : borderColor, lineWidth: isFocused ? 1.5 : 0.75)
-                        )
-                        .offset(x: rect.x + 1, y: rect.y + 1)
+                        .frame(width: max(1, rect.width - gap), height: max(1, rect.height - gap))
+                        .offset(x: rect.x + gap, y: rect.y + gap)
                         .onTapGesture {
                             Task { await controller.focusPane(blockID: rect.paneID) }
                         }
@@ -477,7 +815,7 @@ struct MainWindowView: View {
                     if !parked.isEmpty {
                         VStack {
                             Spacer()
-                            HStack {
+                            HStack(spacing: 8) {
                                 Spacer()
                                 ForEach(parked) { fp in
                                     Button {
@@ -487,23 +825,28 @@ struct MainWindowView: View {
                                             .font(.caption)
                                             .padding(.horizontal, 10)
                                             .padding(.vertical, 5)
-                                            .background(bgSidebar.opacity(0.95))
+                                            .background(bgCard)
                                             .clipShape(Capsule())
                                             .overlay(Capsule().stroke(accentBlue.opacity(0.5), lineWidth: 1))
+                                            .shadow(color: Color.black.opacity(0.25), radius: 6, y: 2)
                                     }
                                     .buttonStyle(.plain)
+                                    .accessibilityIdentifier("portal.floatingPane.capsule.\(fp.id)")
                                 }
                             }
-                            .padding(12)
+                            .padding(14)
                         }
                     }
                 }
             }
         } else {
-            VStack(spacing: 10) {
+            VStack(spacing: 12) {
+                Image(systemName: "terminal")
+                    .font(.largeTitle)
+                    .foregroundStyle(textMuted)
                 Text("No active terminal")
                     .font(.headline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(textPrimary)
                 if let err = controller.lastError {
                     Text(err)
                         .font(.caption)
@@ -512,63 +855,295 @@ struct MainWindowView: View {
                 Button("New Session") {
                     Task { await controller.createSession() }
                 }
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("portal.emptyState.newSession")
             }
         }
+    }
+
+    private func paneCardView(paneID: String, title: String, isFocused: Bool) -> some View {
+        let previewLines = controller.previewLinesByBlock[paneID]
+        let cardBorderColor = isFocused && controller.store.activePaneBorderEnabled
+            ? borderActive.opacity(isDark ? 0.72 : 0.65)
+            : borderSubtle
+        let cardBorderWidth: CGFloat = isFocused && controller.store.activePaneBorderEnabled ? 1.25 : 1.0
+
+        return VStack(spacing: 0) {
+            // Minimal per-pane header bar matching Rex screenshot
+            HStack(spacing: 7) {
+                programGlyph(for: title)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(isFocused ? textPrimary.opacity(0.9) : textMuted)
+
+                Text(title)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(isFocused ? textPrimary : textPrimary.opacity(0.75))
+                    .lineLimit(1)
+
+                Spacer()
+
+                if isFocused {
+                    paneHeaderButton(icon: "rectangle.split.2x1", help: "Split Right (⌘D)", id: "portal.pane.splitRight.\(paneID)") {
+                        controller.performAction("pane.split.right")
+                    }
+                    paneHeaderButton(icon: "rectangle.split.1x2", help: "Split Down (⌘⇧D)", id: "portal.pane.splitDown.\(paneID)") {
+                        controller.performAction("pane.split.down")
+                    }
+                    paneHeaderButton(icon: "arrow.up.left.and.arrow.down.right", help: "Zoom Pane (⌘⇧↩)", id: "portal.pane.zoom.\(paneID)") {
+                        controller.performAction("pane.zoom")
+                    }
+                    paneHeaderButton(icon: "xmark", help: "Close Pane (⌘W)", id: "portal.pane.close.\(paneID)") {
+                        controller.performAction("pane.close")
+                    }
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 32)
+            .background(bgCardHeader)
+
+            Rectangle().fill(borderSubtle.opacity(0.7)).frame(height: 1)
+
+            // Terminal content area
+            ZStack(alignment: .topLeading) {
+                if let lines = previewLines {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 2.5) {
+                            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                                coloredPreviewLine(line)
+                            }
+                        }
+                        .padding(.horizontal, CGFloat(controller.store.panePaddingX))
+                        .padding(.vertical, CGFloat(controller.store.panePaddingY))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .background(bgCard)
+                    .opacity(isFocused ? 1.0 : controller.store.inactivePaneContentOpacity)
+                } else {
+                    TerminalPaneRepresentable(
+                        surface: controller.surface(for: paneID),
+                        isActive: isFocused,
+                        theme: controller.activeThemeDocument().toPortalTheme(),
+                        fontFamily: controller.store.terminalFontFamily,
+                        fontSize: CGFloat(controller.store.fontSizePoints),
+                        paddingX: CGFloat(controller.store.panePaddingX),
+                        paddingY: CGFloat(controller.store.panePaddingY),
+                        minimumContrast: Float(controller.store.minimumContrast),
+                        inactiveContentOpacity: CGFloat(controller.store.inactivePaneContentOpacity),
+                        onKeyEvent: { controller.handleKeyEvent($0) }
+                    )
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(bgCard)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(cardBorderColor, lineWidth: cardBorderWidth)
+        )
+        .shadow(
+            color: isDark ? Color.black.opacity(0.35) : Color.black.opacity(0.06),
+            radius: isDark ? 8 : 4,
+            y: 2
+        )
+        .accessibilityIdentifier("portal.pane.card.\(paneID)")
+    }
+
+    private func paneHeaderButton(icon: String, help: String, id: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 10.5))
+                .foregroundStyle(textMuted)
+                .frame(width: 20, height: 20)
+        }
+        .buttonStyle(.borderless)
+        .help(help)
+        .accessibilityIdentifier(id)
+    }
+
+    private func coloredPreviewLine(_ line: String) -> some View {
+        let color: Color
+        if line.hasPrefix("$ ") || line.hasPrefix("❯ ") || line.hasPrefix("> ") {
+            color = accentBlue
+        } else if line.contains("✓") || line.contains("PASS") || line.contains("ready") || line.hasPrefix("+ ") {
+            color = isDark ? Color(red: 0.35, green: 0.85, blue: 0.50) : Color(red: 0.08, green: 0.54, blue: 0.25)
+        } else if line.hasPrefix("- ") || line.contains("FAIL") || line.contains("error") {
+            color = isDark ? Color(red: 0.96, green: 0.42, blue: 0.44) : Color(red: 0.78, green: 0.16, blue: 0.18)
+        } else if line.hasPrefix("● ") || line.hasPrefix("• ") {
+            color = textPrimary
+        } else {
+            color = textPrimary.opacity(0.84)
+        }
+        return Text(line.isEmpty ? " " : line)
+            .font(.system(size: max(10, CGFloat(controller.store.fontSizePoints) - 1.5), design: .monospaced))
+            .foregroundStyle(color)
+            .lineLimit(1)
+    }
+
+    // MARK: - Helpers & Styled Badges
+
+    private func programBadge(title: String, state: ProgramStatusState?) -> some View {
+        let (icon, bg): (String, Color) = {
+            let lower = title.lowercased()
+            if lower.contains("claude") { return ("sparkle", Color(red: 0.85, green: 0.45, blue: 0.28)) }
+            if lower.contains("vite") || lower.contains("dev") { return ("bolt.fill", Color(red: 0.42, green: 0.35, blue: 0.92)) }
+            if lower.contains("vercel") || lower.contains("deploy") { return ("triangle.fill", Color(red: 0.16, green: 0.18, blue: 0.22)) }
+            if lower.contains("git") { return ("arrow.triangle.branch", Color(red: 0.22, green: 0.68, blue: 0.38)) }
+            if lower.contains("docker") { return ("shippingbox.fill", Color(red: 0.12, green: 0.52, blue: 0.90)) }
+            if lower.contains("nvim") || lower.contains("vim") { return ("curlybraces", Color(red: 0.18, green: 0.62, blue: 0.46)) }
+            if state == .blocked { return ("exclamationmark.bubble.fill", Color.orange) }
+            return ("terminal.fill", Color(red: 0.22, green: 0.25, blue: 0.32))
+        }()
+        return RoundedRectangle(cornerRadius: 5, style: .continuous)
+            .fill(bg)
+            .frame(width: 19, height: 19)
+            .overlay(
+                Image(systemName: icon)
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(.white)
+            )
+    }
+
+    private func programGlyph(for title: String) -> Image {
+        let lower = title.lowercased()
+        if lower.contains("claude") { return Image(systemName: "sparkle") }
+        if lower.contains("vite") { return Image(systemName: "bolt.fill") }
+        if lower.contains("vercel") { return Image(systemName: "triangle.fill") }
+        if lower.contains("git") { return Image(systemName: "arrow.triangle.branch") }
+        return Image(systemName: "terminal")
+    }
+
+    private func actionIcon(for group: String) -> String {
+        let g = group.lowercased()
+        if g.contains("pane") { return "rectangle.split.2x1" }
+        if g.contains("session") || g.contains("tab") { return "square.on.square" }
+        if g.contains("theme") || g.contains("appearance") { return "paintpalette" }
+        if g.contains("setting") { return "gearshape" }
+        if g.contains("find") { return "magnifyingglass" }
+        if g.contains("copy") { return "doc.on.doc" }
+        if g.contains("audio") { return "waveform" }
+        return "command"
+    }
+
+    private func shortcutCap(_ raw: String) -> some View {
+        let pretty = raw
+            .replacingOccurrences(of: "cmd+", with: "⌘")
+            .replacingOccurrences(of: "shift+", with: "⇧")
+            .replacingOccurrences(of: "ctrl+", with: "⌃")
+            .replacingOccurrences(of: "alt+", with: "⌥")
+            .replacingOccurrences(of: "enter", with: "↩")
+            .uppercased()
+        return Text(pretty)
+            .font(.system(size: 10, weight: .medium, design: .monospaced))
+            .foregroundStyle(textMuted)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2.5)
+            .background(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.06))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .stroke(borderSubtle, lineWidth: 0.5)
+            )
     }
 
     private func noticeToast(_ notice: InAppNotice) -> some View {
         HStack(spacing: 10) {
             Circle().fill(activityColor(notice.state)).frame(width: 8, height: 8)
             VStack(alignment: .leading, spacing: 2) {
-                Text(notice.title).font(.caption.weight(.semibold))
+                Text(notice.title).font(.caption.weight(.semibold)).foregroundStyle(textPrimary)
                 if !notice.body.isEmpty {
-                    Text(notice.body).font(.caption2).foregroundStyle(.secondary)
+                    Text(notice.body).font(.caption2).foregroundStyle(textMuted)
                 }
             }
             Button {
                 controller.performAction("client.notice.dismiss")
             } label: {
                 Image(systemName: "xmark")
+                    .font(.caption)
+                    .foregroundStyle(textMuted)
             }
             .buttonStyle(.borderless)
+            .accessibilityIdentifier("portal.notice.dismiss")
         }
-        .padding(10)
-        .background(bgSidebar.opacity(0.96))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(borderColor, lineWidth: 1))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(bgCard)
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(borderSubtle, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .shadow(color: Color.black.opacity(isDark ? 0.45 : 0.14), radius: 12, y: 4)
     }
 
     private func overlayModal<Content: View>(
         title: String,
+        subtitle: String,
         query: Binding<String>,
+        shortcutHint: String,
+        modalIdentifier: String,
         @ViewBuilder content: () -> Content,
         onDismiss: @escaping () -> Void
     ) -> some View {
         ZStack {
-            Color.black.opacity(0.55)
+            Color.black.opacity(isDark ? 0.52 : 0.28)
                 .ignoresSafeArea()
                 .onTapGesture(perform: onDismiss)
 
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Text(title).font(.headline)
-                    Spacer()
-                    Button(action: onDismiss) { Image(systemName: "xmark") }.buttonStyle(.borderless)
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(textMuted)
+                    TextField("Type a command or search…", text: query)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 14))
+                        .foregroundStyle(textPrimary)
+                        .accessibilityIdentifier("\(modalIdentifier).searchField")
+                    shortcutCap(shortcutHint)
+                    Button(action: onDismiss) {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(textMuted)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityIdentifier("\(modalIdentifier).close")
                 }
-                TextField("Filter…", text: query)
-                    .textFieldStyle(.roundedBorder)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 13)
+
+                Rectangle().fill(borderSubtle).frame(height: 1)
+
                 ScrollView {
                     VStack(alignment: .leading, spacing: 2) {
                         content()
                     }
+                    .padding(8)
                 }
-                .frame(maxHeight: 320)
+                .frame(maxHeight: 356)
+
+                Rectangle().fill(borderSubtle).frame(height: 1)
+
+                HStack {
+                    Text(title)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(textPrimary.opacity(0.7))
+                    Text("· \(subtitle)")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(textMuted)
+                    Spacer()
+                    Text("↩ run  ·  esc dismiss")
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(textMuted)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(bgCardHeader)
             }
-            .padding(16)
-            .frame(width: 500)
-            .background(bgSidebar)
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(borderColor, lineWidth: 1))
-            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .frame(width: 560)
+            .background(bgCard)
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(borderSubtle, lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .shadow(color: Color.black.opacity(isDark ? 0.62 : 0.22), radius: 28, y: 12)
+            .accessibilityIdentifier(modalIdentifier)
         }
     }
 
@@ -607,18 +1182,25 @@ struct AddSSHHostSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Add SSH Host").font(.headline)
             TextField("Display name", text: $name)
+                .accessibilityIdentifier("portal.addHost.name")
             TextField("Hostname", text: $host)
+                .accessibilityIdentifier("portal.addHost.host")
             TextField("Username", text: $user)
+                .accessibilityIdentifier("portal.addHost.user")
             TextField("Port", text: $port)
+                .accessibilityIdentifier("portal.addHost.port")
             TextField("Remote socket path", text: $remoteSocket)
+                .accessibilityIdentifier("portal.addHost.socket")
             Picker("SSH Agent", selection: $agent) {
                 ForEach(SSHAgentChoice.allCases, id: \.self) { choice in
                     Text(choice.displayName).tag(choice)
                 }
             }
+            .accessibilityIdentifier("portal.addHost.agent")
             HStack {
                 Spacer()
                 Button("Cancel", action: onCancel)
+                    .accessibilityIdentifier("portal.addHost.cancel")
                 Button("Connect") {
                     let config = HostConfiguration(
                         name: name.isEmpty ? host : name,
@@ -633,9 +1215,11 @@ struct AddSSHHostSheet: View {
                 }
                 .disabled(host.isEmpty)
                 .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("portal.addHost.connect")
             }
         }
         .padding(20)
-        .frame(width: 400)
+        .frame(width: 420)
+        .accessibilityIdentifier("portal.addHost.sheet")
     }
 }

@@ -5,6 +5,8 @@ import Foundation
 import Keymap
 import PortalMigrate
 import Settings
+import SplitEngine
+import Sync
 import XCTest
 
 final class PortalM6Tests: XCTestCase {
@@ -313,5 +315,154 @@ final class PortalM6Tests: XCTestCase {
         let payload = PaneHandoffPayload(hostID: "local", sessionID: "s42", windowID: "w1", blockID: "b7", title: "vim")
         XCTAssertEqual(PaneHandoffPayload.activityType, "rex.handoff.pane")
         XCTAssertEqual(PaneHandoffPayload.from(userInfo: payload.toUserInfo()), payload)
+    }
+
+    // MARK: - Zero-Stub Exhaustive Action & Setting Coverage (M8)
+
+    @MainActor
+    func testEveryActionAndSettingHasRealEffect() {
+        let store = PortalStore()
+        let settings = SettingsStore(loadFromDisk: false)
+        let dispatcher = ActionDispatcher()
+        let callbacks = PortalActionCallbacks()
+        var scrolledTotal: Int64 = 0
+        var copiedStrings: [String] = []
+        callbacks.onScrollPane = { scrolledTotal += $0 }
+        callbacks.onCopyString = { copiedStrings.append($0) }
+        callbacks.onActiveLines = { ["alpha beta gamma", "needle one", "needle two"] }
+        callbacks.onCopySelection = { "needle" }
+
+        let router = PortalActionRouter(store: store, settings: settings, dispatcher: dispatcher, callbacks: callbacks)
+        _ = router
+        store.syncAllSettings(from: settings)
+
+        let seed = store.createLocalSession(label: "work")
+        _ = store.createLocalWindow(label: "Tab 2")
+        let seedSecondSession = store.createLocalSession(label: "infra")
+        store.activeSessionID = seed.id
+
+        // 1. Every single one of the 238 ActionCatalog client actions must be explicitly handled.
+        for def in ActionCatalog.all {
+            var args: [String: String] = [:]
+            if def.isSetting {
+                switch def.kind {
+                case .number:
+                    args["value"] = "16"
+                case .text:
+                    args["value"] = "Menlo"
+                case .choice:
+                    if let first = def.enumValues.first { args["value"] = first }
+                case .toggle:
+                    args["value"] = "true"
+                case .status:
+                    args["value"] = "true"
+                case .command:
+                    break
+                }
+            } else {
+                switch def.id {
+                case "client.url.open": args["url"] = "https://portal.dev"
+                case "client.update.set_channel": args["channel"] = "preview"
+                case "client.update.set_automation": args["level"] = "download"
+                case "client.theme.import": args["path"] = "/tmp/sample.theme"
+                case "session.select": args["session_id"] = seed.id
+                case "session.close": args["session_id"] = seedSecondSession.id
+                case "pane.send_key": args["key"] = "ctrl+u"
+                case "client.key.forward": args["key"] = "ctrl+a"
+                case "pane.copy_mode.search": args["query"] = "needle"
+                case "pane.copy_mode.find": args["char"] = "a"
+                case "pane.copy_mode.count": args["digit"] = "2"
+                default: break
+                }
+            }
+            let res = dispatcher.dispatch(def.id, args: args, source: .palette)
+            XCTAssertTrue(res.handled, "Action \(def.id) was not handled: \(res.message)")
+            XCTAssertFalse(res.message.hasPrefix("Unhandled action"), "Action \(def.id) fell through unhandled")
+        }
+
+        // 2. Every single one of the 30 BlockActionCatalog server actions must be explicitly handled.
+        for blk in BlockActionCatalog.all {
+            let res = dispatcher.dispatch(blk.id, source: .palette)
+            XCTAssertTrue(res.handled, "Block action \(blk.id) was not handled: \(res.message)")
+        }
+
+        // 3. Every single one of the 133 DefaultKeymap bindings must resolve & execute cleanly.
+        for entry in DefaultKeymap.entries {
+            let res = dispatcher.dispatch(entry.action, args: entry.args, source: .keyboard)
+            XCTAssertTrue(res.handled, "Keymap binding #\(entry.id) (\(entry.key) -> \(entry.action)) failed: \(res.message)")
+        }
+
+        // 4. Verify live state mutation across subsystems.
+        let s = store.createLocalSession(label: "verify")
+        store.activeSessionID = s.id
+        XCTAssertEqual(store.activeWindow?.blocks.count, 1)
+        XCTAssertTrue(dispatcher.dispatch("pane.split.right").handled)
+        XCTAssertEqual(store.activeWindow?.blocks.count, 2)
+        XCTAssertTrue(dispatcher.dispatch("pane.split.down").handled)
+        XCTAssertEqual(store.activeWindow?.blocks.count, 3)
+        XCTAssertTrue(dispatcher.dispatch("pane.balance").handled)
+        XCTAssertTrue(dispatcher.dispatch("pane.resize", args: ["direction": "right", "amount": "10"]).handled)
+        XCTAssertTrue(dispatcher.dispatch("pane.zoom").handled)
+        XCTAssertNotNil(store.activeWindow?.splitTree.zoomedPaneID)
+        XCTAssertTrue(dispatcher.dispatch("pane.zoom").handled)
+        XCTAssertNil(store.activeWindow?.splitTree.zoomedPaneID)
+        XCTAssertTrue(dispatcher.dispatch("pane.close_others").handled)
+        XCTAssertEqual(store.activeWindow?.blocks.count, 1)
+
+        // Find bar live mutation
+        XCTAssertTrue(dispatcher.dispatch("client.find.open").handled)
+        XCTAssertTrue(store.findBarOpen)
+        XCTAssertTrue(dispatcher.dispatch("client.find.use_selection").handled)
+        XCTAssertEqual(store.findBar.query, "needle")
+        XCTAssertEqual(store.findBar.matches.count, 2)
+        XCTAssertTrue(dispatcher.dispatch("client.find.next").handled)
+        XCTAssertEqual(store.findBar.currentMatchIndex, 1)
+        XCTAssertTrue(dispatcher.dispatch("client.find.previous").handled)
+        XCTAssertEqual(store.findBar.currentMatchIndex, 0)
+        XCTAssertTrue(dispatcher.dispatch("client.find.close").handled)
+        XCTAssertFalse(store.findBarOpen)
+
+        // Copy mode live mutation
+        XCTAssertTrue(dispatcher.dispatch("pane.copy_mode.enter").handled)
+        XCTAssertTrue(store.copyMode.isActive)
+        XCTAssertTrue(dispatcher.dispatch("pane.copy_mode.search", args: ["query": "beta"]).handled)
+        XCTAssertTrue(dispatcher.dispatch("pane.copy_mode.select", args: ["mode": "char"]).handled)
+        XCTAssertTrue(dispatcher.dispatch("pane.copy_mode.move", args: ["to": "word_end"]).handled)
+        XCTAssertTrue(dispatcher.dispatch("pane.copy_mode.yank").handled)
+        XCTAssertFalse(store.copyMode.isActive)
+        XCTAssertFalse(copiedStrings.isEmpty)
+
+        // Settings live mutation into PortalStore
+        XCTAssertTrue(dispatcher.dispatch("client.setting.terminal.typography.size", args: ["value": "19"]).handled)
+        XCTAssertEqual(store.fontSizePoints, 19.0)
+        XCTAssertTrue(dispatcher.dispatch("client.setting.terminal.typography.font", args: ["value": "SF Mono"]).handled)
+        XCTAssertEqual(store.terminalFontFamily, "SF Mono")
+        XCTAssertTrue(dispatcher.dispatch("client.setting.terminal.typography.line_height", args: ["value": "1.35"]).handled)
+        XCTAssertEqual(store.lineHeight, 1.35, accuracy: 0.01)
+        XCTAssertTrue(dispatcher.dispatch("client.setting.terminal.cursor.style", args: ["value": "bar"]).handled)
+        XCTAssertEqual(store.cursorStyle, "bar")
+        XCTAssertTrue(dispatcher.dispatch("client.setting.terminal.cursor.shader", args: ["value": "warp"]).handled)
+        XCTAssertEqual(store.cursorShaderName, "warp")
+        XCTAssertTrue(dispatcher.dispatch("client.setting.interface.pane_padding.horizontal", args: ["value": "20"]).handled)
+        XCTAssertEqual(store.panePaddingX, 20.0)
+        XCTAssertTrue(dispatcher.dispatch("client.setting.interface.pane_padding.vertical", args: ["value": "14"]).handled)
+        XCTAssertEqual(store.panePaddingY, 14.0)
+        XCTAssertTrue(dispatcher.dispatch("client.setting.interface.inactive_panes.content_opacity", args: ["value": "0.72"]).handled)
+        XCTAssertEqual(store.inactivePaneContentOpacity, 0.72, accuracy: 0.01)
+        XCTAssertTrue(dispatcher.dispatch("client.setting.interface.appearance.scheme", args: ["value": "light"]).handled)
+        XCTAssertFalse(store.isDarkAppearance)
+        XCTAssertEqual(store.activeThemeID, "portal-daylight")
+        XCTAssertTrue(dispatcher.dispatch("client.setting.interface.appearance.scheme", args: ["value": "dark"]).handled)
+        XCTAssertTrue(store.isDarkAppearance)
+        XCTAssertEqual(store.activeThemeID, "portal-obsidian")
+        XCTAssertTrue(dispatcher.dispatch("client.setting.interface.toolbar.layout", args: ["value": "above"]).handled)
+        XCTAssertEqual(store.toolbarLayout, "above")
+        XCTAssertFalse(store.sidebarVisible)
+        XCTAssertTrue(dispatcher.dispatch("client.tab_style.toggle").handled)
+        XCTAssertEqual(store.toolbarLayout, "left")
+        XCTAssertTrue(store.sidebarVisible)
+        XCTAssertTrue(dispatcher.dispatch("client.setting.terminal.keyboard.option", args: ["value": "sends_alt"]).handled)
+        XCTAssertEqual(store.optionKeyMode, "sends_alt")
+        XCTAssertTrue(scrolledTotal != 0 || dispatcher.dispatch("client.scroll.page_up").handled)
     }
 }

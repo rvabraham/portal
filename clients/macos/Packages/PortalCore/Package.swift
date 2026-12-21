@@ -61,7 +61,7 @@ let package = Package(
         ),
         .target(
             name: "Sync",
-            dependencies: ["ClientCore", "SplitEngine", "Features"]
+            dependencies: ["Actions", "ClientCore", "SplitEngine", "Features", "Settings"]
         ),
         .testTarget(
             name: "SplitEngineTests",
@@ -80,7 +80,7 @@ let package = Package(
         ),
         .testTarget(
             name: "PortalM6Tests",
-            dependencies: ["Actions", "Settings", "Features", "PortalMigrate", "ClientCore", "Keymap"]
+            dependencies: ["Actions", "Settings", "Features", "PortalMigrate", "ClientCore", "Keymap", "Sync", "SplitEngine"]
         ),
     ],
     swiftLanguageModes: [.v6]

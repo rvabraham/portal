@@ -208,6 +208,26 @@ public struct ViewBlock: Codable, Equatable, Identifiable, Sendable {
     public let drop: [String]?
 
     public var id: String { block_id }
+
+    public init(
+        block_id: String,
+        label: String,
+        creator_name: String,
+        flavor: String,
+        host_id: String? = nil,
+        owner: String? = nil,
+        ui: [String]? = nil,
+        drop: [String]? = nil
+    ) {
+        self.block_id = block_id
+        self.label = label
+        self.creator_name = creator_name
+        self.flavor = flavor
+        self.host_id = host_id
+        self.owner = owner
+        self.ui = ui
+        self.drop = drop
+    }
 }
 
 public struct ViewSplit: Codable, Equatable, Sendable {
