@@ -1,0 +1,126 @@
+{
+  "name": "server.pairing.open",
+  "description": "Let one new device ask to pair with the server, and get the pairing link to show it.",
+  "invoke": {
+    "method": "server.pairing.open"
+  },
+  "local": true,
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "description": "What the link calls this server, such as Studio. The device saves the server under this name. If left out, the server uses the machine's host name. Longer than 64 bytes is cut."
+      }
+    },
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "pairing": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "'off' (no device is paired and no pairing window is open), 'starting' (coming online), or 'on' (paired devices can connect). Treat a value you don't know as 'starting'."
+          },
+          "error": {
+            "type": "string",
+            "description": "Why pairing couldn't come online, such as no network. Left out when there is no problem."
+          },
+          "open_until": {
+            "type": "string",
+            "description": "Until when a new device can ask to pair, as an RFC 3339 timestamp. Left out when no new device can. Allowing a device closes the window early."
+          },
+          "request": {
+            "type": "object",
+            "properties": {
+              "device_id": {
+                "type": "string",
+                "description": "Identifies the device that asked, such as nodekey:2de6\u2026. Pass it to server.pairing.confirm or server.pairing.reject."
+              },
+              "name": {
+                "type": "string",
+                "description": "What the device calls itself, such as Jack's iPhone. The device chose it, so it proves nothing. Left out when the device gave none."
+              },
+              "code": {
+                "type": "string",
+                "description": "Six digits that the device also shows. Confirm only if the device in hand shows the same code."
+              },
+              "requested_at": {
+                "type": "string",
+                "description": "When the device asked, as an RFC 3339 timestamp."
+              }
+            },
+            "description": "The device that has asked to pair and is waiting for an answer. Left out when no device is waiting. Answer it with server.pairing.confirm or server.pairing.reject.",
+            "required": [
+              "device_id",
+              "code",
+              "requested_at"
+            ],
+            "additionalProperties": false
+          },
+          "devices": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "Identifies the device, such as nodekey:7a10\u2026. Pass it to server.pairing.remove."
+                },
+                "name": {
+                  "type": "string",
+                  "description": "What the device called itself when it paired, such as Jack's iPhone. Left out when the device gave none."
+                },
+                "paired_at": {
+                  "type": "string",
+                  "description": "When the device paired, as an RFC 3339 timestamp. Left out when the server didn't record it."
+                },
+                "connected": {
+                  "type": "boolean",
+                  "description": "True while the device has a connection to the server open. Left out when it has none."
+                }
+              },
+              "required": [
+                "id"
+              ],
+              "additionalProperties": false
+            },
+            "description": "The paired devices, oldest first. Left out when there are none."
+          }
+        },
+        "description": "The pairing status after the call.",
+        "required": [
+          "state"
+        ],
+        "additionalProperties": false
+      },
+      "link": {
+        "type": "string",
+        "description": "The pairing link, such as rex://pair?a=\u2026&n=Studio&t=\u2026. Show it as a QR code or copy it to the new device. Every call returns a new link, and a device can use it to ask to pair only until pairing.open_until. Don't log it."
+      }
+    },
+    "required": [
+      "pairing",
+      "link"
+    ],
+    "additionalProperties": false
+  },
+  "request_example": "{\"name\": \"studio\"}",
+  "response_example": "{\n  \"link\": \"rex://pair?a=rxAQEgNyZXgtcmVsYXktYS5leGFtcGxlLmNvbTo0NDM&n=studio&t=Xq3vR8pL2mN0aB7cD4eF\",\n  \"pairing\": {\n    \"state\": \"on\",\n    \"open_until\": \"2026-11-29T17:07:31Z\",\n    \"devices\": [\n      {\n        \"id\": \"nodekey:7a109845690c9307f1bd670b7e174241b8d395740237fe34abd5d20f010b9d26\",\n        \"name\": \"laptop\",\n        \"paired_at\": \"2026-11-28T09:12:40Z\"\n      }\n    ]\n  }\n}",
+  "validation_notes": [
+    "Show `link` as a QR code, or copy it to the new device. It holds a one-time token. Don't log it, and don't save it.",
+    "Every call returns a new link, and an earlier link stops working. A device that was waiting for an answer is dropped.",
+    "A device can use the link to ask to pair until `pairing.open_until`, five minutes after the call. The owner then has to confirm the device with `server.pairing.confirm`. Confirming one device closes the window, so a link pairs one device.",
+    "`name` is what the link calls the server. The device saves the server under it. If it is left out, the server uses the machine's host name. The server removes control characters and cuts a name longer than 64 bytes.",
+    "If pairing isn't running, the call starts it, and answers once the link is ready. That can take up to 30 seconds, so allow the call that long. If pairing can't come online, the call fails with `timeout` after 30 seconds, or sooner with `conflict`, and the message says why.",
+    "No event reports later changes. To see a device ask to pair, call `server.status` again, such as once a second until `pairing.open_until`.",
+    "If the server can't pair devices, the call fails with `not_supported`.",
+    "The server accepts this method only over its local Unix socket, or its named pipe on Windows. Over any other connection, such as TCP or Tailscale, the call fails with status 403."
+  ]
+}

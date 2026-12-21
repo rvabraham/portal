@@ -181,6 +181,28 @@ func (h *DataHub) serveHello(ctx context.Context, ws *websocket.Conn, subprotoco
 
 	token := protocol.NewTicket()
 	nonce := protocol.NewChannelNonce()
+	welcome := protocol.EncodeWelcome(token, protocol.RetentionMS, nonce)
+	wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	err := ws.Write(wctx, websocket.MessageBinary, welcome)
+	cancel()
+	if err != nil {
+		return
+	}
+
+	// Bidirectional raw byte streams (rex.data.bytes.v1) use empty binary
+	// messages to signal end-of-input in each direction and close 1000.
+	if isBytesSubprotocol(subprotocol) {
+		if bp, ok := provider.(BytesDataProvider); ok {
+			stream := &wsBytesStream{ws: ws, ctx: ctx}
+			if err := bp.ServeBytes(ctx, stream); err != nil {
+				_ = ws.Close(websocket.StatusInternalError, err.Error())
+				return
+			}
+			_ = stream.CloseNormal()
+			return
+		}
+	}
+
 	rec := &streamRec{
 		token:     token,
 		nonce:     nonce,
@@ -195,15 +217,6 @@ func (h *DataHub) serveHello(ctx context.Context, ws *websocket.Conn, subprotoco
 	h.streams[token.String()] = rec
 	h.active[key] = rec
 	h.mu.Unlock()
-
-	welcome := protocol.EncodeWelcome(token, protocol.RetentionMS, nonce)
-	wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	err := ws.Write(wctx, websocket.MessageBinary, welcome)
-	cancel()
-	if err != nil {
-		h.dropPermanent(rec)
-		return
-	}
 
 	sink := &wsDataSink{ws: ws, ctx: ctx, nonce: nonce}
 	detach, err := provider.Attach(sink, 0, false, ghostsnpOf(entry.ClientID, h.srv), kittyOf(entry.ClientID, h.srv))

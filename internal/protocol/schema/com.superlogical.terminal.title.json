@@ -1,0 +1,50 @@
+{
+  "name": "title",
+  "description": "Get the terminal's title and the process that set it.",
+  "invoke": {
+    "method": "com.superlogical.terminal.title"
+  },
+  "args_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "title": {
+        "type": "string",
+        "description": "The terminal's title, as a program last set it. Empty if no title is set."
+      },
+      "owner": {
+        "type": [
+          "null",
+          "object"
+        ],
+        "properties": {
+          "pid": {
+            "type": "integer",
+            "description": "The process ID."
+          },
+          "name": {
+            "type": "string",
+            "description": "The process's name, found the same way as name in the result of process. Compare it as well as pid, because the system reuses process IDs."
+          }
+        },
+        "description": "The process that set the title, as title_changed reported it. Left out if no title is set, a reset cleared it, or the server couldn't tell.",
+        "required": [
+          "pid",
+          "name"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "title"
+    ],
+    "additionalProperties": false
+  },
+  "validation_notes": [
+    "Call it as `com.superlogical.terminal.title` with `session_id`, `block_id`, and this method's own arguments under `args`."
+  ],
+  "creator": "com.superlogical.terminal"
+}

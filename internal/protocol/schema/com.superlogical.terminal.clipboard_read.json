@@ -1,0 +1,59 @@
+{
+  "name": "clipboard_read",
+  "description": "Read text that a program in the terminal copied to the clipboard. The server keeps each copy for about a minute, so a client can read text too large to send in an event.",
+  "invoke": {
+    "method": "com.superlogical.terminal.clipboard_read"
+  },
+  "args_schema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "integer",
+        "description": "The copy to read, from a clipboard_written event or an earlier reply. Zero or left out reads the newest copy. If the server no longer has the copy, the call fails with not_found.",
+        "minimum": 0
+      },
+      "offset": {
+        "type": "integer",
+        "description": "Where to start reading, in bytes from the start of the text. To read the next part, add the length in bytes of the data you received. Must not be negative."
+      },
+      "max_bytes": {
+        "type": "integer",
+        "description": "The most bytes of data to return, measured once it is encoded as a JSON string. Zero or left out means 49152 (48 KiB), and values above 983040 (960 KiB) are lowered to that. Must not be negative."
+      }
+    },
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "integer",
+        "description": "The copy that was read. Send it in later requests so that every part comes from the same copy.",
+        "minimum": 0
+      },
+      "data": {
+        "type": "string",
+        "description": "The text read, starting at offset. It never ends partway through a character. It can be shorter than max_bytes even when more text remains."
+      },
+      "total": {
+        "type": "integer",
+        "description": "The length of the whole copied text, in bytes."
+      },
+      "eof": {
+        "type": "boolean",
+        "description": "True if data reaches the end of the text."
+      }
+    },
+    "required": [
+      "id",
+      "data",
+      "total",
+      "eof"
+    ],
+    "additionalProperties": false
+  },
+  "validation_notes": [
+    "Call it as `com.superlogical.terminal.clipboard_read` with `session_id`, `block_id`, and this method's own arguments under `args`."
+  ],
+  "creator": "com.superlogical.terminal"
+}

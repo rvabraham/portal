@@ -26,16 +26,18 @@ func (s *Server) InstanceID() string { return s.instanceID }
 
 // StatusSnapshot builds the server.status wire payload.
 type StatusSnapshot struct {
-	PID               int                `json:"pid"`
-	InstanceID        string             `json:"instance_id"`
-	HostID            string             `json:"host_id,omitempty"`
-	StartedAt         string             `json:"started_at"`
-	ExitEmpty         bool               `json:"exit_empty"`
-	SessionCount      int                `json:"session_count"`
-	APIRevision       int                `json:"api_revision,omitempty"`
-	APIMinRevision    int                `json:"api_min_revision,omitempty"`
-	Config            StatusConfig       `json:"config"`
-	Listeners         []StatusListener   `json:"listeners,omitempty"`
+	PID               int              `json:"pid"`
+	InstanceID        string           `json:"instance_id"`
+	HostID            string           `json:"host_id,omitempty"`
+	StartedAt         string           `json:"started_at"`
+	ExitEmpty         bool             `json:"exit_empty"`
+	SessionCount      int              `json:"session_count"`
+	APIRevision       int              `json:"api_revision,omitempty"`
+	APIMinRevision    int              `json:"api_min_revision,omitempty"`
+	Config            StatusConfig     `json:"config"`
+	Listeners         []StatusListener `json:"listeners,omitempty"`
+	Plugins           []StatusPlugin   `json:"plugins,omitempty"`
+	PluginsGeneration int              `json:"plugins_generation,omitempty"`
 }
 
 type StatusConfig struct {
@@ -51,11 +53,41 @@ type StatusListener struct {
 	Primary   bool     `json:"primary,omitempty"`
 }
 
+type StatusPluginAvailability struct {
+	State   string `json:"state"`
+	Reason  string `json:"reason"`
+	Message string `json:"message,omitempty"`
+	RetryAt string `json:"retry_at,omitempty"`
+}
+
+type StatusPluginError struct {
+	Message       string `json:"message"`
+	PluginMessage string `json:"plugin_message,omitempty"`
+	At            string `json:"at,omitempty"`
+}
+
+type StatusPlugin struct {
+	Name          string                    `json:"name"`
+	Availability  *StatusPluginAvailability `json:"availability,omitempty"`
+	PID           int                       `json:"pid,omitempty"`
+	Version       string                    `json:"version,omitempty"`
+	Restarts      int                       `json:"restarts,omitempty"`
+	LastError     *StatusPluginError        `json:"last_error,omitempty"`
+	Creators      []string                  `json:"creators,omitempty"`
+	UpdatePending bool                      `json:"update_pending,omitempty"`
+}
+
 // Status returns the current server status snapshot.
 func (s *Server) Status() StatusSnapshot {
 	s.mu.RLock()
 	sessCount := len(s.sessions)
+	cfgFn := s.cfg.StatusConfigProvider
+	plugFn := s.cfg.StatusPluginsProvider
 	s.mu.RUnlock()
+	cfgStatus := StatusConfig{Generation: 1, Hash: ""}
+	if cfgFn != nil {
+		cfgStatus = cfgFn()
+	}
 	snap := StatusSnapshot{
 		PID:            os.Getpid(),
 		InstanceID:     s.instanceID,
@@ -65,10 +97,14 @@ func (s *Server) Status() StatusSnapshot {
 		SessionCount:   sessCount,
 		APIRevision:    brand.APIRevision,
 		APIMinRevision: brand.APIMinRevision,
-		Config: StatusConfig{
-			Generation: 1,
-			Hash:       "",
-		},
+		Config:         cfgStatus,
+	}
+	if plugFn != nil {
+		plugs, gen := plugFn()
+		if len(plugs) > 0 {
+			snap.Plugins = plugs
+		}
+		snap.PluginsGeneration = gen
 	}
 	if s.cfg.Endpoint != "" {
 		snap.Listeners = []StatusListener{{
@@ -80,6 +116,57 @@ func (s *Server) Status() StatusSnapshot {
 		}}
 	}
 	return snap
+}
+
+// EmitControlEvent broadcasts a control-level event to matching connections.
+func (s *Server) EmitControlEvent(payload any, clientEvent bool) {
+	s.emitControl(payload, clientEvent)
+}
+
+// EnqueueClientEvent delivers a control-level event payload to all live
+// connections belonging to clientID. Returns true if at least one connection received it.
+func (s *Server) EnqueueClientEvent(clientID string, payload any) bool {
+	data, err := protocol.MarshalJSONBytes(payload)
+	if err != nil {
+		return false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	rec, ok := s.clients[clientID]
+	if !ok {
+		return false
+	}
+	sent := false
+	for c := range rec.conns {
+		c.enqueueEvent(data)
+		sent = true
+	}
+	return sent
+}
+
+// FocusedBlockID returns the focused block ID in sess's active window, or "".
+func (s *Server) FocusedBlockID(sess *Session) string {
+	if sess == nil {
+		return ""
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if sess.ActiveWindow == nil {
+		return ""
+	}
+	w, ok := sess.windowByID(*sess.ActiveWindow)
+	if !ok || w == nil || w.Focused == nil {
+		return ""
+	}
+	return *w.Focused
+}
+
+// SetStatusProviders installs live config and plugin status callbacks.
+func (s *Server) SetStatusProviders(cfgFn func() StatusConfig, plugFn func() ([]StatusPlugin, int)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cfg.StatusConfigProvider = cfgFn
+	s.cfg.StatusPluginsProvider = plugFn
 }
 
 // Attach connects c to sess for event delivery and ownership.

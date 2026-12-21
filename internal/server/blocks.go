@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"sort"
+	"sync"
 )
 
 // BlockImpl is what the core needs from a block creator's instance.
@@ -112,6 +113,7 @@ type CreatorMethod struct {
 
 // Registry holds the server's creators.
 type Registry struct {
+	mu       sync.RWMutex
 	creators map[string]Creator
 	flavors  map[string]string // flavor full name -> creator name
 }
@@ -121,27 +123,47 @@ func NewRegistry() *Registry {
 }
 
 func (r *Registry) Add(c Creator) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.creators[c.Name()] = c
 	for _, f := range c.Flavors() {
 		r.flavors[f.Flavor] = c.Name()
 	}
 }
 
+func (r *Registry) Remove(name string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.creators, name)
+	for fl, cn := range r.flavors {
+		if cn == name {
+			delete(r.flavors, fl)
+		}
+	}
+}
+
 func (r *Registry) Creator(name string) (Creator, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	c, ok := r.creators[name]
 	return c, ok
 }
 
 func (r *Registry) CreatorForFlavor(flavor string) (Creator, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	name, ok := r.flavors[flavor]
 	if !ok {
 		return nil, false
 	}
-	return r.Creator(name)
+	c, ok := r.creators[name]
+	return c, ok
 }
 
 // Names returns creator names in sorted order.
 func (r *Registry) Names() []string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	out := make([]string, 0, len(r.creators))
 	for n := range r.creators {
 		out = append(out, n)

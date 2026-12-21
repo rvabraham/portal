@@ -1,0 +1,47 @@
+{
+  "name": "set_theme",
+  "description": "Replace the terminal's default colors. As with resize, they apply at once if the caller owns the block or no client does, and otherwise when the caller becomes the owner.",
+  "invoke": {
+    "method": "com.superlogical.terminal.set_theme"
+  },
+  "args_schema": {
+    "type": "object",
+    "properties": {
+      "foreground": {
+        "type": "string",
+        "description": "The default text color, as hex RRGGBB or #RRGGBB, such as #d6deeb. Empty or left out uses the built-in color."
+      },
+      "background": {
+        "type": "string",
+        "description": "The default background color, as hex RRGGBB or #RRGGBB, such as #011627. Empty or left out uses the built-in color."
+      },
+      "cursor": {
+        "type": "string",
+        "description": "The cursor color, as hex RRGGBB or #RRGGBB, such as #80a4c2. Empty or left out uses the built-in color."
+      },
+      "palette": {
+        "type": [
+          "null",
+          "array"
+        ],
+        "items": {
+          "type": "string"
+        },
+        "description": "Changes to the 256-color palette, each written as index=RRGGBB or index=#RRGGBB with an index from 0 to 255, such as 1=#ef5350. Colors not listed keep their built-in values."
+      },
+      "scheme": {
+        "type": "string",
+        "description": "Whether the theme is 'light' or 'dark', which programs in the terminal can ask for. If empty, the terminal decides from how bright background is, and treats no background as dark."
+      }
+    },
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "validation_notes": [
+    "Call it as `com.superlogical.terminal.set_theme` with `session_id`, `block_id`, and this method's own arguments under `args`."
+  ],
+  "creator": "com.superlogical.terminal"
+}

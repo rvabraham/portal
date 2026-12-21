@@ -48,7 +48,9 @@ func newEventsCmd(gf *GlobalFlags) *cobra.Command {
 
 func newAPICmd(gf *GlobalFlags) *cobra.Command {
 	cmd := &cobra.Command{Use: "api", Short: "Inspect and call the server API"}
-	cmd.AddCommand(&cobra.Command{
+	var listJSON bool
+	var listQuiet bool
+	listCmd := &cobra.Command{
 		Use:   "list",
 		Short: "List server API methods",
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -64,20 +66,53 @@ func newAPICmd(gf *GlobalFlags) *cobra.Command {
 					Name        string `json:"name"`
 					Description string `json:"description"`
 				} `json:"methods"`
+				BlockTypes []struct {
+					Creator string `json:"creator"`
+					Methods []struct {
+						Name        string `json:"name"`
+						Description string `json:"description"`
+						Invoke      struct {
+							Method string `json:"method"`
+						} `json:"invoke"`
+					} `json:"methods"`
+				} `json:"block_types"`
 			}
 			if err := c.Call(ctx, "help.all", nil, &res); err != nil {
 				return err
 			}
+			if listJSON {
+				return printJSON(res)
+			}
 			for _, m := range res.Methods {
-				if m.Description != "" {
+				if listQuiet {
+					fmt.Fprintln(cmd.OutOrStdout(), m.Name)
+				} else if m.Description != "" {
 					fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\n", m.Name, m.Description)
 				} else {
 					fmt.Fprintln(cmd.OutOrStdout(), m.Name)
 				}
 			}
+			for _, bt := range res.BlockTypes {
+				for _, m := range bt.Methods {
+					full := m.Invoke.Method
+					if full == "" {
+						full = bt.Creator + "." + m.Name
+					}
+					if listQuiet {
+						fmt.Fprintln(cmd.OutOrStdout(), full)
+					} else if m.Description != "" {
+						fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\n", full, m.Description)
+					} else {
+						fmt.Fprintln(cmd.OutOrStdout(), full)
+					}
+				}
+			}
 			return nil
 		},
-	})
+	}
+	listCmd.Flags().BoolVar(&listJSON, "json", false, "output full JSON schema document")
+	listCmd.Flags().BoolVarP(&listQuiet, "quiet", "q", false, "print one method name per line")
+	cmd.AddCommand(listCmd)
 	cmd.AddCommand(&cobra.Command{
 		Use:   "call METHOD [JSON]",
 		Short: "Call an API method directly",

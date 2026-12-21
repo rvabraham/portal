@@ -1,0 +1,69 @@
+{
+  "name": "modes",
+  "description": "List the terminal modes that programs can turn on, such as the alternate screen, bracketed paste, and mouse reporting, with each mode's name, number, and whether it is on. It doesn't wake an idle terminal.",
+  "invoke": {
+    "method": "com.superlogical.terminal.modes"
+  },
+  "args_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "screen": {
+        "type": "string",
+        "description": "Which screen the terminal shows: 'primary', or 'alternate' while a full-screen program such as an editor has switched to it with mode 47, 1047, or 1049. Treat any other value as 'primary'."
+      },
+      "modes": {
+        "type": [
+          "null",
+          "array"
+        ],
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "The mode's name, as Ghostty names it, such as 'bracketed_paste' or 'alt_screen_save_cursor_clear_enter'."
+            },
+            "number": {
+              "type": "integer",
+              "description": "The number a program sends to set or reset the mode, such as 2004 for bracketed paste.",
+              "minimum": 0,
+              "maximum": 65535
+            },
+            "ansi": {
+              "type": "boolean",
+              "description": "True for an ANSI mode, which a program sets with ESC [ number h. Left out for a DEC private mode, which a program sets with ESC [ ? number h. The two kinds are numbered separately, so the same number can name one mode of each kind."
+            },
+            "set": {
+              "type": "boolean",
+              "description": "True if the mode is on."
+            },
+            "default": {
+              "type": "boolean",
+              "description": "True if the mode is on in a new terminal and after a reset. Left out if it is off. A mode whose set differs from its default was changed by a program."
+            }
+          },
+          "required": [
+            "name",
+            "number",
+            "set"
+          ],
+          "additionalProperties": false
+        },
+        "description": "Every mode the terminal tracks, ANSI modes first, each group by number. Newer servers can add modes, so look modes up by name or number and skip any you don't know."
+      }
+    },
+    "required": [
+      "screen",
+      "modes"
+    ],
+    "additionalProperties": false
+  },
+  "validation_notes": [
+    "Call it as `com.superlogical.terminal.modes` with `session_id`, `block_id`, and this method's own arguments under `args`."
+  ],
+  "creator": "com.superlogical.terminal"
+}

@@ -300,7 +300,7 @@ func newCaptureCmd(gf *GlobalFlags) *cobra.Command {
 				return err
 			}
 			var res struct {
-				Data string `json:"data"`
+				Content string `json:"content"`
 			}
 			if err := c.Call(ctx, brand.CreatorTerminal+".format", map[string]any{
 				"session_id": sid,
@@ -311,7 +311,7 @@ func newCaptureCmd(gf *GlobalFlags) *cobra.Command {
 			}, &res); err != nil {
 				return err
 			}
-			_, err = fmt.Fprint(cmd.OutOrStdout(), res.Data)
+			_, err = fmt.Fprint(cmd.OutOrStdout(), res.Content)
 			return err
 		},
 	}

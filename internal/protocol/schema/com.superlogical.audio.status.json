@@ -1,0 +1,98 @@
+{
+  "name": "status",
+  "description": "Return whether the device is ready, whether a program is using it, and who owns the block.",
+  "invoke": {
+    "method": "com.superlogical.audio.status"
+  },
+  "args_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "flavor": {
+        "type": "string",
+        "description": "The block's flavor: microphone or speaker."
+      },
+      "ready": {
+        "type": "boolean",
+        "description": "Whether audio sent now reaches the device."
+      },
+      "backend": {
+        "type": "string",
+        "description": "What plays the audio: coreaudio_driver, pipe_source, or none. Ignore a value you don't know."
+      },
+      "device": {
+        "type": "string",
+        "description": "The device's name as programs on the machine see it. Left out when there is none."
+      },
+      "listening": {
+        "type": "boolean",
+        "description": "Whether a program on the machine is recording from the device right now."
+      },
+      "playing": {
+        "type": "boolean",
+        "description": "Whether a program on the machine is playing audio into the device right now. Left out when false, and always for a microphone."
+      },
+      "source": {
+        "type": [
+          "null",
+          "object"
+        ],
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "The client that owns the block."
+          },
+          "streaming": {
+            "type": "boolean",
+            "description": "Whether the owner's stream is open."
+          }
+        },
+        "description": "The block's owner: whose audio a microphone plays, or who hears a speaker. Left out when the block has no owner.",
+        "required": [
+          "client_id",
+          "streaming"
+        ],
+        "additionalProperties": false
+      },
+      "problems": {
+        "type": [
+          "null",
+          "array"
+        ],
+        "items": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string",
+              "description": "The problem, such as driver_not_installed. Ignore a code you don't know and show the message."
+            },
+            "message": {
+              "type": "string",
+              "description": "A sentence for the person that says how to fix it."
+            }
+          },
+          "required": [
+            "code",
+            "message"
+          ],
+          "additionalProperties": false
+        },
+        "description": "What keeps ready false. Show the message of a code you don't know."
+      }
+    },
+    "required": [
+      "flavor",
+      "ready",
+      "backend",
+      "listening"
+    ],
+    "additionalProperties": false
+  },
+  "validation_notes": [
+    "Call it as `com.superlogical.audio.status` with `session_id`, `block_id`, and this method's own arguments under `args`."
+  ],
+  "creator": "com.superlogical.audio"
+}

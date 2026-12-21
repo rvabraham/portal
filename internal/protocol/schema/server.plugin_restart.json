@@ -1,0 +1,35 @@
+{
+  "name": "server.plugin_restart",
+  "description": "Restart one of the server's block plugins.",
+  "invoke": {
+    "method": "server.plugin_restart"
+  },
+  "local": true,
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "description": "The plugin's name, as server.status lists it in plugins."
+      }
+    },
+    "required": [
+      "name"
+    ],
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "request_example": "{\"name\": \"notes\"}",
+  "response_example": "{}",
+  "validation_notes": [
+    "`name` is the plugin's name, as `server.status` lists it in `plugins`.",
+    "The call returns once the restart has begun. The plugin's blocks are saved first, stay in their panes during the restart, and come back when the plugin is running again. Every client receives `plugins_changed` as the plugin's state changes.",
+    "It works in any state. A plugin that crashed, gave up, or exited starts at once with its crash count cleared. If a new version of its program is waiting, the new version starts.",
+    "Only a caller on the server's machine can call it. Other callers get status 403.",
+    "Errors: `plugin_not_found` if no plugin has the name, `plugin_disabled` if the configuration file disables it, and `plugins_not_running` while the server is starting or stopping.",
+    "The server accepts this method only over its local Unix socket, or its named pipe on Windows. Over any other connection, such as TCP or Tailscale, the call fails with status 403."
+  ]
+}

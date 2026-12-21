@@ -1,0 +1,55 @@
+{
+  "name": "resize",
+  "description": "Request a terminal size in columns and rows. It applies at once if the caller owns the block or no client does, and otherwise when the caller becomes the owner.",
+  "invoke": {
+    "method": "com.superlogical.terminal.resize"
+  },
+  "args_schema": {
+    "type": "object",
+    "properties": {
+      "columns": {
+        "type": "integer",
+        "description": "The width in columns, that is, characters per line, from 1 to 65535.",
+        "minimum": 0,
+        "maximum": 4294967295
+      },
+      "rows": {
+        "type": "integer",
+        "description": "The height in rows, from 1 to 65535.",
+        "minimum": 0,
+        "maximum": 4294967295
+      },
+      "cell_width_px": {
+        "type": [
+          "null",
+          "integer"
+        ],
+        "description": "The width of one character cell in pixels, from 1 to 65535. Send it together with cell_height_px, or leave both out to keep the current cell size.",
+        "minimum": 0,
+        "maximum": 4294967295
+      },
+      "cell_height_px": {
+        "type": [
+          "null",
+          "integer"
+        ],
+        "description": "The height of one character cell in pixels, from 1 to 65535. Send it together with cell_width_px, or leave both out to keep the current cell size.",
+        "minimum": 0,
+        "maximum": 4294967295
+      }
+    },
+    "required": [
+      "columns",
+      "rows"
+    ],
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "validation_notes": [
+    "Call it as `com.superlogical.terminal.resize` with `session_id`, `block_id`, and this method's own arguments under `args`."
+  ],
+  "creator": "com.superlogical.terminal"
+}

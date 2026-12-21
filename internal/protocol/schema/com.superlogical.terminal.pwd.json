@@ -1,0 +1,47 @@
+{
+  "name": "pwd",
+  "description": "Get the working directory that a program in the terminal last reported. To find where each process actually is, call process instead.",
+  "invoke": {
+    "method": "com.superlogical.terminal.pwd"
+  },
+  "args_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "pwd": {
+        "type": "string",
+        "description": "The reported directory: a file:// URL when the program used OSC 7, or a plain path otherwise. Left out if no directory has been reported or a reset cleared it."
+      },
+      "owner": {
+        "type": [
+          "null",
+          "object"
+        ],
+        "properties": {
+          "pid": {
+            "type": "integer",
+            "description": "The process ID."
+          },
+          "name": {
+            "type": "string",
+            "description": "The process's name, found the same way as name in the result of process. Compare it as well as pid, because the system reuses process IDs."
+          }
+        },
+        "description": "The process that reported the directory. Left out if pwd is left out or the server couldn't tell.",
+        "required": [
+          "pid",
+          "name"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "additionalProperties": false
+  },
+  "validation_notes": [
+    "Call it as `com.superlogical.terminal.pwd` with `session_id`, `block_id`, and this method's own arguments under `args`."
+  ],
+  "creator": "com.superlogical.terminal"
+}

@@ -1,0 +1,117 @@
+{
+  "name": "program_resume_records",
+  "description": "List the commands that programs in the terminal reported with OSC 7577 for starting them again after a restart. The record a restart would use is marked chosen. A trusted record also lists the environment variables a restart would set. Commands and variables can hold secrets, such as a token passed as a flag. It doesn't wake an idle terminal. To follow changes, call it once and then follow the program_resume_changed event.",
+  "invoke": {
+    "method": "com.superlogical.terminal.program_resume_records"
+  },
+  "args_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "records": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "owner": {
+              "type": "object",
+              "properties": {
+                "pid": {
+                  "type": "integer",
+                  "description": "The process ID."
+                },
+                "name": {
+                  "type": "string",
+                  "description": "The process's name, found the same way as name in the result of process. Compare it as well as pid, because the system reuses process IDs."
+                }
+              },
+              "description": "The process the record belongs to. name is empty if the process exited before the server read its name.",
+              "required": [
+                "pid",
+                "name"
+              ],
+              "additionalProperties": false
+            },
+            "program": {
+              "type": "string",
+              "description": "The last element of the command's program, such as claude. Show it to name the record."
+            },
+            "cwd": {
+              "type": "string",
+              "description": "The directory to run the command in. Left out when it isn't known, and the program then starts where a new shell would."
+            },
+            "reported_at": {
+              "type": "string",
+              "description": "The time the report gave, as an RFC 3339 timestamp. For a detected record, the time the terminal detected the program.",
+              "format": "date-time"
+            },
+            "source": {
+              "type": "string",
+              "description": "Where the record came from. Left out when the program reported the record itself. 'detected': the program never reported, and a trust rule with detect set named it while it ran in the terminal's foreground. Rex built the command from the command line the program was started with. Treat a value you don't know as a record that no report set, and show it like any other."
+            },
+            "chosen": {
+              "type": "boolean",
+              "description": "True for the one record a restart of the terminal would resume. Left out for the others."
+            },
+            "trusted": {
+              "type": "boolean",
+              "description": "True if Rex would run the command without asking the user first, because a trust rule names the start of it. Left out for a record that isn't trusted."
+            },
+            "rule": {
+              "type": "string",
+              "description": "The name of the rule that trusts the record, such as claude. Set only when trusted is true."
+            },
+            "untrusted_reason": {
+              "type": "string",
+              "description": "Why Rex doesn't trust the record. 'wrapped': its process runs under a program, such as bwrap, that running the command alone would leave out. 'no_rule': no trust rule names the command. 'program_differs': its process isn't the program the command starts, or the command starts with a path that ends in the program's name but leads to a file other than the one its process runs. 'program_not_found': no absolute entry of the PATH its process was started with holds the command's program, or that PATH couldn't be read and the process the shell started isn't named after the program. 'program_in_dir': every file that PATH finds for the program lies inside the directory the command starts in, and none of them is the running program. 'flag_not_listed': its process was started with a flag the rule doesn't list. 'flag_value': a flag's values don't fit the rule. 'word_excepted': its process was started with a subcommand, such as run in crush run, that the rule lists in except because it means there is no interactive session. 'flags_differ': the command goes on after the part the rule names, and the rule allows nothing there. 'extra_argument': a detected program's command line has an argument that the rule doesn't name. 'dir_not_allowed': the command would start outside the directories the rule allows. 'launch_unreadable': the server couldn't read its process's command line. 'config_incomplete': init.lua failed before it finished loading, so nothing is trusted. Treat a value you don't know as not trusted, for a reason you can't name. Left out when there is no reason to give."
+            },
+            "command": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "The command that starts the program again, as a list of arguments that begins with the program. For a trusted record, it is the command a restart would run, which Rex builds from the rule and the command line the process was started with. Otherwise it is the reported command, or only the program's name for a detected record. It can hold a secret, such as a token passed as a flag, so don't log it."
+            },
+            "reported_command": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "The command from the report, when it differs from command. Left out when they are the same. It can hold a secret, so don't log it."
+            },
+            "env": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "The environment variables a restart would set for command, as NAME=value entries sorted by name. Set only for a trusted record, and left out when there are none. Rex reads them from the environment the process was started with, and the trust rule decides which of them come back. A value can hold a secret, so don't log it."
+            },
+            "program_path": {
+              "type": "string",
+              "description": "The absolute path of the file a restart runs for the first element of command, such as /opt/homebrew/bin/codex. Rex either found it in the PATH the process was started with, or took it from the start of the reported command after checking that it leads to the running program. Set only for a trusted record whose command starts with a bare name, and left out otherwise."
+            }
+          },
+          "required": [
+            "owner",
+            "program",
+            "reported_at",
+            "command"
+          ],
+          "additionalProperties": false
+        },
+        "description": "The terminal's records, newest report first. An empty array when it has none, including when the terminal doesn't support Program Resume."
+      }
+    },
+    "required": [
+      "records"
+    ],
+    "additionalProperties": false
+  },
+  "validation_notes": [
+    "Call it as `com.superlogical.terminal.program_resume_records` with `session_id`, `block_id`, and this method's own arguments under `args`."
+  ],
+  "creator": "com.superlogical.terminal"
+}

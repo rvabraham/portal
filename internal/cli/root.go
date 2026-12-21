@@ -75,6 +75,7 @@ func NewRootCommand() *cobra.Command {
 		newVersionCmd(gf),
 		newCompletionCmd(root),
 	)
+	addM2Commands(root, gf)
 	return root
 }
 
@@ -165,39 +166,71 @@ func resolveSessionID(ctx context.Context, c *client.Client, ref string) (string
 		return list.Sessions[0].SessionID, nil
 	}
 	var out struct {
-		SessionID string `json:"session_id"`
+		Results []struct {
+			Status string `json:"status"`
+			Reason string `json:"reason"`
+			Target *struct {
+				SessionID string `json:"session_id"`
+			} `json:"target"`
+		} `json:"results"`
 	}
-	if err := c.Call(ctx, "target.resolve", map[string]any{"kind": "session", "target": ref}, &out); err != nil {
+	if err := c.Call(ctx, "target.resolve", map[string]any{"kinds": []string{"session"}, "queries": []string{ref}}, &out); err != nil {
 		return "", err
 	}
-	return out.SessionID, nil
+	if len(out.Results) == 0 || out.Results[0].Status != "resolved" || out.Results[0].Target == nil {
+		reason := fmt.Sprintf("session %q not found", ref)
+		if len(out.Results) > 0 && out.Results[0].Reason != "" {
+			reason = out.Results[0].Reason
+		}
+		return "", fmt.Errorf("%s", reason)
+	}
+	return out.Results[0].Target.SessionID, nil
 }
 
 func resolveBlock(ctx context.Context, c *client.Client, sessRef, blockRef string) (string, string, error) {
 	if blockRef != "" {
 		var out struct {
-			Kind      string `json:"kind"`
-			SessionID string `json:"session_id"`
-			BlockID   string `json:"block_id"`
+			Results []struct {
+				Status string `json:"status"`
+				Target *struct {
+					SessionID string `json:"session_id"`
+					BlockID   string `json:"block_id"`
+				} `json:"target"`
+			} `json:"results"`
 		}
-		if err := c.Call(ctx, "target.resolve", map[string]any{"kind": "block", "target": blockRef}, &out); err == nil && out.BlockID != "" {
-			if err := c.Call(ctx, "session.attach", map[string]any{"session_id": out.SessionID}, &map[string]any{}); err != nil {
+		scope := map[string]any{}
+		if sessRef != "" {
+			scope["session"] = sessRef
+		}
+		req := map[string]any{"kinds": []string{"block"}, "queries": []string{blockRef}}
+		if len(scope) > 0 {
+			req["scope"] = scope
+		}
+		if err := c.Call(ctx, "target.resolve", req, &out); err == nil && len(out.Results) > 0 && out.Results[0].Status == "resolved" && out.Results[0].Target != nil && out.Results[0].Target.BlockID != "" {
+			t := out.Results[0].Target
+			if err := c.Call(ctx, "session.attach", map[string]any{"session_id": t.SessionID}, &map[string]any{}); err != nil {
 				return "", "", err
 			}
-			return out.SessionID, out.BlockID, nil
+			return t.SessionID, t.BlockID, nil
 		}
 	}
 	if blockRef == "" {
 		if envBlock := strings.TrimSpace(os.Getenv(brand.EnvBlock)); envBlock != "" {
 			var out struct {
-				SessionID string `json:"session_id"`
-				BlockID   string `json:"block_id"`
+				Results []struct {
+					Status string `json:"status"`
+					Target *struct {
+						SessionID string `json:"session_id"`
+						BlockID   string `json:"block_id"`
+					} `json:"target"`
+				} `json:"results"`
 			}
-			if err := c.Call(ctx, "target.resolve", map[string]any{"kind": "block", "target": envBlock}, &out); err == nil && out.BlockID != "" {
-				if err := c.Call(ctx, "session.attach", map[string]any{"session_id": out.SessionID}, &map[string]any{}); err != nil {
+			if err := c.Call(ctx, "target.resolve", map[string]any{"kinds": []string{"block"}, "queries": []string{envBlock}}, &out); err == nil && len(out.Results) > 0 && out.Results[0].Status == "resolved" && out.Results[0].Target != nil && out.Results[0].Target.BlockID != "" {
+				t := out.Results[0].Target
+				if err := c.Call(ctx, "session.attach", map[string]any{"session_id": t.SessionID}, &map[string]any{}); err != nil {
 					return "", "", err
 				}
-				return out.SessionID, out.BlockID, nil
+				return t.SessionID, t.BlockID, nil
 			}
 		}
 	}

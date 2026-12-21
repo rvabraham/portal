@@ -1,0 +1,205 @@
+{
+  "name": "process",
+  "description": "Get the processes running in the terminal and how its program exited.",
+  "invoke": {
+    "method": "com.superlogical.terminal.process"
+  },
+  "args_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "last_exit": {
+        "type": [
+          "null",
+          "object"
+        ],
+        "properties": {
+          "exit_code": {
+            "type": "integer",
+            "description": "The program's exit code, or -1 if it has none, as when a signal ended it."
+          },
+          "error": {
+            "type": "string",
+            "description": "Why the program failed, such as 'exit status 1'. Left out when it exited successfully."
+          }
+        },
+        "description": "How the terminal's program exited. Null while it is still running, and for a terminal that didn't start a program of its own.",
+        "required": [
+          "exit_code"
+        ],
+        "additionalProperties": false
+      },
+      "child": {
+        "type": [
+          "null",
+          "object"
+        ],
+        "properties": {
+          "pid": {
+            "type": "integer",
+            "description": "The process ID."
+          },
+          "user_id": {
+            "type": "integer",
+            "description": "The user ID the process runs as on Unix, which shows when a command runs as another user, such as with sudo. Zero on Windows."
+          },
+          "user": {
+            "type": "string",
+            "description": "The name of the account the process runs as. Left out if it can't be looked up."
+          },
+          "name": {
+            "type": "string",
+            "description": "The file name of the executable, such as zsh. When path is left out, the system's own name for the process, which Linux limits to 15 bytes. To label a process, use the first of script, argv0, and name that is present."
+          },
+          "path": {
+            "type": "string",
+            "description": "The absolute path of the executable, with symlinks resolved. Left out if it can't be read, as for another user's process on Linux."
+          },
+          "invoked_path": {
+            "type": "string",
+            "description": "The absolute path the executable was started through, before symlinks were resolved, such as a link in a bin directory. Present only when Rex can confirm it leads to the same file as path."
+          },
+          "argv0": {
+            "type": "string",
+            "description": "The first argument as the process shows it now, such as -zsh for a login shell, cut to 256 bytes. Rex never returns the other arguments, because they can hold secrets."
+          },
+          "script": {
+            "type": "string",
+            "description": "For an interpreter such as node or python, the absolute path of the script it is running, as the user named it. Left out for other programs."
+          },
+          "cwd": {
+            "type": "string",
+            "description": "The process's working directory, as an absolute path. Left out if it can't be read, as for another user's process."
+          }
+        },
+        "description": "The process the terminal started, usually a shell. On macOS a login shell runs under login, and this describes login. Left out if there is no such process or it can't be read.",
+        "required": [
+          "pid",
+          "user_id",
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "foreground": {
+        "type": [
+          "null",
+          "object"
+        ],
+        "properties": {
+          "pid": {
+            "type": "integer",
+            "description": "The process ID."
+          },
+          "user_id": {
+            "type": "integer",
+            "description": "The user ID the process runs as on Unix, which shows when a command runs as another user, such as with sudo. Zero on Windows."
+          },
+          "user": {
+            "type": "string",
+            "description": "The name of the account the process runs as. Left out if it can't be looked up."
+          },
+          "name": {
+            "type": "string",
+            "description": "The file name of the executable, such as zsh. When path is left out, the system's own name for the process, which Linux limits to 15 bytes. To label a process, use the first of script, argv0, and name that is present."
+          },
+          "path": {
+            "type": "string",
+            "description": "The absolute path of the executable, with symlinks resolved. Left out if it can't be read, as for another user's process on Linux."
+          },
+          "invoked_path": {
+            "type": "string",
+            "description": "The absolute path the executable was started through, before symlinks were resolved, such as a link in a bin directory. Present only when Rex can confirm it leads to the same file as path."
+          },
+          "argv0": {
+            "type": "string",
+            "description": "The first argument as the process shows it now, such as -zsh for a login shell, cut to 256 bytes. Rex never returns the other arguments, because they can hold secrets."
+          },
+          "script": {
+            "type": "string",
+            "description": "For an interpreter such as node or python, the absolute path of the script it is running, as the user named it. Left out for other programs."
+          },
+          "cwd": {
+            "type": "string",
+            "description": "The process's working directory, as an absolute path. Left out if it can't be read, as for another user's process."
+          }
+        },
+        "description": "The process in the foreground, such as the shell at its prompt or the command it is running. For a wrapper such as sudo, git, or cargo, it is the command the wrapper runs. Left out if it can't be found or read.",
+        "required": [
+          "pid",
+          "user_id",
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "ancestors": {
+        "type": [
+          "null",
+          "array"
+        ],
+        "items": {
+          "type": "object",
+          "properties": {
+            "pid": {
+              "type": "integer",
+              "description": "The process ID."
+            },
+            "user_id": {
+              "type": "integer",
+              "description": "The user ID the process runs as on Unix, which shows when a command runs as another user, such as with sudo. Zero on Windows."
+            },
+            "user": {
+              "type": "string",
+              "description": "The name of the account the process runs as. Left out if it can't be looked up."
+            },
+            "name": {
+              "type": "string",
+              "description": "The file name of the executable, such as zsh. When path is left out, the system's own name for the process, which Linux limits to 15 bytes. To label a process, use the first of script, argv0, and name that is present."
+            },
+            "path": {
+              "type": "string",
+              "description": "The absolute path of the executable, with symlinks resolved. Left out if it can't be read, as for another user's process on Linux."
+            },
+            "invoked_path": {
+              "type": "string",
+              "description": "The absolute path the executable was started through, before symlinks were resolved, such as a link in a bin directory. Present only when Rex can confirm it leads to the same file as path."
+            },
+            "argv0": {
+              "type": "string",
+              "description": "The first argument as the process shows it now, such as -zsh for a login shell, cut to 256 bytes. Rex never returns the other arguments, because they can hold secrets."
+            },
+            "script": {
+              "type": "string",
+              "description": "For an interpreter such as node or python, the absolute path of the script it is running, as the user named it. Left out for other programs."
+            },
+            "cwd": {
+              "type": "string",
+              "description": "The process's working directory, as an absolute path. Left out if it can't be read, as for another user's process."
+            }
+          },
+          "required": [
+            "pid",
+            "user_id",
+            "name"
+          ],
+          "additionalProperties": false
+        },
+        "description": "The processes between foreground and child, nearest first: the parent of foreground, then its parent, and so on, ending with child. Left out when foreground is child, when there are more than 16, or when one of them has exited."
+      },
+      "home": {
+        "type": "string",
+        "description": "The home directory that the terminal's program inherited, for showing and expanding ~ in paths."
+      }
+    },
+    "required": [
+      "last_exit"
+    ],
+    "additionalProperties": false
+  },
+  "validation_notes": [
+    "Call it as `com.superlogical.terminal.process` with `session_id`, `block_id`, and this method's own arguments under `args`."
+  ],
+  "creator": "com.superlogical.terminal"
+}

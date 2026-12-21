@@ -1,0 +1,77 @@
+{
+  "name": "session.transfer_window",
+  "description": "Move a window, with its blocks still running, to another session.",
+  "invoke": {
+    "method": "session.transfer_window"
+  },
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "session_id": {
+        "type": "string",
+        "description": "The session that holds the window."
+      },
+      "window_id": {
+        "type": "string",
+        "description": "The window to move."
+      },
+      "to_session_id": {
+        "type": "string",
+        "description": "The session to move the window to. It must be a different session."
+      },
+      "before_window_id": {
+        "type": [
+          "null",
+          "string"
+        ],
+        "description": "The window in the destination session to place it just before. Leave it out to put the window at the end."
+      },
+      "focus": {
+        "type": [
+          "null",
+          "boolean"
+        ],
+        "description": "Whether to make the window the destination session's active window. Defaults to false. A session with no active window always makes it active."
+      }
+    },
+    "required": [
+      "session_id",
+      "window_id",
+      "to_session_id"
+    ],
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "revision": {
+        "type": "integer",
+        "description": "The revision of the session the window left, after it left.",
+        "minimum": 0
+      },
+      "to_revision": {
+        "type": "integer",
+        "description": "The revision of the destination session, after the window arrived.",
+        "minimum": 0
+      }
+    },
+    "required": [
+      "revision",
+      "to_revision"
+    ],
+    "additionalProperties": false
+  },
+  "request_example": "{\n  \"session_id\": \"session:01234567-89ab-cdef-0123-456789abcde1\",\n  \"window_id\": \"window:01234567-89ab-cdef-0123-456789abcde3\",\n  \"to_session_id\": \"session:01234567-89ab-cdef-0123-456789abcde2\"\n}",
+  "response_example": "{\"revision\": 42, \"to_revision\": 7}",
+  "validation_notes": [
+    "The window keeps its ID, label, layout, focused block and zoom, and its blocks keep their IDs and go on running. A terminal keeps its program and its scrollback.",
+    "The session the window leaves sends `window_closed` and a `block_closed` for each block, with `reason` set to `request`, as if the window had closed. The destination sends a `block_created` for each block and then `window_created`. A client that is attached to both sees the same IDs close in one and open in the other.",
+    "Streams opened on the window's blocks through the session it left end. Open them again through the destination session.",
+    "The calling client becomes the owner of the blocks if it is attached to the destination session. Otherwise they have no owner until a client claims them.",
+    "A program already running in a terminal keeps the `REX_SESSION` value it started with, which names the session the window left.",
+    "If the window's session has no other window, it is left with none, as after `session.close_window`.",
+    "To reorder windows within one session, use `session.move_window`. If `to_session_id` equals `session_id`, the call fails with `bad_request`.",
+    "If the destination already has its maximum number of windows, or a block of the window is still starting or is being moved by another call, the call fails with `conflict` and the window stays where it is.",
+    "If either session doesn't exist, the call fails with `session_not_found`, and the message says which one. If `window_id` isn't in the session, or `before_window_id` isn't in the destination, it fails with `not_found`."
+  ]
+}

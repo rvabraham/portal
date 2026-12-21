@@ -1,0 +1,39 @@
+{
+  "name": "session.destroy",
+  "description": "Destroy a session and close every block in it.",
+  "invoke": {
+    "method": "session.destroy"
+  },
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "session_id": {
+        "type": "string",
+        "description": "The session to destroy. Every block in it closes."
+      },
+      "undoable_for_secs": {
+        "type": "integer",
+        "description": "How many seconds to hold the session, hidden, so that the calling client can bring it back with client.undo_close. Send it when a person destroyed the session. Zero, or leaving it out, closes at once. The server holds for at most 600 seconds, however many are asked for. It only has an effect for a client attached to the session, and for a session that has a window."
+      }
+    },
+    "required": [
+      "session_id"
+    ],
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "request_example": "{\n  \"session_id\": \"session:<uuid>\"\n}",
+  "response_example": "{}",
+  "validation_notes": [
+    "The server closes every window and block in the session. Closing a terminal hangs up the program running in it, as closing a terminal window does.",
+    "The call returns once the session has closed. `session_destroyed` is the last event about the session, though a `client_script_events_dropped` event for it can still follow.",
+    "If `undoable_for_secs` is above zero, the caller is attached to the session with `session.attach` or `session.bootstrap`, and the session has a window, the server instead keeps the session for that many seconds, 600 at most, hidden, with its blocks running, so that `client.undo_close` can bring it back. To every client it is destroyed all the same: every client is detached, `session_destroyed` goes out, and requests that name it fail with `session_not_found`.",
+    "A session kept for undo sends no `block_closed` events, either when it is destroyed or later when the server closes it for good. `session_destroyed` is always the last event about a session, so a client that tracks blocks should treat it as the close of every block in the session.",
+    "If `client.undo_close` brings the session back, the server sends `session_created` for it but no `block_created` events. Call `session.list_blocks` or `session.attach` to learn its blocks.",
+    "The connection must be attached to the session, with `session.attach`, `session.bootstrap`, or `session.attach_all`, or the call fails with `conflict`.",
+    "If `session_id` names no session, the call fails with `session_not_found`."
+  ]
+}

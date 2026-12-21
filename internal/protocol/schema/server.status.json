@@ -1,0 +1,806 @@
+{
+  "name": "server.status",
+  "description": "Get the server's identity, session count, configuration, and Tailscale and pairing status.",
+  "invoke": {
+    "method": "server.status"
+  },
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "pid": {
+        "type": "integer",
+        "description": "The server's process ID."
+      },
+      "instance_id": {
+        "type": "string",
+        "description": "A random ID for this run of the server. A new value means a new server process, even if pid is the same."
+      },
+      "host_id": {
+        "type": "string",
+        "description": "Identifies the machine and account the server runs as. Servers that see the same files report the same value. Left out when the server has no state directory."
+      },
+      "started_at": {
+        "type": "string",
+        "description": "When the server started, as an RFC 3339 timestamp."
+      },
+      "exit_empty": {
+        "type": "boolean",
+        "description": "True if the server stops on its own soon after its last session and last connection close."
+      },
+      "session_count": {
+        "type": "integer",
+        "description": "How many sessions the server has."
+      },
+      "tailscale": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "A message for a person. While disabled: why Tailscale is off when nobody turned it off, such as a security tool that blocked it. The next enable clears it. While starting: what the start is waiting for, such as someone to approve the program that runs Tailscale. It clears by itself."
+          },
+          "state": {
+            "type": "string",
+            "description": "'disabled' (off), 'starting', 'needs_login' (see auth_url), 'needs_machine_approval' (a tailnet admin must approve the device), or 'running' (on the tailnet). Treat a value you don't know as 'starting'."
+          },
+          "dns_name": {
+            "type": "string",
+            "description": "The device's MagicDNS name, such as rex.tail1234.ts.net. Left out until known."
+          },
+          "auth_url": {
+            "type": "string",
+            "description": "The link to open to sign the device in to Tailscale. Present while state is needs_login, once Tailscale has made the link."
+          },
+          "account": {
+            "type": "object",
+            "properties": {
+              "login_name": {
+                "type": "string",
+                "description": "The Tailscale login name, usually an email address. For display only, because it can change."
+              }
+            },
+            "description": "The Tailscale account that signed the device in. Left out until Tailscale reports it.",
+            "required": [
+              "login_name"
+            ],
+            "additionalProperties": false
+          },
+          "tailnet_name": {
+            "type": "string",
+            "description": "The tailnet's display name, or its domain if it has none. Left out until known."
+          },
+          "allow_tailnet_members": {
+            "type": "boolean",
+            "description": "True if anyone your tailnet's access rules allow may connect. False lets in only the Tailscale user who signed the device in."
+          },
+          "tags": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The Tailscale tags the device has, such as tag:rex. A tagged device has no owner. Left out when it has none."
+          },
+          "https": {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "description": "'pending' until the HTTPS listener is ready, then 'available'. The server is reachable over the tailnet only when available. Treat a value you don't know as 'pending'."
+              },
+              "url": {
+                "type": "string",
+                "description": "The server's address on the tailnet, such as https://rex.tail1234.ts.net. Present once HTTPS is available and the device's name is known."
+              }
+            },
+            "description": "The state of the device's HTTPS listener. Left out while built-in Tailscale is off, and by older servers.",
+            "required": [
+              "state"
+            ],
+            "additionalProperties": false
+          },
+          "control_url": {
+            "type": "string",
+            "description": "The control server the device uses, such as a Headscale server. Left out for Tailscale's own, while built-in Tailscale is off, and by older servers."
+          },
+          "outbound": {
+            "type": "boolean",
+            "description": "True if commands and apps on the server's machine may connect to tailnet devices through the device. Left out when that's off, while built-in Tailscale is off, and by older servers."
+          }
+        },
+        "description": "The status of built-in Tailscale. Present only when the server can run it.",
+        "required": [
+          "state",
+          "allow_tailnet_members"
+        ],
+        "additionalProperties": false
+      },
+      "pairing": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "'off' (no device is paired and no pairing window is open), 'starting' (coming online), or 'on' (paired devices can connect). Treat a value you don't know as 'starting'."
+          },
+          "error": {
+            "type": "string",
+            "description": "Why pairing couldn't come online, such as no network. Left out when there is no problem."
+          },
+          "open_until": {
+            "type": "string",
+            "description": "Until when a new device can ask to pair, as an RFC 3339 timestamp. Left out when no new device can. Allowing a device closes the window early."
+          },
+          "request": {
+            "type": "object",
+            "properties": {
+              "device_id": {
+                "type": "string",
+                "description": "Identifies the device that asked, such as nodekey:2de6\u2026. Pass it to server.pairing.confirm or server.pairing.reject."
+              },
+              "name": {
+                "type": "string",
+                "description": "What the device calls itself, such as Jack's iPhone. The device chose it, so it proves nothing. Left out when the device gave none."
+              },
+              "code": {
+                "type": "string",
+                "description": "Six digits that the device also shows. Confirm only if the device in hand shows the same code."
+              },
+              "requested_at": {
+                "type": "string",
+                "description": "When the device asked, as an RFC 3339 timestamp."
+              }
+            },
+            "description": "The device that has asked to pair and is waiting for an answer. Left out when no device is waiting. Answer it with server.pairing.confirm or server.pairing.reject.",
+            "required": [
+              "device_id",
+              "code",
+              "requested_at"
+            ],
+            "additionalProperties": false
+          },
+          "devices": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "Identifies the device, such as nodekey:7a10\u2026. Pass it to server.pairing.remove."
+                },
+                "name": {
+                  "type": "string",
+                  "description": "What the device called itself when it paired, such as Jack's iPhone. Left out when the device gave none."
+                },
+                "paired_at": {
+                  "type": "string",
+                  "description": "When the device paired, as an RFC 3339 timestamp. Left out when the server didn't record it."
+                },
+                "connected": {
+                  "type": "boolean",
+                  "description": "True while the device has a connection to the server open. Left out when it has none."
+                }
+              },
+              "required": [
+                "id"
+              ],
+              "additionalProperties": false
+            },
+            "description": "The paired devices, oldest first. Left out when there are none."
+          }
+        },
+        "description": "The status of pairing: whether paired devices can reach the server, a device that is asking to pair, and the paired devices. Present only when the server can pair and the caller connected through the server's Unix socket or named pipe, where pairing is managed.",
+        "required": [
+          "state"
+        ],
+        "additionalProperties": false
+      },
+      "api_revision": {
+        "type": "integer",
+        "description": "The newest revision of the API the server supports. Left out when it is 0.",
+        "minimum": 0,
+        "maximum": 4294967295
+      },
+      "api_min_revision": {
+        "type": "integer",
+        "description": "The oldest revision of the API the server supports. Left out when it is 0.",
+        "minimum": 0,
+        "maximum": 4294967295
+      },
+      "config": {
+        "type": "object",
+        "properties": {
+          "generation": {
+            "type": "integer",
+            "description": "How many times the server has loaded its configuration file since it started, counting from 1. It goes up on every load, even one that fails.",
+            "minimum": 0
+          },
+          "hash": {
+            "type": "string",
+            "description": "Identifies the keymap the configuration produced in this load, as a SHA-256 in lowercase hexadecimal. A load that produces the same keymap has the same hash. Empty if there's no file."
+          }
+        },
+        "description": "The configuration file the server loaded most recently. Always present, even when there is no file.",
+        "required": [
+          "generation",
+          "hash"
+        ],
+        "additionalProperties": false
+      },
+      "listeners": {
+        "type": [
+          "null",
+          "array"
+        ],
+        "items": {
+          "type": "object",
+          "properties": {
+            "endpoint": {
+              "type": "string",
+              "description": "The endpoint the listener was configured with, such as unix:///run/rex.sock, 127.0.0.1:7297, or tailnet://:7297."
+            },
+            "addresses": {
+              "type": [
+                "null",
+                "array"
+              ],
+              "items": {
+                "type": "string"
+              },
+              "description": "The addresses the listener is bound to, such as a socket path or 127.0.0.1:54321. They show the port that an endpoint like 127.0.0.1:0 got. Left out when the server can't tell."
+            },
+            "transport": {
+              "type": "string",
+              "description": "How the listener identifies its callers: 'unix', 'named_pipe', 'tcp', or 'tailscale'. Show a value you don't know as it is."
+            },
+            "admission": {
+              "type": "string",
+              "description": "Which callers the listener lets in: 'peer_credentials', 'anonymous', 'tailscale_owner', 'tailscale_identified', or 'login_server'. Left out when the server can't tell. Show a value you don't know as it is."
+            },
+            "primary": {
+              "type": "boolean",
+              "description": "True for the server's primary endpoint, where commands such as rex server status and rex server stop look for the server. Left out for the other listeners."
+            }
+          },
+          "required": [
+            "endpoint",
+            "transport"
+          ],
+          "additionalProperties": false
+        },
+        "description": "Each endpoint the server accepts connections on, primary first. Servers older than API revision 12 leave it out. Doesn't include built-in Tailscale, which the tailscale member describes. From API revision 57, the list can shrink while the server runs, when the device policy turns off an extra listener."
+      },
+      "device_policy": {
+        "type": "object",
+        "properties": {
+          "managed": {
+            "type": "boolean",
+            "description": "True if the machine has a device policy. False only when the policy was removed after the server started and disabled still lists what it turned off then."
+          },
+          "managed_by": {
+            "type": "string",
+            "description": "The organization that manages the machine, such as Example Corp. For display only. Left out when the policy doesn't name one."
+          },
+          "minimum_version": {
+            "type": "string",
+            "description": "The oldest Rex version that may use remote features. An older Rex has all of them turned off. Left out when the policy sets none."
+          },
+          "untrusted": {
+            "type": "boolean",
+            "description": "True if a policy exists that the server can't trust, such as one that other users can write or that isn't valid. Every remote feature is then off. Left out when false."
+          },
+          "remote_access": {
+            "type": "object",
+            "properties": {
+              "allowed": {
+                "type": "boolean",
+                "description": "True if the user may turn the feature on."
+              },
+              "cause": {
+                "type": "string",
+                "description": "Why the feature is off: 'key' (a policy key turns it off), 'untrusted' (a policy can't be trusted), or 'minimum_version' (this Rex is older than the policy allows). Left out when allowed. Show a value you don't know as it is."
+              },
+              "key": {
+                "type": "string",
+                "description": "The policy key that turned the feature off, such as allow_pairing or allow_remote_access. Present when cause is 'key'."
+              },
+              "store": {
+                "type": "string",
+                "description": "Where the policy that turned the feature off is stored, such as a file path. Sent only to callers on the server's Unix socket or named pipe."
+              },
+              "reason": {
+                "type": "string",
+                "description": "A sentence that says why the feature is off, to show to a person. Left out when allowed."
+              }
+            },
+            "description": "Whether the policy allows remote access at all. When it doesn't, tailscale, anonymous, pairing, and network_plugins are off too.",
+            "required": [
+              "allowed"
+            ],
+            "additionalProperties": false
+          },
+          "tailscale": {
+            "type": "object",
+            "properties": {
+              "allowed": {
+                "type": "boolean",
+                "description": "True if the user may turn the feature on."
+              },
+              "cause": {
+                "type": "string",
+                "description": "Why the feature is off: 'key' (a policy key turns it off), 'untrusted' (a policy can't be trusted), or 'minimum_version' (this Rex is older than the policy allows). Left out when allowed. Show a value you don't know as it is."
+              },
+              "key": {
+                "type": "string",
+                "description": "The policy key that turned the feature off, such as allow_pairing or allow_remote_access. Present when cause is 'key'."
+              },
+              "store": {
+                "type": "string",
+                "description": "Where the policy that turned the feature off is stored, such as a file path. Sent only to callers on the server's Unix socket or named pipe."
+              },
+              "reason": {
+                "type": "string",
+                "description": "A sentence that says why the feature is off, to show to a person. Left out when allowed."
+              }
+            },
+            "description": "Whether the policy allows built-in Tailscale and tailnet listeners.",
+            "required": [
+              "allowed"
+            ],
+            "additionalProperties": false
+          },
+          "anonymous": {
+            "type": "object",
+            "properties": {
+              "allowed": {
+                "type": "boolean",
+                "description": "True if the user may turn the feature on."
+              },
+              "cause": {
+                "type": "string",
+                "description": "Why the feature is off: 'key' (a policy key turns it off), 'untrusted' (a policy can't be trusted), or 'minimum_version' (this Rex is older than the policy allows). Left out when allowed. Show a value you don't know as it is."
+              },
+              "key": {
+                "type": "string",
+                "description": "The policy key that turned the feature off, such as allow_pairing or allow_remote_access. Present when cause is 'key'."
+              },
+              "store": {
+                "type": "string",
+                "description": "Where the policy that turned the feature off is stored, such as a file path. Sent only to callers on the server's Unix socket or named pipe."
+              },
+              "reason": {
+                "type": "string",
+                "description": "A sentence that says why the feature is off, to show to a person. Left out when allowed."
+              }
+            },
+            "description": "Whether the policy allows listeners that let in anyone who can connect, such as TCP listeners started with --allow-anonymous.",
+            "required": [
+              "allowed"
+            ],
+            "additionalProperties": false
+          },
+          "pairing": {
+            "type": "object",
+            "properties": {
+              "allowed": {
+                "type": "boolean",
+                "description": "True if the user may turn the feature on."
+              },
+              "cause": {
+                "type": "string",
+                "description": "Why the feature is off: 'key' (a policy key turns it off), 'untrusted' (a policy can't be trusted), or 'minimum_version' (this Rex is older than the policy allows). Left out when allowed. Show a value you don't know as it is."
+              },
+              "key": {
+                "type": "string",
+                "description": "The policy key that turned the feature off, such as allow_pairing or allow_remote_access. Present when cause is 'key'."
+              },
+              "store": {
+                "type": "string",
+                "description": "Where the policy that turned the feature off is stored, such as a file path. Sent only to callers on the server's Unix socket or named pipe."
+              },
+              "reason": {
+                "type": "string",
+                "description": "A sentence that says why the feature is off, to show to a person. Left out when allowed."
+              }
+            },
+            "description": "Whether the policy allows pairing devices with the server.",
+            "required": [
+              "allowed"
+            ],
+            "additionalProperties": false
+          },
+          "network_plugins": {
+            "type": "object",
+            "properties": {
+              "allowed": {
+                "type": "boolean",
+                "description": "True if the user may turn the feature on."
+              },
+              "cause": {
+                "type": "string",
+                "description": "Why the feature is off: 'key' (a policy key turns it off), 'untrusted' (a policy can't be trusted), or 'minimum_version' (this Rex is older than the policy allows). Left out when allowed. Show a value you don't know as it is."
+              },
+              "key": {
+                "type": "string",
+                "description": "The policy key that turned the feature off, such as allow_pairing or allow_remote_access. Present when cause is 'key'."
+              },
+              "store": {
+                "type": "string",
+                "description": "Where the policy that turned the feature off is stored, such as a file path. Sent only to callers on the server's Unix socket or named pipe."
+              },
+              "reason": {
+                "type": "string",
+                "description": "A sentence that says why the feature is off, to show to a person. Left out when allowed."
+              }
+            },
+            "description": "Whether the policy allows network plugins, such as rex-net-foo for foo:// listeners. Servers older than API revision 57 leave it out. Treat a rule with allowed false and no cause as unknown, not off.",
+            "required": [
+              "allowed"
+            ],
+            "additionalProperties": false
+          },
+          "websocket_origins": {
+            "type": "object",
+            "properties": {
+              "any": {
+                "type": "boolean",
+                "description": "True if the policy allows every browser origin pattern."
+              },
+              "patterns": {
+                "type": [
+                  "null",
+                  "array"
+                ],
+                "items": {
+                  "type": "string"
+                },
+                "description": "The only origin patterns the server may allow. Present, possibly empty, when any is false. An empty list allows none."
+              },
+              "cause": {
+                "type": "string",
+                "description": "Why origins are limited, as in a rule. Left out when any is true."
+              },
+              "store": {
+                "type": "string",
+                "description": "Where the policy that limits origins is stored. Sent only to callers on the server's Unix socket or named pipe."
+              },
+              "reason": {
+                "type": "string",
+                "description": "A sentence that says why origins are limited. Left out when any is true."
+              }
+            },
+            "description": "Which browser origin patterns the server may allow.",
+            "required": [
+              "any"
+            ],
+            "additionalProperties": false
+          },
+          "stores": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "description": "The kind of store: 'file', 'profile' (a macOS configuration profile), or 'registry' (the Windows registry). Show a value you don't know as it is."
+                },
+                "location": {
+                  "type": "string",
+                  "description": "Where the store is, such as a file path. Sent only to callers on the server's Unix socket or named pipe."
+                },
+                "state": {
+                  "type": "string",
+                  "description": "What the store holds: 'absent' (no policy), 'valid', or 'untrusted'. Treat a value you don't know as 'untrusted'."
+                },
+                "scope": {
+                  "type": "string",
+                  "description": "Whom a configuration profile applies to: 'system' (the whole Mac) or 'user' (the account the server runs as). Left out when the store has no scope or the server can't tell."
+                },
+                "error": {
+                  "type": "string",
+                  "description": "What is wrong with an untrusted store and how to fix it. Sent only to callers on the server's Unix socket or named pipe."
+                }
+              },
+              "required": [
+                "kind",
+                "state"
+              ],
+              "additionalProperties": false
+            },
+            "description": "Each place the server looked for a policy, in the order it read them."
+          },
+          "warnings": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Problems that don't change what the policy allows, such as a key this version of Rex doesn't know. Show them as they are. Left out when there are none."
+          },
+          "disabled": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "setting": {
+                  "type": "string",
+                  "description": "The policy key that governs the item, such as allow_anonymous or websocket_origins."
+                },
+                "name": {
+                  "type": "string",
+                  "description": "What the item is, such as an endpoint, a flag like --tailscale, or an origin pattern."
+                },
+                "source": {
+                  "type": "string",
+                  "description": "Where the request for the item came from, such as --extra-listen or --websocket-origin-pattern."
+                },
+                "cause": {
+                  "type": "string",
+                  "description": "Why the item is off, as in a rule."
+                },
+                "key": {
+                  "type": "string",
+                  "description": "The policy key that turned the item off. Present when cause is 'key'."
+                },
+                "store": {
+                  "type": "string",
+                  "description": "Where the policy that turned the item off is stored. Sent only to callers on the server's Unix socket or named pipe."
+                },
+                "reason": {
+                  "type": "string",
+                  "description": "A sentence that says why the item is off, to show to a person."
+                }
+              },
+              "required": [
+                "setting",
+                "name"
+              ],
+              "additionalProperties": false
+            },
+            "description": "What the server was asked to serve when it started but didn't, because of the policy, such as a listener or an origin pattern. It doesn't change while the server runs, and what the server turns off later isn't added. Left out when there is nothing."
+          },
+          "restart_required": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "setting": {
+                  "type": "string",
+                  "description": "The policy key that governs the item, such as allow_anonymous or websocket_origins."
+                },
+                "name": {
+                  "type": "string",
+                  "description": "What the item is, such as an endpoint, a flag like --tailscale, or an origin pattern."
+                },
+                "source": {
+                  "type": "string",
+                  "description": "Where the request for the item came from, such as --extra-listen or --websocket-origin-pattern."
+                },
+                "cause": {
+                  "type": "string",
+                  "description": "Why the item is off, as in a rule."
+                },
+                "key": {
+                  "type": "string",
+                  "description": "The policy key that turned the item off. Present when cause is 'key'."
+                },
+                "store": {
+                  "type": "string",
+                  "description": "Where the policy that turned the item off is stored. Sent only to callers on the server's Unix socket or named pipe."
+                },
+                "reason": {
+                  "type": "string",
+                  "description": "A sentence that says why the item is off, to show to a person."
+                }
+              },
+              "required": [
+                "setting",
+                "name"
+              ],
+              "additionalProperties": false
+            },
+            "description": "What the server still serves that the policy now turns off, such as a listener or an origin pattern. The server turns these off by itself within about a minute of a policy change, so the only item that stays is the primary listener when the policy is untrusted or needs a newer Rex. A server older than API revision 57 turns them off only when it restarts. Left out when there is nothing."
+          }
+        },
+        "description": "The device policy of the server's machine: who manages it, which remote features it turns off and why, and whether the server must restart to apply it. Left out when there is no policy. A server that leaves it out for that reason lists the device_policy feature in its welcome.",
+        "required": [
+          "managed",
+          "remote_access",
+          "tailscale",
+          "anonymous",
+          "pairing",
+          "websocket_origins"
+        ],
+        "additionalProperties": false
+      },
+      "plugins": {
+        "type": [
+          "null",
+          "array"
+        ],
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "The plugin's name, as rex.plugin declares it in the configuration file."
+            },
+            "availability": {
+              "type": [
+                "null",
+                "object"
+              ],
+              "properties": {
+                "state": {
+                  "type": "string",
+                  "description": "What the block is doing: 'starting' (calls wait for it to start) or 'unavailable' (calls fail with block_unavailable). Treat a value you don't know as 'unavailable'."
+                },
+                "reason": {
+                  "type": "string",
+                  "description": "A short stable word that says why, such as plugin_crashed. More reasons may come later. Show a reason you don't know as it is, or show message."
+                },
+                "message": {
+                  "type": "string",
+                  "description": "The reason as a short sentence for people, such as 'the plugin crashed'. Show it as it is. It may be left out."
+                },
+                "retry_at": {
+                  "type": "string",
+                  "description": "When the server will next try to bring the block back by itself, as an RFC 3339 timestamp. Left out when no time is set."
+                }
+              },
+              "description": "Why the plugin can't run blocks right now, in the same words as its creators' and blocks' availability, such as plugin_crashed with the time of the next start. Left out while the plugin runs.",
+              "required": [
+                "state",
+                "reason"
+              ],
+              "additionalProperties": false
+            },
+            "pid": {
+              "type": "integer",
+              "description": "The process ID of the plugin's program. Left out while no process runs."
+            },
+            "version": {
+              "type": "string",
+              "description": "The version the plugin reported when it last started. The text comes from the plugin. One line of at most 256 bytes. Left out until the plugin has started once."
+            },
+            "restarts": {
+              "type": "integer",
+              "description": "How many times the server started the plugin again after its first start, for any reason. Left out when zero."
+            },
+            "last_error": {
+              "type": [
+                "null",
+                "object"
+              ],
+              "properties": {
+                "message": {
+                  "type": "string",
+                  "description": "The problem, in a sentence the server writes, such as 'the plugin crashed (exit status 1)'. Never contains text from the plugin."
+                },
+                "plugin_message": {
+                  "type": "string",
+                  "description": "The plugin's own explanation, such as why it rejected its settings. The text comes from the plugin. One line of at most 256 bytes. Left out when the plugin gave none."
+                },
+                "at": {
+                  "type": "string",
+                  "description": "When the problem happened, as an RFC 3339 timestamp."
+                }
+              },
+              "description": "The most recent problem with the plugin, such as a crash. Kept after the plugin runs again. Left out if nothing has gone wrong.",
+              "required": [
+                "message"
+              ],
+              "additionalProperties": false
+            },
+            "creators": {
+              "type": [
+                "null",
+                "array"
+              ],
+              "items": {
+                "type": "string"
+              },
+              "description": "The names of the plugin's block creators that sessions can use, sorted. Left out when there are none."
+            },
+            "update_pending": {
+              "type": "boolean",
+              "description": "True if the plugin's program changed on disk since the plugin started. The new version runs after the next restart. Left out when false."
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "additionalProperties": false
+        },
+        "description": "Each block plugin the server runs, in the order the configuration file declares them, then each removed plugin that still has blocks. Left out when there are none."
+      },
+      "plugins_generation": {
+        "type": "integer",
+        "description": "Identifies this version of plugins. It starts at zero when the server starts and goes up each time plugins changes. If a plugins_changed event carries a higher number, call server.status again. Left out when it is zero.",
+        "minimum": 0
+      },
+      "network_plugins": {
+        "type": [
+          "null",
+          "array"
+        ],
+        "items": {
+          "type": "object",
+          "properties": {
+            "network": {
+              "type": "string",
+              "description": "The network's name, which is also the scheme of its addresses, such as foo for foo://studio."
+            },
+            "addresses": {
+              "type": [
+                "null",
+                "array"
+              ],
+              "items": {
+                "type": "string"
+              },
+              "description": "The plugin's addresses as the user typed them, such as foo://studio."
+            },
+            "state": {
+              "type": "string",
+              "description": "'starting', 'needs_login' (a person must sign in), 'needs_approval' (an administrator of the network must approve this machine), 'running', 'failed' (see error), or 'disabled' (the device policy turned it off, see error). Treat a value you don't know as 'starting'."
+            },
+            "address": {
+              "type": "string",
+              "description": "Where callers on the network reach this machine, such as its name on the network. Present while running, if the plugin reported it."
+            },
+            "auth_url": {
+              "type": "string",
+              "description": "The link to open to sign in, while state is needs_login. Sent only to callers on the server's Unix socket or named pipe. The network_plugins_changed event never includes it, so call server.status for it."
+            },
+            "error": {
+              "type": "string",
+              "description": "A message for a person. While failed or disabled, why the plugin can't run. In other states, a problem that doesn't stop the plugin, such as a rejected sign-in or an address on the network that the server can't listen on."
+            }
+          },
+          "required": [
+            "network",
+            "state"
+          ],
+          "additionalProperties": false
+        },
+        "description": "Each network plugin the server was started with, such as rex-net-foo for --extra-listen foo://studio. Only callers on the server's Unix socket or named pipe receive auth_url. Left out when there are none."
+      }
+    },
+    "required": [
+      "pid",
+      "instance_id",
+      "started_at",
+      "exit_empty",
+      "session_count",
+      "config"
+    ],
+    "additionalProperties": false
+  },
+  "response_example": "{\n  \"pid\": 1234,\n  \"instance_id\": \"7d7e9aca-9a92-41b1-b849-418e76d8f84b\",\n  \"host_id\": \"0e9d6c1f-4a3b-4a52-9c85-2f6d3f6f2f10\",\n  \"started_at\": \"2026-08-13T12:00:00Z\",\n  \"exit_empty\": false,\n  \"session_count\": 2,\n  \"tailscale\": {\n    \"state\": \"running\",\n    \"dns_name\": \"rex.tail1234.ts.net\",\n    \"account\": {\n      \"login_name\": \"alice@example.com\"\n    },\n    \"tailnet_name\": \"Superlogical\",\n    \"allow_tailnet_members\": false,\n    \"https\": {\n      \"state\": \"available\",\n      \"url\": \"https://rex.tail1234.ts.net\"\n    }\n  },\n  \"pairing\": {\n    \"state\": \"on\",\n    \"open_until\": \"2026-11-29T17:07:31Z\",\n    \"request\": {\n      \"device_id\": \"nodekey:2de6d32549084995e0bd5c6a8c0f5b6f6c2f5a8e0d4b7a1c9e3f2a6b8d0c4e71\",\n      \"name\": \"Jack's iPhone\",\n      \"code\": \"493817\",\n      \"requested_at\": \"2026-11-29T17:03:12Z\"\n    },\n    \"devices\": [\n      {\n        \"id\": \"nodekey:7a109845690c9307f1bd670b7e174241b8d395740237fe34abd5d20f010b9d26\",\n        \"name\": \"laptop\",\n        \"paired_at\": \"2026-11-28T09:12:40Z\",\n        \"connected\": true\n      }\n    ]\n  },\n  \"config\": {\n    \"generation\": 3,\n    \"hash\": \"a3f1c0de5b7e2a94c6d8f0e1b2a3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5\"\n  }\n}",
+  "validation_notes": [
+    "Two servers report the same `host_id` only when they see the same files, as two servers run by one user on one machine usually do. If the values differ, or either one is missing, assume the servers don't share files. The value means nothing else.",
+    "`config` describes the last load of the configuration file. Its `generation` and `hash` match the `config` of a `client.keymap` result taken at the same moment.",
+    "A client that saved a keymap can compare `config.hash` and `instance_id` with the values it saved. If either differs, call `client.keymap` again.",
+    "Later changes to `tailscale` arrive as `tailscale_status_changed` events, which only connections that called `session.attach_all` or `session.bootstrap` receive.",
+    "`pairing` appears only for a caller that connected through the server's Unix socket or named pipe, because only those callers may manage pairing. Every other caller, such as one over built-in Tailscale or a paired device, gets no `pairing`, just as on a server that can't pair devices. No event reports changes to it, so call `server.status` again to see them. It never holds the pairing link."
+  ]
+}

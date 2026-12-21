@@ -68,6 +68,18 @@ const (
 	// FlavorTerminalShell is the terminal shell flavor.
 	FlavorTerminalShell = "com.superlogical.terminal.shell"
 
+	CreatorFS         = "com.superlogical.fs"
+	FlavorFS          = "com.superlogical.fs.fs"
+	FlavorFSBrowser   = "com.superlogical.fs.browser"
+	CreatorOnboarding = "com.superlogical.onboarding"
+	FlavorOnboarding  = "com.superlogical.onboarding.onboarding"
+	CreatorTunnel     = "com.superlogical.tunnel"
+	FlavorTunnelDial  = "com.superlogical.tunnel.dial"
+	FlavorTunnelListen = "com.superlogical.tunnel.listen"
+	CreatorAudio      = "com.superlogical.audio"
+	FlavorAudioMic    = "com.superlogical.audio.microphone"
+	FlavorAudioSpkr   = "com.superlogical.audio.speaker"
+
 	// LuaGlobal is the global table name the Lua engine exposes.
 	LuaGlobal = "rex"
 

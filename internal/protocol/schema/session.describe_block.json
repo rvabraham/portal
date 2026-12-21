@@ -1,0 +1,240 @@
+{
+  "name": "session.describe_block",
+  "description": "Get a block's details and the methods, events, and actions it provides.",
+  "invoke": {
+    "method": "session.describe_block"
+  },
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "session_id": {
+        "type": "string",
+        "description": "The session to act on."
+      },
+      "block_id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "The block to describe. It may be a detached block."
+      }
+    },
+    "required": [
+      "session_id",
+      "block_id"
+    ],
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "block": {
+        "type": "object",
+        "properties": {
+          "block_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The block's ID."
+          },
+          "label": {
+            "type": "string",
+            "description": "The block's label."
+          },
+          "creator_name": {
+            "type": "string",
+            "description": "The creator that made the block, such as com.superlogical.terminal."
+          },
+          "flavor": {
+            "type": "string",
+            "description": "The flavor the block was made from, such as com.superlogical.terminal.shell."
+          },
+          "host_id": {
+            "type": "string",
+            "description": "Identifies the machine and account the block runs as. If it equals your local server's host_id, the block sees the same files you do. Otherwise treat the block as remote."
+          },
+          "placement": {
+            "type": "string",
+            "description": "Whether the block is in a window: 'placed' or 'detached'. Treat a value you don't know as 'detached'."
+          },
+          "window_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The window the block is in. Left out when the block is detached."
+          },
+          "layer_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The layer the block is in, as session.view and session.set_layer_state name it. Left out when the block is detached."
+          },
+          "host": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The host the block runs on, as the ID of a record from hosts.list, such as host:<uuid>. It is the host the block was created with. Left out when the block runs on this server."
+          },
+          "owner": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The client that owns the block. Left out when the block has no owner."
+          },
+          "availability": {
+            "type": [
+              "null",
+              "object"
+            ],
+            "properties": {
+              "state": {
+                "type": "string",
+                "description": "What the block is doing: 'starting' (calls wait for it to start) or 'unavailable' (calls fail with block_unavailable). Treat a value you don't know as 'unavailable'."
+              },
+              "reason": {
+                "type": "string",
+                "description": "A short stable word that says why, such as plugin_crashed. More reasons may come later. Show a reason you don't know as it is, or show message."
+              },
+              "message": {
+                "type": "string",
+                "description": "The reason as a short sentence for people, such as 'the plugin crashed'. Show it as it is. It may be left out."
+              },
+              "retry_at": {
+                "type": "string",
+                "description": "When the server will next try to bring the block back by itself, as an RFC 3339 timestamp. Left out when no time is set."
+              }
+            },
+            "description": "Why the block can't take calls or input right now, as in session.view. Left out when the block is available.",
+            "required": [
+              "state",
+              "reason"
+            ],
+            "additionalProperties": false
+          },
+          "ui": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The kinds of user interface the block presents, in the order it prefers them. 'terminal' means the block serves the terminal data stream and the methods and events a terminal renderer uses, so draw it as a terminal. More kinds may come later: skip a kind you don't know and use the first one you do. Left out when the block presents none. A server that predates this member never sends it. With such a server, decide by creator_name as before. A block may list different kinds after block_availability_changed says it is available again, so read it again then."
+          },
+          "drag": {
+            "type": "boolean",
+            "description": "True if items can be dragged out of the block, as in session.view."
+          },
+          "drop": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "What the block accepts when items are dropped on it, as in session.view."
+          }
+        },
+        "description": "The block, described as in session.list_blocks.",
+        "required": [
+          "block_id",
+          "label",
+          "placement"
+        ],
+        "additionalProperties": false
+      },
+      "api": {
+        "type": "object",
+        "properties": {
+          "events": {
+            "type": "object",
+            "description": "The block events, by name. Each value is a JSON Schema for the event's fields.",
+            "additionalProperties": true
+          },
+          "methods": {
+            "type": "object",
+            "description": "The block methods, by short name.",
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "description": {
+                  "type": "string",
+                  "description": "What the method does."
+                },
+                "input_schema": {
+                  "description": "A JSON Schema for the method's arguments."
+                },
+                "output_schema": {
+                  "description": "A JSON Schema for the method's result."
+                },
+                "actions": {
+                  "type": [
+                    "null",
+                    "array"
+                  ],
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string",
+                        "description": "The action's short name, such as reset. Its full name, used in key bindings, is the creator's name, a dot, and this name."
+                      },
+                      "title": {
+                        "type": "string",
+                        "description": "The name to show a person, such as Reset Terminal."
+                      },
+                      "description": {
+                        "type": "string",
+                        "description": "A sentence about what the action does, to show under its title in a menu or command palette."
+                      },
+                      "category": {
+                        "type": "string",
+                        "description": "A group of related actions, such as Pane."
+                      },
+                      "keywords": {
+                        "type": "string",
+                        "description": "More words to search for the action by, separated by spaces."
+                      },
+                      "args": {
+                        "description": "The fixed arguments the method is called with when the action runs. Left out when there are none."
+                      },
+                      "repeats": {
+                        "type": "boolean",
+                        "description": "True if holding the key down should run the action again, as holding an arrow key does."
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "title"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "description": "The actions that call this method, in the order the creator declares them."
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "description": "The methods and events the block provides.",
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "block"
+    ],
+    "additionalProperties": false
+  },
+  "request_example": "{\n  \"session_id\": \"session:<uuid>\",\n  \"block_id\": \"block:<uuid>\"\n}",
+  "response_example": "{\n  \"block\": {\n    \"block_id\": \"block:<uuid>\",\n    \"label\": \"shell\",\n    \"creator_name\": \"com.superlogical.terminal\",\n    \"flavor\": \"com.superlogical.terminal.shell\",\n    \"host_id\": \"0e9d6c1f-4a3b-4a52-9c85-2f6d3f6f2f10\",\n    \"placement\": \"placed\",\n    \"window_id\": \"window:<uuid>\",\n    \"layer_id\": \"layer:<uuid>\",\n    \"owner\": \"client:<uuid>\"\n  },\n  \"api\": {\n    \"methods\": {\n      \"title\": {\n        \"description\": \"Get the terminal's title and the process that set it.\",\n        \"input_schema\": {\"type\": \"object\"},\n        \"output_schema\": {\n          \"type\": \"object\",\n          \"properties\": {\n            \"title\": {\"type\": \"string\"}\n          }\n        }\n      }\n    },\n    \"events\": {\n      \"bell\": {\"type\": \"object\"}\n    }\n  }\n}",
+  "validation_notes": [
+    "`api` lists the methods and events the block provides, in the same form as `block_creator.list`. Call a method as `<creator>.<method>` with `session_id`, `block_id`, and its arguments under `args`.",
+    "If `block_id` names a block that isn't in the session, or one that is closing, the call fails with `not_found`."
+  ]
+}
