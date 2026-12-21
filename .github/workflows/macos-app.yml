@@ -54,11 +54,9 @@ jobs:
           PKG_CONFIG_PATH: ${{ github.workspace }}/third_party/libghostty-vt/build/darwin_arm64/lib/pkgconfig
           CGO_ENABLED: "1"
         run: |
-          TMP_MAIN="${{ github.workspace }}/.tmp_dump_abi.go"
+          TMP_MAIN="${{ github.workspace }}/tmp_dump_abi.go"
           trap 'rm -f "$TMP_MAIN"' EXIT
           cat > "$TMP_MAIN" << 'EOF'
-          //go:build ignore
-
           package main
 
           import (
