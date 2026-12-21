@@ -198,6 +198,9 @@ func (l *Listener) handleData(w http.ResponseWriter, r *http.Request) {
 		Subprotocols: []string{
 			brand.SubprotocolTerminal,
 			brand.SubprotocolBytes,
+			brand.SubprotocolAudioMicPCM16k,
+			brand.SubprotocolAudioSpeakerPCM24k,
+			brand.SubprotocolAudioSpeakerPCM48kStereo,
 			brand.SubprotocolAudioPCM16k,
 			brand.SubprotocolAudioPCM24k,
 			brand.SubprotocolAudioPCM48kStereo,

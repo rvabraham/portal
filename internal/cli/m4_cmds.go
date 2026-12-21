@@ -6,7 +6,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/signal"
+	"path/filepath"
+	"runtime"
+	"strings"
 	"syscall"
 	"time"
 
@@ -469,6 +473,69 @@ func newM4MicrophoneCmd(gf *GlobalFlags) *cobra.Command {
 			},
 		},
 		&cobra.Command{
+			Use:   "install [DRIVER_BUNDLE]",
+			Short: "Install the signed Portal Microphone CoreAudio HAL driver (degrades to pipe_source if unsigned)",
+			Args:  cobra.MaximumNArgs(1),
+			RunE: func(cmd *cobra.Command, args []string) error {
+				if runtime.GOOS != "darwin" {
+					fmt.Fprintln(cmd.ErrOrStderr(), "Portal Microphone CoreAudio HAL driver applies only to macOS; using pipe_source fallback.")
+					return printJSON(audio.ProbePlatformAudio())
+				}
+				src := ""
+				if len(args) > 0 {
+					src = args[0]
+				} else {
+					src = defaultMacDriverCandidate()
+				}
+				if src == "" {
+					fmt.Fprintln(cmd.ErrOrStderr(), "Portal Microphone.driver bundle not found; degrading to pipe_source backend (see R13).")
+					return printJSON(map[string]any{
+						"installed": false,
+						"backend":   "pipe_source",
+						"reason":    "driver_bundle_not_found",
+						"status":    audio.ProbePlatformAudio(),
+					})
+				}
+				if err := verifyMacDriverSignature(src); err != nil {
+					fmt.Fprintf(cmd.ErrOrStderr(), "Portal Microphone.driver at %s is not Developer ID signed (%v); degrading gracefully to pipe_source backend (R13).\n", src, err)
+					return printJSON(map[string]any{
+						"installed": false,
+						"backend":   "pipe_source",
+						"source":    src,
+						"reason":    "driver_unsigned",
+						"detail":    err.Error(),
+					})
+				}
+				dst := "/Library/Audio/Plug-Ins/HAL/Portal Microphone.driver"
+				cp := exec.CommandContext(cmd.Context(), "ditto", src, dst)
+				if out, err := cp.CombinedOutput(); err != nil {
+					return fmt.Errorf("install driver to %s: %w (%s)", dst, err, strings.TrimSpace(string(out)))
+				}
+				return printJSON(map[string]any{
+					"installed": true,
+					"backend":   "coreaudio_driver",
+					"path":      dst,
+				})
+			},
+		},
+		&cobra.Command{
+			Use:   "remove",
+			Short: "Remove the Portal Microphone CoreAudio HAL driver if installed",
+			RunE: func(cmd *cobra.Command, _ []string) error {
+				if runtime.GOOS != "darwin" {
+					return printJSON(map[string]any{"removed": false, "reason": "not_darwin"})
+				}
+				dst := "/Library/Audio/Plug-Ins/HAL/Portal Microphone.driver"
+				if _, err := os.Stat(dst); os.IsNotExist(err) {
+					return printJSON(map[string]any{"removed": false, "reason": "not_installed"})
+				}
+				if err := os.RemoveAll(dst); err != nil {
+					return fmt.Errorf("remove driver %s: %w", dst, err)
+				}
+				return printJSON(map[string]any{"removed": true, "path": dst})
+			},
+		},
+		&cobra.Command{
 			Use:   "send FILE|-",
 			Short: "Stream raw 16kHz PCM audio into a microphone block",
 			Args:  cobra.ExactArgs(1),
@@ -589,4 +656,42 @@ func newM4LoginServerCmd(gf *GlobalFlags) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&accountsPath, "accounts", "", "path to accounts JSON mapping file")
 	return cmd
+}
+
+func defaultMacDriverCandidate() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	dir := filepath.Dir(exe)
+	candidates := []string{
+		filepath.Join(dir, "Portal Microphone.driver"),
+		filepath.Join(dir, "..", "..", "..", "..", "Resources", "Portal Microphone.driver"),
+	}
+	for _, c := range candidates {
+		if fi, err := os.Stat(c); err == nil && fi.IsDir() {
+			return filepath.Clean(c)
+		}
+	}
+	return ""
+}
+
+func verifyMacDriverSignature(bundlePath string) error {
+	fi, err := os.Stat(bundlePath)
+	if err != nil || !fi.IsDir() {
+		return fmt.Errorf("bundle does not exist")
+	}
+	out, err := exec.Command("codesign", "--verify", "--deep", "--strict", bundlePath).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("codesign verify failed: %s", strings.TrimSpace(string(out)))
+	}
+	info, err := exec.Command("codesign", "-dv", "--verbose=2", bundlePath).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("codesign inspect failed: %s", strings.TrimSpace(string(info)))
+	}
+	s := string(info)
+	if strings.Contains(s, "Signature=adhoc") || !strings.Contains(s, "Authority=Developer ID") {
+		return fmt.Errorf("bundle lacks Apple Developer ID authority")
+	}
+	return nil
 }

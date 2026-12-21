@@ -169,6 +169,7 @@ type Block struct {
 	closeOnce     sync.Once
 	closed        bool
 	stopCh        chan struct{}
+	exitCh        chan struct{}
 	pendingEvents []pendingEvent
 
 	blockID         string
@@ -213,6 +214,7 @@ func (c *Creator) Create(flavor string, optionsJSON json.RawMessage) (server.Blo
 		ring:        newOutputRing(8 << 20),
 		streams:     map[*streamConsumer]struct{}{},
 		stopCh:      make(chan struct{}),
+		exitCh:      make(chan struct{}),
 		stateDir:    c.StateDir,
 		engine:      c.trustEngine(),
 		oscToken:    newToken(24),
@@ -523,6 +525,7 @@ func (b *Block) readLoop(master *os.File) {
 // waitLoop reaps the child process.
 func (b *Block) waitLoop(cmd *exec.Cmd) {
 	err := cmd.Wait()
+	close(b.exitCh)
 	exitCode := 0
 	errMsg := ""
 	if err != nil {
@@ -625,13 +628,19 @@ func (b *Block) Close(reason string) error {
 		}
 		b.mu.Unlock()
 		if master != nil {
-			// SIGHUP the session, then SIGKILL after a grace period.
+			// SIGHUP the session, then SIGKILL only if the process has not exited after 1s.
 			if cmd != nil && cmd.Process != nil {
 				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGHUP)
-				go func(pid int) {
-					time.Sleep(1 * time.Second)
-					_ = syscall.Kill(-pid, syscall.SIGKILL)
-				}(cmd.Process.Pid)
+				go func(pid int, exitCh <-chan struct{}) {
+					timer := time.NewTimer(1 * time.Second)
+					defer timer.Stop()
+					select {
+					case <-exitCh:
+						return
+					case <-timer.C:
+						_ = syscall.Kill(-pid, syscall.SIGKILL)
+					}
+				}(cmd.Process.Pid, b.exitCh)
 			}
 			master.Close()
 		}
@@ -639,6 +648,9 @@ func (b *Block) Close(reason string) error {
 		if b.term != nil {
 			b.term.Close()
 			b.term = nil
+		}
+		if b.ring != nil {
+			b.ring.Reset()
 		}
 		b.mu.Unlock()
 	})

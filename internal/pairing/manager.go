@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"net/url"
 	"strings"
 	"sync"
@@ -122,7 +123,8 @@ type Manager struct {
 	devices    map[string]*pairedRecord
 	devOrder   []string
 	active     map[string]*relayStreamConn
-	hostWS     *websocket.Conn
+	hostWS      *websocket.Conn
+	hostToken   string
 	hostWriteMu sync.Mutex
 	cancelHost context.CancelFunc
 	closed     bool
@@ -404,7 +406,18 @@ func (m *Manager) sendEnvelope(env RelayEnvelope) error {
 
 func (m *Manager) connectRelay(ctx context.Context, relay string) error {
 	u := RelayURLToWS(relay) + "/relay/host?server=" + url.QueryEscape(m.id.ServerKeyHex())
-	ws, _, err := websocket.Dial(ctx, u, nil)
+	m.mu.Lock()
+	if m.hostToken == "" {
+		m.hostToken = NewToken()
+	}
+	hostToken := m.hostToken
+	m.mu.Unlock()
+	opts := &websocket.DialOptions{
+		HTTPHeader: http.Header{
+			"X-Relay-Host-Token": []string{hostToken},
+		},
+	}
+	ws, _, err := websocket.Dial(ctx, u, opts)
 	if err != nil {
 		return fmt.Errorf("connect pairing relay %s: %w", relay, err)
 	}

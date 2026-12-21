@@ -20,32 +20,73 @@ type outputRing struct {
 }
 
 func newOutputRing(capacity int) *outputRing {
+	// Allocate lazily on first output so idle terminals do not reserve 8 MiB each.
 	return &outputRing{
-		buf: make([]byte, capacity),
 		cap: capacity,
 	}
 }
 
+func (r *outputRing) ensureCap(needed int) {
+	if needed <= len(r.buf) || len(r.buf) >= r.cap {
+		return
+	}
+	newCap := len(r.buf)
+	if newCap == 0 {
+		newCap = 4096
+	}
+	for newCap < needed && newCap < r.cap {
+		newCap *= 2
+	}
+	if newCap > r.cap {
+		newCap = r.cap
+	}
+	next := make([]byte, newCap)
+	if r.size > 0 {
+		curCap := len(r.buf)
+		oldest := (r.head - r.size + curCap) % curCap
+		n := copy(next, r.buf[oldest:])
+		if n < r.size {
+			copy(next[n:], r.buf[0:r.size-n])
+		}
+		r.head = r.size
+	} else {
+		r.head = 0
+	}
+	r.buf = next
+}
+
+// Reset releases the backing ring buffer while preserving offsets.
+func (r *outputRing) Reset() {
+	r.buf = nil
+	r.head = 0
+	r.size = 0
+}
+
 // Append writes data into the ring, overwriting the oldest bytes when full.
 func (r *outputRing) Append(data []byte) {
-	if len(data) == 0 {
+	if len(data) == 0 || r.cap <= 0 {
 		return
 	}
 	if len(data) >= r.cap {
+		if len(r.buf) < r.cap {
+			r.buf = make([]byte, r.cap)
+		}
 		copy(r.buf, data[len(data)-r.cap:])
 		r.head = 0
 		r.size = r.cap
 		r.total += uint64(len(data))
 		return
 	}
+	r.ensureCap(r.size + len(data))
+	curCap := len(r.buf)
 	n := copy(r.buf[r.head:], data)
 	if n < len(data) {
 		copy(r.buf[0:], data[n:])
 	}
-	r.head = (r.head + len(data)) % r.cap
+	r.head = (r.head + len(data)) % curCap
 	r.size += len(data)
-	if r.size > r.cap {
-		r.size = r.cap
+	if r.size > curCap {
+		r.size = curCap
 	}
 	r.total += uint64(len(data))
 }
@@ -67,9 +108,13 @@ func (r *outputRing) ReadFrom(absOffset uint64) ([]byte, bool) {
 	if want == 0 {
 		return nil, true
 	}
+	curCap := len(r.buf)
+	if curCap == 0 {
+		return nil, false
+	}
 	out := make([]byte, want)
-	oldest := (r.head - r.size + r.cap) % r.cap
-	off := (oldest + int(absOffset-start)) % r.cap
+	oldest := (r.head - r.size + curCap) % curCap
+	off := (oldest + int(absOffset-start)) % curCap
 	n := copy(out, r.buf[off:])
 	if n < want {
 		copy(out[n:], r.buf[0:])

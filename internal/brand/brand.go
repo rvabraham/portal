@@ -62,11 +62,13 @@ const (
 	SubprotocolTerminal = "rex.data.terminal.v1"
 	// SubprotocolBytes is the bytes stream subprotocol (uploads/tunnels).
 	SubprotocolBytes = "rex.data.bytes.v1"
-	// SubprotocolAudioPCM16k is 16 kHz mono s16le PCM audio streaming.
-	SubprotocolAudioPCM16k = "rex.data.audio.pcm16k"
-	// SubprotocolAudioPCM24k is 24 kHz mono s16le PCM audio streaming.
-	SubprotocolAudioPCM24k = "rex.data.audio.pcm24k"
-	// SubprotocolAudioPCM48kStereo is 48 kHz stereo s16le PCM audio streaming.
+	// Canonical audio subprotocols (verified against Rex oracle).
+	SubprotocolAudioMicPCM16k           = "rex.data.audio.microphone.pcm16k.v1"
+	SubprotocolAudioSpeakerPCM24k       = "rex.data.audio.speaker.pcm24k.v1"
+	SubprotocolAudioSpeakerPCM48kStereo = "rex.data.audio.speaker.pcm48k.stereo.v1"
+	// Short aliases retained for M4 CLI/test compatibility.
+	SubprotocolAudioPCM16k       = "rex.data.audio.pcm16k"
+	SubprotocolAudioPCM24k       = "rex.data.audio.pcm24k"
 	SubprotocolAudioPCM48kStereo = "rex.data.audio.pcm48k.stereo"
 	// SubprotocolTailnetTCP is the tailnet TCP helper dial/listen subprotocol.
 	SubprotocolTailnetTCP = "rex.tailnet.tcp.v1"

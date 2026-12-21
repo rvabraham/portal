@@ -1,0 +1,13 @@
+[Unit]
+Description=Portal Terminal Window Server Socket
+
+[Socket]
+ListenStream=/run/portal/server.sock
+SocketUser=portal
+SocketGroup=portal
+SocketMode=0660
+DirectoryMode=0770
+Accept=no
+
+[Install]
+WantedBy=sockets.target

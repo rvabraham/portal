@@ -264,7 +264,7 @@ private actor PacketPump {
         let timer = Task {
             try? await Task.sleep(nanoseconds: UInt64(timeoutSeconds * 1_000_000_000))
             if !Task.isCancelled {
-                await self.cancelWaiter()
+                self.cancelWaiter()
             }
         }
         let result = await withCheckedContinuation { (cont: CheckedContinuation<DataStreamPacket?, Never>) in

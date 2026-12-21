@@ -28,14 +28,23 @@ func RecvFD(sockFD int) (int, []byte, error) {
 	if err != nil {
 		return -1, nil, fmt.Errorf("parse control message: %w", err)
 	}
+	got := -1
 	for _, cm := range cmsgs {
 		fds, err := syscall.ParseUnixRights(&cm)
 		if err != nil {
 			continue
 		}
-		if len(fds) > 0 {
-			return fds[0], append([]byte(nil), buf[:n]...), nil
+		for _, fd := range fds {
+			if got == -1 {
+				got = fd
+			} else {
+				// Close unexpected extra FDs so a peer cannot exhaust descriptors.
+				_ = syscall.Close(fd)
+			}
 		}
+	}
+	if got != -1 {
+		return got, append([]byte(nil), buf[:n]...), nil
 	}
 	return -1, nil, fmt.Errorf("no SCM_RIGHTS file descriptor received")
 }

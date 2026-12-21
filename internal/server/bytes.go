@@ -97,7 +97,8 @@ func isBytesSubprotocol(sub string) bool {
 
 func isAudioSubprotocol(sub string) bool {
 	switch sub {
-	case brand.SubprotocolAudioPCM16k, brand.SubprotocolAudioPCM24k, brand.SubprotocolAudioPCM48kStereo:
+	case brand.SubprotocolAudioMicPCM16k, brand.SubprotocolAudioSpeakerPCM24k, brand.SubprotocolAudioSpeakerPCM48kStereo,
+		brand.SubprotocolAudioPCM16k, brand.SubprotocolAudioPCM24k, brand.SubprotocolAudioPCM48kStereo:
 		return true
 	}
 	return false

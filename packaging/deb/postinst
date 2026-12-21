@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+
+if [ "$1" = "configure" ]; then
+    ln -sfn portal /usr/bin/portal-open
+    if ! getent group portal >/dev/null 2>&1; then
+        groupadd --system portal >/dev/null 2>&1 || true
+    fi
+    if ! id portal >/dev/null 2>&1; then
+        useradd --system --gid portal --home-dir /var/lib/portal --shell /usr/sbin/nologin portal >/dev/null 2>&1 || true
+    fi
+    if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+        systemctl daemon-reload >/dev/null 2>&1 || true
+    fi
+fi

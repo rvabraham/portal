@@ -90,16 +90,29 @@ func DenyAllPolicy(reason error) *Policy {
 }
 
 // LoadPolicyFile reads a JSON policy file. Missing file returns DefaultPolicy;
-// malformed or unreadable files fail closed via DenyAllPolicy.
+// symlinks, group/world-writable files, malformed or unreadable files fail
+// closed via DenyAllPolicy.
 func LoadPolicyFile(path string) (*Policy, error) {
 	if path == "" {
 		return DefaultPolicy(), nil
 	}
-	data, err := os.ReadFile(path)
+	fi, err := os.Lstat(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return DefaultPolicy(), nil
 		}
+		return DenyAllPolicy(fmt.Errorf("stat policy %s: %w", path, err)), err
+	}
+	if fi.Mode()&os.ModeSymlink != 0 {
+		err := fmt.Errorf("policy %s must not be a symlink", path)
+		return DenyAllPolicy(err), err
+	}
+	if fi.Mode().Perm()&0o022 != 0 {
+		err := fmt.Errorf("policy %s is group/world-writable (mode %o)", path, fi.Mode().Perm())
+		return DenyAllPolicy(err), err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
 		return DenyAllPolicy(fmt.Errorf("read policy %s: %w", path, err)), err
 	}
 	var p Policy
