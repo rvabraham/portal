@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/rvabraham/portal/internal/blockplugin"
 	"github.com/rvabraham/portal/internal/brand"
 	"github.com/rvabraham/portal/internal/ids"
+	"github.com/rvabraham/portal/internal/lua"
 	"github.com/rvabraham/portal/internal/protocol"
 	"github.com/rvabraham/portal/internal/protocol/schema"
 	"github.com/rvabraham/portal/internal/server"
@@ -16,7 +18,9 @@ import (
 
 // Router implements server.Router.
 type Router struct {
-	hub *server.DataHub
+	hub     *server.DataHub
+	cfgMgr  *lua.ConfigManager
+	plugMgr *blockplugin.Manager
 }
 
 // NewRouter creates a control API router backed by hub.
@@ -126,6 +130,9 @@ func (r *Router) Handle(ctx context.Context, srv *server.Server, conn *server.Co
 		return r.schemaHelpAll(), nil
 	}
 
+	if res, handled, err := r.handleM3(ctx, srv, conn, method, payload); handled {
+		return res, err
+	}
 	if res, handled, err := r.handleM2(ctx, srv, conn, method, payload); handled {
 		return res, err
 	}
@@ -144,9 +151,9 @@ func (r *Router) Handle(ctx context.Context, srv *server.Server, conn *server.Co
 
 func (r *Router) serverVersion() map[string]any {
 	out := map[string]any{
-		"version":          brand.RexVersion,
-		"portal_version":   brand.PortalVersion,
+		"rex_version":      brand.RexVersion,
 		"platform":         brand.Platform,
+		"dirty":            brand.IsDirty != "",
 		"api_revision":     brand.APIRevision,
 		"api_min_revision": brand.APIMinRevision,
 	}

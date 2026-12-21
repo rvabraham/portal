@@ -32,6 +32,10 @@ type Config struct {
 	Autostarted bool
 	// OnStop is invoked before closing blocks during shutdown (e.g. to persist state).
 	OnStop func(*Server)
+	// StatusConfigProvider supplies the live config generation and hash for server.status.
+	StatusConfigProvider func() StatusConfig
+	// StatusPluginsProvider supplies live plugin status rows and generation for server.status.
+	StatusPluginsProvider func() ([]StatusPlugin, int)
 
 	MaxSessions       int
 	MaxWindowsPerSess int

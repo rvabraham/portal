@@ -11,8 +11,10 @@ import (
 
 	"github.com/rvabraham/portal/internal/api"
 	"github.com/rvabraham/portal/internal/audio"
+	"github.com/rvabraham/portal/internal/blockplugin"
 	"github.com/rvabraham/portal/internal/fs"
 	"github.com/rvabraham/portal/internal/ghostty"
+	"github.com/rvabraham/portal/internal/lua"
 	"github.com/rvabraham/portal/internal/onboarding"
 	"github.com/rvabraham/portal/internal/restore"
 	"github.com/rvabraham/portal/internal/server"
@@ -83,7 +85,26 @@ func newServerRunCmd(gf *GlobalFlags, name string) *cobra.Command {
 				},
 			}, reg)
 			hub := server.NewDataHub(srv)
-			srv.SetRouter(api.NewRouter(hub))
+			router := api.NewRouter(hub)
+			plugMgr := blockplugin.NewManager(srv, func(level, plugin, msg string) {
+				fmt.Fprintf(cmd.ErrOrStderr(), "[plugin:%s:%s] %s\n", level, plugin, msg)
+			})
+			defer plugMgr.Close()
+			luaHost := api.NewServerLuaHost(srv, router, func(level, source, msg string) {
+				fmt.Fprintf(cmd.ErrOrStderr(), "[lua:%s] %s: %s\n", level, source, msg)
+			})
+			cfgMgr := lua.NewConfigManager("", srv.InstanceID(), luaHost)
+			defer cfgMgr.Close()
+			router.SetConfigManager(cfgMgr)
+			router.SetPluginManager(plugMgr)
+			srv.SetStatusProviders(func() server.StatusConfig {
+				gen, hash := cfgMgr.Status()
+				return server.StatusConfig{Generation: gen, Hash: hash}
+			}, plugMgr.Statuses)
+			_, _, _, _ = cfgMgr.Reload()
+			plugMgr.Sync(cfgMgr.ActivePlugins())
+			router.SyncCreatorActions(srv)
+			srv.SetRouter(router)
 
 			if doRestore {
 				if snap, ok, err := restore.LoadSnapshot(stateDir, endpoint); err == nil && ok {

@@ -21,7 +21,6 @@ import (
 	"github.com/rvabraham/portal/internal/fs"
 	"github.com/rvabraham/portal/internal/protocol"
 	"github.com/rvabraham/portal/internal/protocol/schema"
-	"github.com/rvabraham/portal/internal/restore"
 	"github.com/rvabraham/portal/internal/skill"
 	"github.com/rvabraham/portal/internal/terminfo"
 	"github.com/rvabraham/portal/internal/transport"
@@ -306,17 +305,7 @@ func callSimple(cmd *cobra.Command, gf *GlobalFlags, method string, payload map[
 }
 
 func newDoCmd(gf *GlobalFlags) *cobra.Command {
-	return &cobra.Command{
-		Use:   "do ACTION_OR_SCRIPT [ARGS...]",
-		Short: "Perform a client action or run a Lua script",
-		Args:  cobra.ArbitraryArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if len(args) == 0 {
-				return fmt.Errorf("action or script required")
-			}
-			return callSimple(cmd, gf, "client.action", map[string]any{"action": args[0], "args": args[1:]})
-		},
-	}
+	return newM3DoCmd(gf)
 }
 
 func newOpenCmd(gf *GlobalFlags) *cobra.Command {
@@ -641,60 +630,11 @@ func newActionsCmd(gf *GlobalFlags) *cobra.Command {
 }
 
 func newConfigCmd(gf *GlobalFlags) *cobra.Command {
-	cmd := &cobra.Command{Use: "config", Short: "Check or reload Portal configuration"}
-	cmd.AddCommand(
-		&cobra.Command{
-			Use:   "check",
-			Short: "Validate configuration and print built-in resume trust rules",
-			RunE: func(cmd *cobra.Command, _ []string) error {
-				cfgPath := restore.DefaultConfigPath()
-				_, err := os.Stat(cfgPath)
-				out := restore.FormatConfigCheck(restore.ConfigCheckOptions{
-					ConfigPath: cfgPath,
-					Exists:     err == nil,
-					Rules:      restore.BuiltinRules(),
-				})
-				_, werr := cmd.OutOrStdout().Write([]byte(out))
-				return werr
-			},
-		},
-		&cobra.Command{
-			Use:   "reload",
-			Short: "Reload configuration on the running server",
-			RunE: func(cmd *cobra.Command, _ []string) error {
-				return callSimple(cmd, gf, "server.config_reload", map[string]any{})
-			},
-		},
-	)
-	return cmd
+	return newM3ConfigCmd(gf)
 }
 
 func newKeymapCmd(gf *GlobalFlags) *cobra.Command {
-	var asJSON bool
-	cmd := &cobra.Command{
-		Use:   "keymap",
-		Short: "Show the active keymap",
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			ctx, cancel := context.WithTimeout(cmd.Context(), gf.Timeout)
-			defer cancel()
-			c, err := gf.dial(ctx)
-			if err != nil {
-				return err
-			}
-			defer c.Close()
-			var res map[string]any
-			if err := c.Call(ctx, "client.keymap", nil, &res); err != nil {
-				return err
-			}
-			if asJSON {
-				return printJSON(res)
-			}
-			fmt.Fprintln(cmd.OutOrStdout(), "bindings: 0 (no init.lua loaded)")
-			return nil
-		},
-	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, "output as JSON")
-	return cmd
+	return newM3KeymapCmd(gf)
 }
 
 func newLoginServerCmd(gf *GlobalFlags) *cobra.Command {

@@ -17,6 +17,7 @@ import (
 	"sync"
 
 	"github.com/rvabraham/portal/internal/brand"
+	"github.com/rvabraham/portal/internal/fsbrowser"
 	"github.com/rvabraham/portal/internal/protocol/schema"
 	"github.com/rvabraham/portal/internal/server"
 )
@@ -32,7 +33,7 @@ func (c *Creator) Description() string { return "Browse files and transfer files
 func (c *Creator) Flavors() []server.FlavorInfo {
 	return []server.FlavorInfo{
 		{Name: "fs", Flavor: brand.FlavorFS, Title: "File Transfer", Description: "Transfers files and directories as PAX tar streams over rex.data.bytes.v1."},
-		{Name: "browser", Flavor: brand.FlavorFSBrowser, Title: "File Browser", Description: "Interactive file browser."},
+		{Name: "browser", Flavor: brand.FlavorFSBrowser, Title: "File Browser", Description: "Interactive file browser.", UI: []string{"terminal"}, Drag: true, Drop: []string{"file", "directory"}},
 	}
 }
 
@@ -83,27 +84,80 @@ func (c *Creator) Create(flavor string, options json.RawMessage) (server.BlockIm
 			wd = "."
 		}
 	}
-	return &block{
+	blk := &block{
 		workDir:   wd,
+		isBrowser: flavor == brand.FlavorFSBrowser,
 		transfers: map[string]server.DataProvider{},
-	}, nil
+	}
+	return blk, nil
 }
 
 type block struct {
 	mu        sync.Mutex
 	workDir   string
+	isBrowser bool
+	browser   *fsbrowser.Browser
 	emit      func(name string, payload any)
 	transfers map[string]server.DataProvider
 }
 
-func (b *block) Start(ctx context.Context, blockID string) error { return nil }
-func (b *block) Close(reason string) error                       { return nil }
-func (b *block) SetEmitter(emit func(name string, payload any))  { b.emit = emit }
-func (b *block) SetExited(fn func(exitCode int, err string))     {}
+func (b *block) currentWorkDir() string {
+	b.mu.Lock()
+	br := b.browser
+	wd := b.workDir
+	b.mu.Unlock()
+	if br != nil {
+		return br.Dir()
+	}
+	return wd
+}
+
+func (b *block) Start(ctx context.Context, blockID string) error {
+	if !b.isBrowser {
+		return nil
+	}
+	br, err := fsbrowser.New(fsbrowser.Options{
+		Dir:    b.workDir,
+		EmitFn: b.emit,
+	})
+	if err != nil {
+		return err
+	}
+	b.mu.Lock()
+	b.browser = br
+	b.mu.Unlock()
+	return nil
+}
+
+func (b *block) Close(reason string) error {
+	b.mu.Lock()
+	br := b.browser
+	b.browser = nil
+	b.mu.Unlock()
+	if br != nil {
+		br.Close()
+	}
+	return nil
+}
+
+func (b *block) SetEmitter(emit func(name string, payload any)) {
+	b.mu.Lock()
+	b.emit = emit
+	br := b.browser
+	b.mu.Unlock()
+	if br != nil {
+		br.SetEmitter(emit)
+	}
+}
+
+func (b *block) SetExited(fn func(exitCode int, err string)) {}
 
 func (b *block) DataRef(id string) (server.DataProvider, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if id == "terminal" && b.browser != nil {
+		return b.browser, true
+	}
 	p, ok := b.transfers[id]
 	return p, ok
 }
@@ -128,7 +182,7 @@ func (b *block) Method(ctx context.Context, name string, args json.RawMessage) (
 		if in.Roots < 1 {
 			return nil, server.ErrBadRequest("input: validating: roots must be at least 1")
 		}
-		dst := resolvePath(in.Path, b.workDir)
+		dst := resolvePath(in.Path, b.currentWorkDir())
 		absDst, err := filepath.Abs(dst)
 		if err != nil {
 			return nil, server.ErrBadRequest("invalid path: " + err.Error())
@@ -140,7 +194,11 @@ func (b *block) Method(ctx context.Context, name string, args json.RawMessage) (
 			onDone: func() {
 				b.mu.Lock()
 				delete(b.transfers, in.Ref)
+				br := b.browser
 				b.mu.Unlock()
+				if br != nil {
+					br.Refresh()
+				}
 			},
 		}
 		b.mu.Lock()
@@ -179,7 +237,7 @@ func (b *block) Method(ctx context.Context, name string, args json.RawMessage) (
 		}
 		var matches []string
 		for _, pat := range in.Paths {
-			resolved := resolvePath(pat, b.workDir)
+			resolved := resolvePath(pat, b.currentWorkDir())
 			if strings.ContainsAny(pat, "*?[") {
 				ms, err := filepath.Glob(resolved)
 				if err != nil || len(ms) == 0 {
@@ -253,7 +311,120 @@ func (b *block) Method(ctx context.Context, name string, args json.RawMessage) (
 			"size":          totalSize,
 		}, nil
 
-	case "drag", "drop":
+	case "drag":
+		b.mu.Lock()
+		br := b.browser
+		b.mu.Unlock()
+		if br == nil {
+			return map[string]any{}, nil
+		}
+		var in struct {
+			At *struct {
+				X int `json:"x"`
+				Y int `json:"y"`
+			} `json:"at"`
+		}
+		_ = json.Unmarshal(args, &in)
+		x, y := 0, 0
+		if in.At != nil {
+			x, y = in.At.X, in.At.Y
+		}
+		items := br.Drag(x, y)
+		if len(items) == 0 {
+			return map[string]any{}, nil
+		}
+		return map[string]any{"items": items}, nil
+
+	case "drop":
+		b.mu.Lock()
+		br := b.browser
+		b.mu.Unlock()
+		if br == nil {
+			return map[string]any{}, nil
+		}
+		var in struct {
+			Items []fsbrowser.DragItem `json:"items"`
+		}
+		if err := json.Unmarshal(args, &in); err != nil {
+			return nil, server.ErrBadRequest("input: decoding: " + err.Error())
+		}
+		sends, err := br.Drop(in.Items)
+		if err != nil {
+			return nil, err
+		}
+		if len(sends) == 0 {
+			return map[string]any{}, nil
+		}
+		return map[string]any{"send": sends}, nil
+
+	case "capture":
+		b.mu.Lock()
+		br := b.browser
+		b.mu.Unlock()
+		if br == nil {
+			return nil, server.ErrNotFound("unknown method: capture")
+		}
+		var in struct {
+			Format string `json:"format"`
+			Unwrap bool   `json:"unwrap"`
+			Trim   bool   `json:"trim"`
+		}
+		_ = json.Unmarshal(args, &in)
+		raw, err := br.Capture(in.Format, in.Unwrap, in.Trim)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"content": string(raw)}, nil
+
+	case "input":
+		b.mu.Lock()
+		br := b.browser
+		b.mu.Unlock()
+		if br == nil {
+			return nil, server.ErrNotFound("unknown method: input")
+		}
+		var in struct {
+			Data  string `json:"data"`
+			Text  string `json:"text"`
+			Paste bool   `json:"paste"`
+		}
+		_ = json.Unmarshal(args, &in)
+		s := in.Data
+		if s == "" {
+			s = in.Text
+		}
+		br.HandleInput(s)
+		return map[string]any{}, nil
+
+	case "send_key":
+		b.mu.Lock()
+		br := b.browser
+		b.mu.Unlock()
+		if br == nil {
+			return nil, server.ErrNotFound("unknown method: send_key")
+		}
+		var in struct {
+			Key string `json:"key"`
+		}
+		_ = json.Unmarshal(args, &in)
+		br.HandleKey(in.Key)
+		return map[string]any{}, nil
+
+	case "resize":
+		b.mu.Lock()
+		br := b.browser
+		b.mu.Unlock()
+		if br == nil {
+			return nil, server.ErrNotFound("unknown method: resize")
+		}
+		var in struct {
+			Cols uint16 `json:"cols"`
+			Rows uint16 `json:"rows"`
+		}
+		_ = json.Unmarshal(args, &in)
+		if err := br.Resize(in.Cols, in.Rows); err != nil {
+			return nil, err
+		}
 		return map[string]any{}, nil
 
 	default:
