@@ -48,11 +48,13 @@ STAGE="$(mktemp -d)"
 CACHE="$(mktemp -d)"
 trap 'rm -rf "${STAGE}" "${CACHE}"' EXIT
 
+ABS_DEPS="$(cd "${DEPS}" && pwd)"
+
 ( cd "${SRC}" && \
   ZIG_GLOBAL_CACHE_DIR="${CACHE}" \
   zig build \
     --prefix "${STAGE}" \
-    --system "../${DEPS}" \
+    --system "${ABS_DEPS}" \
     -Doptimize=ReleaseFast \
     -Dcpu=baseline \
     -Dtarget="${ZIG_TARGET}" )
