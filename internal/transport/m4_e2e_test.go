@@ -213,7 +213,12 @@ func TestM4TunnelForwardAndSSHAgent(t *testing.T) {
 	}
 
 	// 3. Test ssh-agent forwarding socket creation and callback.
-	tmpDir := t.TempDir()
+	// Use a short /tmp path to stay under macOS's 104-byte sun_path limit.
+	tmpDir, err := os.MkdirTemp("/tmp", "pt-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(tmpDir) })
 	fakeAgentSock := filepath.Join(tmpDir, "local-agent.sock")
 	agentLn, err := net.Listen("unix", fakeAgentSock)
 	if err != nil {
