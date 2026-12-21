@@ -334,6 +334,7 @@ struct MainWindowView: View {
         }
     }
 
+    @ViewBuilder
     private var topBarView: some View {
         @Bindable var store = controller.store
         HStack(spacing: 10) {
@@ -392,6 +393,7 @@ struct MainWindowView: View {
         .padding(.horizontal, 14)
     }
 
+    @ViewBuilder
     private var findBarView: some View {
         @Bindable var store = controller.store
         HStack(spacing: 8) {
