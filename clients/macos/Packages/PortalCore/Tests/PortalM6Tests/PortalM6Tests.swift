@@ -349,7 +349,13 @@ final class PortalM6Tests: XCTestCase {
                 case .number:
                     args["value"] = "16"
                 case .text:
-                    args["value"] = "Menlo"
+                    if def.id == "client.setting.themes.light.palette" {
+                        args["value"] = "portal-daylight"
+                    } else if def.id == "client.setting.themes.dark.palette" {
+                        args["value"] = "portal-obsidian"
+                    } else {
+                        args["value"] = "Menlo"
+                    }
                 case .choice:
                     if let first = def.enumValues.first { args["value"] = first }
                 case .toggle:
