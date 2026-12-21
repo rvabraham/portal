@@ -116,18 +116,17 @@ public final class NIOWebSocketConnection: @unchecked Sendable {
         let bootstrap = ClientBootstrap(group: group)
             .channelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
             .channelInitializer { channel in
+                let reqEncoder = HTTPRequestEncoder()
+                let respDecoder = ByteToMessageHandler(HTTPResponseDecoder(leftOverBytesStrategy: .forwardBytes))
                 let upgradeHandler = NIOHTTPClientUpgradeHandler(
                     upgraders: [upgraderBox.value],
-                    httpEncoder: HTTPRequestEncoder(),
-                    extraHTTPHandlers: [],
-                    upgradeCompletionHandler: { _ in
-                        channel.pipeline.syncOperations.removeHandler(httpHandlerBox.value, promise: nil)
-                    }
+                    httpHandlers: [reqEncoder, respDecoder, httpHandlerBox.value],
+                    upgradeCompletionHandler: { _ in }
                 )
                 return channel.eventLoop.makeCompletedFuture {
                     let sync = channel.pipeline.syncOperations
-                    try sync.addHandler(HTTPRequestEncoder())
-                    try sync.addHandler(ByteToMessageHandler(HTTPResponseDecoder(leftOverBytesStrategy: .forwardBytes)))
+                    try sync.addHandler(reqEncoder)
+                    try sync.addHandler(respDecoder)
                     try sync.addHandler(upgradeHandler)
                     try sync.addHandler(httpHandlerBox.value)
                 }

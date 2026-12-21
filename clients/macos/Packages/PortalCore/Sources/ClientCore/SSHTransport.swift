@@ -151,6 +151,9 @@ public final class StaticPasswordAuthDelegate: NIOSSHClientUserAuthenticationDel
 /// and handed exclusively to a channel's EventLoop during initialization.
 struct UncheckedSendableBox<T>: @unchecked Sendable {
     let value: T
+    init(_ value: T) {
+        self.value = value
+    }
 }
 
 /// Manages an SSH transport session via swift-nio-ssh (pure Swift, zero Go)
