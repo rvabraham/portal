@@ -97,7 +97,8 @@ jobs:
         run: |
           mkdir -p "$PORTAL_RENDER_OUTPUT_DIR"
           cd clients/macos/Packages/swift-ghostty
-          swift test -v
+          swift test --skip MetalLatencyTests -v
+          swift test -c release -Xswiftc -enable-testing --filter MetalLatencyTests -v
           ls -lh "$PORTAL_RENDER_OUTPUT_DIR"
 
       - name: Upload offscreen Metal rendered PNGs (1-day retention)

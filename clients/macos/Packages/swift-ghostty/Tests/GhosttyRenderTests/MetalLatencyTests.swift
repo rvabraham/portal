@@ -1,8 +1,8 @@
 import XCTest
 import Metal
 import CoreGraphics
-@testable import GhosttyVT
-@testable import GhosttyRender
+import GhosttyVT
+import GhosttyRender
 
 final class MetalLatencyTests: XCTestCase {
     /// Measures 200 iterations of key-encode -> GhosttyVT write -> RenderState capture ->
