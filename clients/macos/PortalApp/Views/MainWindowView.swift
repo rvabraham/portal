@@ -94,15 +94,15 @@ struct MainWindowView: View {
             }
             .background(bgCanvas)
 
-            // Floating in-app notice toast
+            // Floating in-app notice toast (bottom-right so top-right pane headers stay clear)
             if let notice = controller.store.activity.notices.first {
                 VStack {
+                    Spacer()
                     HStack {
                         Spacer()
                         noticeToast(notice)
                             .padding(16)
                     }
-                    Spacer()
                 }
             }
 
@@ -975,7 +975,7 @@ struct MainWindowView: View {
             color = textPrimary.opacity(0.84)
         }
         return Text(line.isEmpty ? " " : line)
-            .font(.system(size: max(10, CGFloat(controller.store.fontSizePoints) - 1.5), design: .monospaced))
+            .font(.system(size: max(9.5, CGFloat(controller.store.fontSizePoints) - 2.0), design: .monospaced))
             .foregroundStyle(color)
             .lineLimit(1)
     }

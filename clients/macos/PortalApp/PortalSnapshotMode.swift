@@ -130,6 +130,8 @@ enum PortalSnapshotRunner {
         let controller = AppController()
         let store = controller.store
 
+        // Replace default placeholder host so the snapshot displays only active workspaces.
+        _ = store.removeHost(idOrName: "local")
         store.upsertHost(HostState(id: "studio", name: "Studio", endpointDescription: "Local Unix Socket", isLocal: true, status: .connected))
         store.upsertHost(HostState(id: "staging", name: "staging-1", endpointDescription: "deploy@staging-1:22", isLocal: false, status: .connected))
         store.upsertHost(HostState(id: "macbook", name: "MacBook Air", endpointDescription: "tailscale://macbook-air", isLocal: false, status: .connected))
@@ -175,28 +177,28 @@ enum PortalSnapshotRunner {
         store.activeSessionID = "storefront"
 
         controller.previewLinesByBlock["pane-claude"] = [
-            "╭────────────────────────────────────────────────────────────╮",
-            "│ ✻ Welcome to Claude Code · Portal Pure Swift 6 Client      │",
-            "│   cwd: ~/code/storefront                                   │",
-            "╰────────────────────────────────────────────────────────────╯",
+            "╭──────────────────────────────────────────────────────╮",
+            "│ ✻ Welcome to Claude Code · Portal Pure Swift 6       │",
+            "│   cwd: ~/code/storefront                             │",
+            "╰──────────────────────────────────────────────────────╯",
             "",
-            "> Wire all 238 client actions and 150 live settings into",
-            "  Portal.app with 1:1 Rex visual parity.",
+            "> Wire all 238 client actions and 150 live settings",
+            "  into Portal.app with 1:1 Rex visual parity.",
             "",
             "● ActionCatalog audit",
             "  └ Verified 238 client + 30 block actions (268 / 268)",
             "",
             "● Update(PortalApp/Views/MainWindowView.swift)",
             "  + Rounded 12pt pane cards with active accent border",
-            "  + Dual dark/light appearance (portal-obsidian / daylight)",
+            "  + Dual dark/light appearance (obsidian / daylight)",
             "  + Activity Eye sidebar with live status capsules",
-            "  + Accessibility identifiers across interactive controls",
+            "  + Accessibility IDs across interactive controls",
             "",
             "● Bash(swift test -v)",
-            "  └ ✓ PortalM6Tests: 268/268 actions handled · 0 warnings",
+            "  └ ✓ PortalM6Tests: 268/268 actions · 0 warnings",
             "  └ ✓ DefaultKeymap: 133/133 bindings resolved",
             "",
-            "✻ Waiting for macOS CI snapshot verification…",
+            "✻ Verified on macOS 15 arm64 runner",
             "",
             "❯ ▌",
         ]
@@ -244,6 +246,8 @@ enum PortalSnapshotRunner {
             blockID: "pane-dep", sessionID: "deploys", windowID: "win-dep-1",
             programName: "K9s", state: .done, message: "Rollout complete"
         ))
+        // Keep the initial hero captures clear of transient toast overlays.
+        _ = store.activity.dismissTopNotice()
 
         return controller
     }

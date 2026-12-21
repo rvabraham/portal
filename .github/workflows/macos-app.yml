@@ -213,14 +213,18 @@ jobs:
           TMP_RUN="$RUNNER_TEMP/portal-live-smoke"
           mkdir -p "$TMP_RUN"
           TMP_SOCK="$TMP_RUN/server.sock"
-          "$PORTAL_SRV" server start --socket "$TMP_SOCK" > "$TMP_RUN/server.log" 2>&1 &
+          REX_BIN_DIR="$(dirname "$PORTAL_SRV")" "$PORTAL_SRV" server run --socket "$TMP_SOCK" --exit-empty > "$TMP_RUN/server.log" 2>&1 &
           SRV_PID=$!
           trap 'kill $SRV_PID 2>/dev/null || true' EXIT
-          for i in $(seq 1 30); do
+          for i in $(seq 1 50); do
             if [ -S "$TMP_SOCK" ]; then break; fi
             sleep 0.2
           done
-          test -S "$TMP_SOCK"
+          if [ ! -S "$TMP_SOCK" ]; then
+            echo "Server log:"
+            cat "$TMP_RUN/server.log" || true
+            exit 1
+          fi
           echo "Bundled server started cleanly at $TMP_SOCK (pid=$SRV_PID)"
           kill $SRV_PID 2>/dev/null || true
           wait $SRV_PID 2>/dev/null || true
