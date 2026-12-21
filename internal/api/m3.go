@@ -222,35 +222,67 @@ func (r *Router) handleM3(ctx context.Context, srv *server.Server, conn *server.
 
 	case "client.key":
 		var in struct {
-			Key       string   `json:"key"`
-			Prefix    []string `json:"prefix"`
-			SessionID string   `json:"session_id"`
-			BlockID   string   `json:"block_id"`
+			Key       json.RawMessage `json:"key"`
+			Prefix    []string        `json:"prefix"`
+			SessionID string          `json:"session_id"`
+			BlockID   string          `json:"block_id"`
 		}
 		if err := json.Unmarshal(payload, &in); err != nil {
 			return nil, true, server.ErrBadRequest("input: decoding: " + err.Error())
 		}
-		if in.Key == "" {
+		if len(in.Key) == 0 {
 			return nil, true, server.ErrBadRequest("input: validating: key is required")
 		}
-		if r.cfgMgr == nil {
-			return map[string]any{"handled": false}, true, nil
+		var keyStr string
+		var isObject bool
+		if err := json.Unmarshal(in.Key, &keyStr); err != nil {
+			var keyObj struct {
+				Key    string `json:"key"`
+				Mods   string `json:"mods"`
+				Text   string `json:"text"`
+				Action string `json:"action"`
+			}
+			if oerr := json.Unmarshal(in.Key, &keyObj); oerr != nil {
+				return nil, true, server.ErrBadRequest("input: decoding: " + err.Error())
+			}
+			isObject = true
+			if keyObj.Action == "release" {
+				return map[string]any{"handled": false}, true, nil
+			}
+			if keyObj.Key != "" {
+				keyStr = keyObj.Key
+				if keyObj.Mods != "" {
+					keyStr = keyObj.Mods + "+" + keyObj.Key
+				}
+			}
 		}
-		norm, ok := keymap.TryNormalizeChord(in.Key)
-		cands := []string{in.Key}
-		if ok && norm != in.Key {
-			cands = append(cands, norm)
+		if keyStr == "" && !isObject {
+			return nil, true, server.ErrBadRequest("input: validating: key is required")
 		}
-		handled, derr := r.cfgMgr.DispatchKey(lua.CallContext{
-			SessionID: in.SessionID,
-			BlockID:   in.BlockID,
-			ClientID:  conn.ClientID(),
-			Origin:    "key",
-		}, in.Prefix, cands)
-		if derr != nil {
-			return nil, true, derr
+		if r.cfgMgr != nil && keyStr != "" {
+			norm, ok := keymap.TryNormalizeChord(keyStr)
+			cands := []string{keyStr}
+			if ok && norm != keyStr {
+				cands = append(cands, norm)
+			}
+			handled, derr := r.cfgMgr.DispatchKey(lua.CallContext{
+				SessionID: in.SessionID,
+				BlockID:   in.BlockID,
+				ClientID:  conn.ClientID(),
+				Origin:    "key",
+			}, in.Prefix, cands)
+			if derr != nil {
+				return nil, true, derr
+			}
+			if handled {
+				return map[string]any{"handled": true}, true, nil
+			}
 		}
-		return map[string]any{"handled": handled}, true, nil
+		// Let methods_m2 forward unhandled object key events to the terminal block.
+		if isObject {
+			return nil, false, nil
+		}
+		return map[string]any{"handled": false}, true, nil
 	}
 	return nil, false, nil
 }

@@ -7,11 +7,15 @@ on:
       - ".github/workflows/macos-app.yml"
       - "third_party/libghostty-vt/**"
       - "scripts/**"
+      - "packaging/**"
+      - "internal/**"
+      - "cmd/**"
   push:
     branches: [main, m1-foundation]
     paths:
       - "clients/macos/**"
       - ".github/workflows/macos-app.yml"
+      - "packaging/**"
   workflow_dispatch:
 
 permissions:
@@ -127,16 +131,39 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             build
 
-      - name: Stage bundled Go portal helper and verify Portal.app layout
+      - name: Stage bundled Go portal helpers, HAL driver scaffolding, DMG & packaging checks
         run: |
           APP="$RUNNER_TEMP/DerivedData/Build/Products/Release/Portal.app"
           test -d "$APP"
 
           HELPERS="$APP/Contents/Helpers/Versions"
           mkdir -p "$HELPERS/1.0/PortalServer.app/Contents/MacOS"
-          cp "${{ github.workspace }}/bin/portal" "$HELPERS/1.0/PortalServer.app/Contents/MacOS/portal"
-          chmod +x "$HELPERS/1.0/PortalServer.app/Contents/MacOS/portal"
+          for bin in portal portaldev portal-net-tailscale portal-net-pair; do
+            test -x "${{ github.workspace }}/bin/${bin}"
+            cp "${{ github.workspace }}/bin/${bin}" "$HELPERS/1.0/PortalServer.app/Contents/MacOS/${bin}"
+            chmod +x "$HELPERS/1.0/PortalServer.app/Contents/MacOS/${bin}"
+          done
           ln -sfn "1.0" "$HELPERS/Current"
+
+          echo "=== Build clean-room CoreAudio HAL driver scaffolding (unsigned) ==="
+          chmod +x clients/macos/Helpers/PortalMicrophoneDriver/build.sh
+          ./clients/macos/Helpers/PortalMicrophoneDriver/build.sh "$RUNNER_TEMP/hal-driver"
+          test -d "$RUNNER_TEMP/hal-driver/Portal Microphone.driver"
+          nm -gU "$RUNNER_TEMP/hal-driver/Portal Microphone.driver/Contents/MacOS/PortalMicrophone" | grep -q "PortalMicrophoneDriverFactory"
+          cp -R "$RUNNER_TEMP/hal-driver/Portal Microphone.driver" "$APP/Contents/Resources/Portal Microphone.driver"
+
+          echo "=== Packaging syntax & clean-prefix install verification ==="
+          ruby -c packaging/homebrew/portal.rb
+          ruby -c packaging/homebrew/portal-app.rb
+          chmod +x packaging/install.sh
+          ./packaging/install.sh --from "${{ github.workspace }}/bin" --prefix "$RUNNER_TEMP/portal-install"
+          test -x "$RUNNER_TEMP/portal-install/bin/portal"
+          test -x "$RUNNER_TEMP/portal-install/bin/portal-net-tailscale"
+          test -x "$RUNNER_TEMP/portal-install/bin/portal-net-pair"
+          test -L "$RUNNER_TEMP/portal-install/bin/portal-open"
+          "$RUNNER_TEMP/portal-install/bin/portal" version
+          "$RUNNER_TEMP/portal-install/bin/portal" microphone install "$RUNNER_TEMP/hal-driver/Portal Microphone.driver" || true
+          "$RUNNER_TEMP/portal-install/bin/portal" microphone status
 
           echo "=== Portal.app Info.plist ==="
           plutil -p "$APP/Contents/Info.plist"
@@ -147,11 +174,12 @@ jobs:
           plutil -extract NSServices xml1 -o - "$APP/Contents/Info.plist" | grep -q "newTabAtFolder"
           plutil -extract NSUserActivityTypes xml1 -o - "$APP/Contents/Info.plist" | grep -q "rex.handoff.pane"
 
-          echo "=== M6 bundle integrity checks ==="
+          echo "=== M6/M7 bundle integrity checks ==="
           test -d "$APP/Contents/PlugIns/PortalDockTile.docktileplugin"
           plutil -extract CFBundleIdentifier raw "$APP/Contents/PlugIns/PortalDockTile.docktileplugin/Contents/Info.plist" | grep -qx "dev.portal.app.docktile"
           test -f "$APP/Contents/Resources/Portal.sdef"
           xmllint --noout "$APP/Contents/Resources/Portal.sdef"
+          test -d "$APP/Contents/Resources/Portal Microphone.driver"
           THEMES_JSON=$(find "$APP/Contents/Resources" -name "themes.json" | head -n 1)
           test -n "$THEMES_JSON"
           echo "Found bundled themes.json at: $THEMES_JSON"
@@ -164,5 +192,12 @@ jobs:
           otool -L "$APP/Contents/MacOS/Portal"
           ! otool -L "$APP/Contents/MacOS/Portal" | grep -qi "libgo"
 
-          echo "=== Bundled Go server helper smoke ==="
+          echo "=== Bundled Go server helpers smoke ==="
+          for bin in portal portaldev portal-net-tailscale portal-net-pair; do
+            ls -lh "$APP/Contents/Helpers/Versions/Current/PortalServer.app/Contents/MacOS/${bin}"
+          done
           "$APP/Contents/Helpers/Versions/Current/PortalServer.app/Contents/MacOS/portal" version
+
+          echo "=== Package and verify unsigned Portal DMG ==="
+          chmod +x scripts/package-macos-dmg.sh
+          ./scripts/package-macos-dmg.sh "$APP" "0.1.0-preview.1" "$RUNNER_TEMP/dmg-out"

@@ -1,0 +1,24 @@
+[Unit]
+Description=Portal Terminal Window Server (shared mode)
+After=network-online.target
+Wants=network-online.target
+Requires=portal.socket
+
+[Service]
+Type=simple
+User=portal
+Group=portal
+RuntimeDirectory=portal
+RuntimeDirectoryMode=0770
+StateDirectory=portal
+StateDirectoryMode=0700
+ExecStart=/usr/bin/portal server run --socket /run/portal/server.sock
+Restart=on-failure
+RestartSec=2s
+NoNewPrivileges=true
+ProtectSystem=strict
+PrivateTmp=true
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

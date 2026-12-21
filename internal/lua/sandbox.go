@@ -78,6 +78,20 @@ func applySandbox(L *glua.LState, mode RunMode, baseDir string, stopFn func(code
 							L.Call(nargs, glua.MultRet)
 							return L.GetTop() - nargs
 						}))
+						origFileLines := idx.RawGetString("lines")
+						idx.RawSetString("lines", L.NewFunction(func(L *glua.LState) int {
+							if L.Get(1) == stdin {
+								L.RaiseError("reading stdin is not allowed in init.lua")
+								return 0
+							}
+							nargs := L.GetTop()
+							L.Push(origFileLines)
+							for i := 1; i <= nargs; i++ {
+								L.Push(L.Get(i))
+							}
+							L.Call(nargs, glua.MultRet)
+							return L.GetTop() - nargs
+						}))
 					}
 				}
 			}

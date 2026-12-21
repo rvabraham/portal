@@ -147,6 +147,12 @@ public final class StaticPasswordAuthDelegate: NIOSSHClientUserAuthenticationDel
     }
 }
 
+/// Wraps a non-Sendable SwiftNIO type that is created on the caller's thread
+/// and handed exclusively to a channel's EventLoop during initialization.
+struct UncheckedSendableBox<T>: @unchecked Sendable {
+    let value: T
+}
+
 /// Manages an SSH transport session via swift-nio-ssh (pure Swift, zero Go)
 /// to dial remote Portal servers over forwarded TCP/exec channels.
 public final class NIOSSHTransport: @unchecked Sendable {
@@ -164,26 +170,28 @@ public final class NIOSSHTransport: @unchecked Sendable {
             throw NSError(domain: "PortalSSH", code: 1, userInfo: [NSLocalizedDescriptionKey: "SSH host is required"])
         }
         let user = config.sshUser ?? NSUserName()
-        let authDelegate: NIOSSHClientUserAuthenticationDelegate = StaticPasswordAuthDelegate(
-            username: user,
-            password: password ?? ""
+        let authBox = UncheckedSendableBox<any NIOSSHClientUserAuthenticationDelegate>(
+            StaticPasswordAuthDelegate(username: user, password: password ?? "")
         )
-        let validator = hostKeyValidator ?? AcceptAnyHostKeyValidator()
+        let validatorBox = UncheckedSendableBox<any NIOSSHClientServerAuthenticationDelegate>(
+            hostKeyValidator ?? AcceptAnyHostKeyValidator()
+        )
 
         let bootstrap = ClientBootstrap(group: group)
             .channelInitializer { channel in
-                channel.pipeline.addHandler(
-                    NIOSSHHandler(
-                        role: .client(
-                            .init(
-                                userAuthDelegate: authDelegate,
-                                serverAuthDelegate: validator
-                            )
-                        ),
-                        allocator: channel.allocator,
-                        inboundChildChannelInitializer: nil
-                    )
+                let handler = NIOSSHHandler(
+                    role: .client(
+                        .init(
+                            userAuthDelegate: authBox.value,
+                            serverAuthDelegate: validatorBox.value
+                        )
+                    ),
+                    allocator: channel.allocator,
+                    inboundChildChannelInitializer: nil
                 )
+                return channel.eventLoop.makeCompletedFuture {
+                    try channel.pipeline.syncOperations.addHandler(handler)
+                }
             }
             .channelOption(ChannelOptions.socket(SocketOptionLevel(SOL_SOCKET), SO_REUSEADDR), value: 1)
 

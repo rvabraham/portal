@@ -4,8 +4,16 @@ import Foundation
 /// Manages locating, installing, and launching the bundled Go `portal` server
 /// helper binary using the versioned `Versions/Current` app layout.
 public actor BundledServerManager {
+    public static let helperDirectoryRelativePath =
+        "Contents/Helpers/Versions/Current/PortalServer.app/Contents/MacOS"
     public static let helperRelativePath =
         "Contents/Helpers/Versions/Current/PortalServer.app/Contents/MacOS/portal"
+    public static let bundledHelperNames = [
+        "portal",
+        "portaldev",
+        "portal-net-tailscale",
+        "portal-net-pair",
+    ]
 
     private var serverProcess: Process?
     public private(set) var activeSocketPath: String
@@ -71,6 +79,9 @@ public actor BundledServerManager {
 
         let proc = Process()
         proc.executableURL = binary
+        var env = ProcessInfo.processInfo.environment
+        env["REX_BIN_DIR"] = binary.deletingLastPathComponent().path
+        proc.environment = env
         proc.arguments = ["server", "run", "--socket", activeSocketPath, "--exit-empty"]
         proc.standardOutput = FileHandle.nullDevice
         proc.standardError = FileHandle.nullDevice

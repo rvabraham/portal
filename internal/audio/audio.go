@@ -120,7 +120,8 @@ func (s *LoopbackSink) LastSubprotocol() string {
 // SupportedSubprotocol reports whether sub is a valid Portal audio PCM subprotocol.
 func SupportedSubprotocol(sub string) bool {
 	switch sub {
-	case brand.SubprotocolAudioPCM16k, brand.SubprotocolAudioPCM24k, brand.SubprotocolAudioPCM48kStereo:
+	case brand.SubprotocolAudioMicPCM16k, brand.SubprotocolAudioSpeakerPCM24k, brand.SubprotocolAudioSpeakerPCM48kStereo,
+		brand.SubprotocolAudioPCM16k, brand.SubprotocolAudioPCM24k, brand.SubprotocolAudioPCM48kStereo:
 		return true
 	default:
 		return false
@@ -230,7 +231,7 @@ func (b *block) SetEmitter(emit func(name string, payload any)) { b.emit = emit 
 func (b *block) SetExited(fn func(exitCode int, err string))     {}
 
 func (b *block) DataRef(id string) (server.DataProvider, bool) {
-	if !strings.HasPrefix(id, "audio:") && id != "stream" {
+	if !strings.HasPrefix(id, "audio:") && id != "stream" && id != "microphone" && id != "speaker" {
 		return nil, false
 	}
 	return &audioProvider{block: b}, true

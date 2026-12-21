@@ -143,7 +143,7 @@ func newRunCmd(gf *GlobalFlags) *cobra.Command {
 }
 
 func newSplitCmd(gf *GlobalFlags) *cobra.Command {
-	var sessRef, blockRef, cwd, shell, label string
+	var sessRef, blockRef, cwd, shell, label, splitFlag string
 	var ratioPct int
 	var focus, asJSON bool
 	cmd := &cobra.Command{
@@ -152,7 +152,9 @@ func newSplitCmd(gf *GlobalFlags) *cobra.Command {
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			dirArg := "right"
-			if len(args) > 0 {
+			if splitFlag != "" {
+				dirArg = splitFlag
+			} else if len(args) > 0 {
 				dirArg = args[0]
 			}
 			dir, side, err := directionAndSide(dirArg)
@@ -202,6 +204,7 @@ func newSplitCmd(gf *GlobalFlags) *cobra.Command {
 	}
 	cmd.Flags().StringVarP(&sessRef, "session", "s", "", "session ID or label")
 	cmd.Flags().StringVarP(&blockRef, "block", "b", "", "anchor block")
+	cmd.Flags().StringVar(&splitFlag, "split", "", "split direction (right, left, above, below)")
 	cmd.Flags().IntVar(&ratioPct, "ratio", 50, "split ratio percentage")
 	cmd.Flags().StringVarP(&cwd, "cwd", "c", "", "working directory")
 	cmd.Flags().StringVar(&shell, "shell", "", "shell")
@@ -237,7 +240,9 @@ func newSendCmd(gf *GlobalFlags) *cobra.Command {
 			return c.Call(ctx, brand.CreatorTerminal+".write", map[string]any{
 				"session_id": sid,
 				"block_id":   bid,
-				"data":       data,
+				"args": map[string]any{
+					"data": data,
+				},
 			}, &map[string]any{})
 		},
 	}
@@ -272,7 +277,9 @@ func newSendKeyCmd(gf *GlobalFlags) *cobra.Command {
 			return c.Call(ctx, brand.CreatorTerminal+".input", map[string]any{
 				"session_id": sid,
 				"block_id":   bid,
-				"parts":      parts,
+				"args": map[string]any{
+					"parts": parts,
+				},
 			}, &map[string]any{})
 		},
 	}
@@ -301,17 +308,29 @@ func newCaptureCmd(gf *GlobalFlags) *cobra.Command {
 			}
 			var res struct {
 				Content string `json:"content"`
+				Text    string `json:"text"`
+				Data    string `json:"data"`
 			}
 			if err := c.Call(ctx, brand.CreatorTerminal+".format", map[string]any{
 				"session_id": sid,
 				"block_id":   bid,
-				"format":     format,
-				"unwrap":     unwrap,
-				"trim":       trim,
+				"args": map[string]any{
+					"format": format,
+					"unwrap": unwrap,
+					"trim":   trim,
+				},
 			}, &res); err != nil {
 				return err
 			}
-			_, err = fmt.Fprint(cmd.OutOrStdout(), res.Content)
+			out := res.Content
+			if out == "" {
+				if res.Text != "" {
+					out = res.Text
+				} else {
+					out = res.Data
+				}
+			}
+			_, err = fmt.Fprint(cmd.OutOrStdout(), out)
 			return err
 		},
 	}

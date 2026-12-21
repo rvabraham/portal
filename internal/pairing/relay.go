@@ -2,6 +2,7 @@ package pairing
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -13,6 +14,8 @@ import (
 
 	"github.com/coder/websocket"
 )
+
+const maxRelayStreamsPerHost = 256
 
 // RelayEnvelope is the opaque forwarding envelope between the host server and
 // the open self-hosted relay. Payload bytes in Data are end-to-end encrypted.
@@ -40,6 +43,7 @@ type RelayServer struct {
 
 type relayHost struct {
 	serverKey string
+	hostToken string
 	ws        *websocket.Conn
 	writeMu   sync.Mutex
 	mu        sync.Mutex
@@ -71,7 +75,10 @@ func NewRelayServer() *RelayServer {
 	mux.HandleFunc("/relay/host", r.handleHost)
 	mux.HandleFunc("/relay/pair", r.handleClient("pair"))
 	mux.HandleFunc("/relay/connect", r.handleClient("connect"))
-	r.httpSrv = &http.Server{Handler: mux}
+	r.httpSrv = &http.Server{
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
 	return r
 }
 
@@ -112,6 +119,19 @@ func (r *RelayServer) handleHost(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "missing server query param", http.StatusBadRequest)
 		return
 	}
+	hostToken := req.Header.Get("X-Relay-Host-Token")
+	if hostToken == "" {
+		hostToken = req.URL.Query().Get("host_token")
+	}
+	r.mu.RLock()
+	existing := r.hosts[serverKey]
+	r.mu.RUnlock()
+	if existing != nil && existing.hostToken != "" {
+		if subtle.ConstantTimeCompare([]byte(existing.hostToken), []byte(hostToken)) != 1 {
+			http.Error(w, "host slot already owned", http.StatusConflict)
+			return
+		}
+	}
 	ws, err := websocket.Accept(w, req, &websocket.AcceptOptions{InsecureSkipVerify: true})
 	if err != nil {
 		return
@@ -119,11 +139,17 @@ func (r *RelayServer) handleHost(w http.ResponseWriter, req *http.Request) {
 	ws.SetReadLimit(4 << 20)
 	h := &relayHost{
 		serverKey: serverKey,
+		hostToken: hostToken,
 		ws:        ws,
 		streams:   map[string]*websocket.Conn{},
 	}
 	r.mu.Lock()
 	if old := r.hosts[serverKey]; old != nil {
+		if old.hostToken != "" && subtle.ConstantTimeCompare([]byte(old.hostToken), []byte(hostToken)) != 1 {
+			r.mu.Unlock()
+			_ = ws.Close(websocket.StatusPolicyViolation, "host slot already owned")
+			return
+		}
 		_ = old.ws.Close(websocket.StatusGoingAway, "replaced")
 	}
 	r.hosts[serverKey] = h
@@ -200,6 +226,11 @@ func (r *RelayServer) handleClient(kind string) http.HandlerFunc {
 		if h.streams == nil {
 			h.mu.Unlock()
 			_ = ws.Close(websocket.StatusGoingAway, "host gone")
+			return
+		}
+		if len(h.streams) >= maxRelayStreamsPerHost {
+			h.mu.Unlock()
+			_ = ws.Close(websocket.StatusTryAgainLater, "too many concurrent streams")
 			return
 		}
 		h.streams[sid] = ws

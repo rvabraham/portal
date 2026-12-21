@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleExecutable</key>
+    <string>PortalMicrophone</string>
+    <key>CFBundleIdentifier</key>
+    <string>dev.portal.app.microphone.driver</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>Portal Microphone</string>
+    <key>CFBundlePackageType</key>
+    <string>BNDL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.1.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>CFPlugInFactories</key>
+    <dict>
+        <key>6E6C6F72-506F-7274-616C-4D6963447276</key>
+        <string>PortalMicrophoneDriverFactory</string>
+    </dict>
+    <key>CFPlugInTypes</key>
+    <dict>
+        <key>443ABAB8-E7B3-491A-B985-BEB9187030DB</key>
+        <array>
+            <string>6E6C6F72-506F-7274-616C-4D6963447276</string>
+        </array>
+    </dict>
+    <key>AudioServerPlugIn_LoadingConditions</key>
+    <dict>
+        <key>IOService Matching</key>
+        <array/>
+    </dict>
+</dict>
+</plist>

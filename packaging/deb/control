@@ -1,0 +1,12 @@
+Package: portal
+Version: 0.1.0~preview.1
+Section: utils
+Priority: optional
+Architecture: amd64
+Maintainer: Portal Maintainers <maintainers@portal.dev>
+Depends: libc6 (>= 2.26)
+Description: Open window server for terminals (rex 1.1.0-preview.1 parity)
+ Portal runs programs on PTYs with a libghostty-vt replica and streams raw
+ terminal output and binary data channels to native and CLI clients.
+ Includes portal, portal-open, portaldev, portal-net-tailscale, and
+ portal-net-pair.

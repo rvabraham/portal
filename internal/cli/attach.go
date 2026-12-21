@@ -79,8 +79,10 @@ func RunAttach(ctx context.Context, gf *GlobalFlags, target string, useGhostsnp 
 			_ = c.Call(ctx, brand.CreatorTerminal+".resize", map[string]any{
 				"session_id": sid,
 				"block_id":   bid,
-				"columns":    cols,
-				"rows":       rows,
+				"args": map[string]any{
+					"columns": cols,
+					"rows":    rows,
+				},
 			}, &map[string]any{})
 		}
 		winch := make(chan os.Signal, 2)
@@ -96,8 +98,10 @@ func RunAttach(ctx context.Context, gf *GlobalFlags, target string, useGhostsnp 
 						_ = c.Call(ctx, brand.CreatorTerminal+".resize", map[string]any{
 							"session_id": sid,
 							"block_id":   bid,
-							"columns":    cols,
-							"rows":       rows,
+							"args": map[string]any{
+								"columns": cols,
+								"rows":    rows,
+							},
 						}, &map[string]any{})
 					}
 				}
@@ -152,7 +156,9 @@ func RunAttach(ctx context.Context, gf *GlobalFlags, target string, useGhostsnp 
 						_ = c.Call(ctx, brand.CreatorTerminal+".write", map[string]any{
 							"session_id": sid,
 							"block_id":   bid,
-							"data":       string(chunk[:idx]),
+							"args": map[string]any{
+								"data": string(chunk[:idx]),
+							},
 						}, &map[string]any{})
 					}
 					cancel()
@@ -161,7 +167,9 @@ func RunAttach(ctx context.Context, gf *GlobalFlags, target string, useGhostsnp 
 				_ = c.Call(ctx, brand.CreatorTerminal+".write", map[string]any{
 					"session_id": sid,
 					"block_id":   bid,
-					"data":       string(chunk),
+					"args": map[string]any{
+						"data": string(chunk),
+					},
 				}, &map[string]any{})
 			}
 			if rerr != nil {

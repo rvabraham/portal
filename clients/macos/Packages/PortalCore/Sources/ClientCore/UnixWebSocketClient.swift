@@ -90,6 +90,7 @@ public final class NIOWebSocketConnection: @unchecked Sendable {
         let wsKey = Data(wsKeyBytes).base64EncodedString()
 
         let wsHandler = WebSocketInboundHandler(continuation: streamContinuation)
+        let wsHandlerBox = UncheckedSendableBox(wsHandler)
         let upgrader = NIOWebSocketClientUpgrader(
             requestKey: wsKey,
             maxFrameSize: 16 * 1024 * 1024,
@@ -97,7 +98,9 @@ public final class NIOWebSocketConnection: @unchecked Sendable {
             upgradePipelineHandler: { channel, responseHead in
                 let proto = responseHead.headers.first(name: "Sec-WebSocket-Protocol")
                 upgradePromise.succeed(proto)
-                return channel.pipeline.addHandler(wsHandler)
+                return channel.eventLoop.makeCompletedFuture {
+                    try channel.pipeline.syncOperations.addHandler(wsHandlerBox.value)
+                }
             }
         )
 
@@ -107,18 +110,26 @@ public final class NIOWebSocketConnection: @unchecked Sendable {
             subprotocol: subprotocol,
             upgradePromise: upgradePromise
         )
+        let upgraderBox = UncheckedSendableBox(upgrader)
+        let httpHandlerBox = UncheckedSendableBox(httpHandler)
 
         let bootstrap = ClientBootstrap(group: group)
             .channelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
             .channelInitializer { channel in
-                let config: NIOHTTPClientUpgradeConfiguration = (
-                    upgraders: [upgrader],
-                    completionHandler: { _ in
-                        channel.pipeline.removeHandler(httpHandler, promise: nil)
+                let upgradeHandler = NIOHTTPClientUpgradeHandler(
+                    upgraders: [upgraderBox.value],
+                    httpEncoder: HTTPRequestEncoder(),
+                    extraHTTPHandlers: [],
+                    upgradeCompletionHandler: { _ in
+                        channel.pipeline.syncOperations.removeHandler(httpHandlerBox.value, promise: nil)
                     }
                 )
-                return channel.pipeline.addHTTPClientHandlers(withClientUpgrade: config).flatMap {
-                    channel.pipeline.addHandler(httpHandler)
+                return channel.eventLoop.makeCompletedFuture {
+                    let sync = channel.pipeline.syncOperations
+                    try sync.addHandler(HTTPRequestEncoder())
+                    try sync.addHandler(ByteToMessageHandler(HTTPResponseDecoder(leftOverBytesStrategy: .forwardBytes)))
+                    try sync.addHandler(upgradeHandler)
+                    try sync.addHandler(httpHandlerBox.value)
                 }
             }
 
