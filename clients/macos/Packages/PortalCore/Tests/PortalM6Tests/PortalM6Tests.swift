@@ -295,7 +295,8 @@ final class PortalM6Tests: XCTestCase {
 
         let res = MigrationEngine.migrate(inputs: [tmux, ghostty, iterm, kitty, wez], cmdKPolicy: .clear, pickerKey: "cmd+alt+k")
         XCTAssertFalse(res.luaOutput.contains("rex.bind(\"cmd+q\""), "Reserved cmd+q must never be emitted")
-        XCTAssertFalse(res.luaOutput.contains("shift+5"), "Reserved cmd+shift+5 must never be emitted")
+        XCTAssertFalse(res.luaOutput.contains("rex.bind(\"cmd+shift+5\""), "Reserved cmd+shift+5 must never be emitted")
+        XCTAssertFalse(res.luaOutput.contains("rex.bind(\"shift+cmd+5\""), "Reserved shift+cmd+5 must never be emitted")
         XCTAssertTrue(res.luaOutput.contains("rex.bind(\"ctrl+a>shift+5\", \"pane.split\", { direction = \"right\" })"))
         XCTAssertTrue(res.luaOutput.contains("rex.bind(\"cmd+k\", \"com.superlogical.terminal.clear\")"))
         XCTAssertTrue(res.luaOutput.contains("rex.bind(\"cmd+alt+k\", \"session.switch\")"))
