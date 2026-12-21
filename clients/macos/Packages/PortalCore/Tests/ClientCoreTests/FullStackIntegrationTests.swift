@@ -337,7 +337,13 @@ final class FullStackIntegrationTests: XCTestCase {
         _ = try await client.newSplit(sessionID: created.session_id, anchorID: termBlockID, direction: "horizontal")
 
         // 3. Swift BytesStream upload & download over rex.data.bytes.v1 with exact SHA-256 match.
-        let payload = Data((0..<(256 * 1024)).map { UInt8(($0 * 31 + 7) & 0xff) })
+        let payloadCount = 256 * 1024
+        var payloadBytes = [UInt8]()
+        payloadBytes.reserveCapacity(payloadCount)
+        for i in 0..<payloadCount {
+            payloadBytes.append(UInt8((i * 31 + 7) & 0xff))
+        }
+        let payload = Data(payloadBytes)
         let expectedHash = sha256Hex(payload)
         let destFile = root.appendingPathComponent("uploaded.bin").path
 
@@ -540,14 +546,8 @@ final class FullStackIntegrationTests: XCTestCase {
 
         // 8. Live NIOSSH encrypted tunnel -> directTCPIP -> TCPToUnixProxy -> live Portal server!
         let group = MultiThreadedEventLoopGroup(numberOfThreads: 2)
-        defer { try? group.syncShutdownGracefully() }
-
         let proxy = try TCPToUnixProxy(unixSocketPath: sockPath, group: group)
-        defer { proxy.stop() }
-
         let sshServer = try LoopbackSSHServer(username: "portaltest", password: "m7-ephemeral-password", group: group)
-        defer { sshServer.stop() }
-
         let sshCfg = HostConfiguration(
             id: "m7-ssh-loopback",
             name: "Loopback NIOSSH",
@@ -561,24 +561,21 @@ final class FullStackIntegrationTests: XCTestCase {
         let directChan = try await sshTransport.openDirectTCPIP(targetHost: "127.0.0.1", targetPort: proxy.port)
 
         // Spin up a local listener forwarding 1:1 into directChan, then run PortalClient over it!
-        let sshLocalPort = try {
-            let chanBox = UncheckedSendableBox(directChan)
-            let b = ServerBootstrap(group: group)
-                .serverChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
-                .childChannelInitializer { localClient in
-                    let lcBox = UncheckedSendableBox(localClient)
-                    return localClient.eventLoop.makeCompletedFuture {
-                        try localClient.pipeline.syncOperations.addHandler(GlueHandler(partner: chanBox.value))
-                        try chanBox.value.pipeline.syncOperations.addHandler(DirectTCPIPBridgeHandler())
-                        try chanBox.value.pipeline.syncOperations.addHandler(GlueHandler(partner: lcBox.value))
-                    }
+        let chanBox = UncheckedSendableBox(directChan)
+        let b = ServerBootstrap(group: group)
+            .serverChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
+            .childChannelInitializer { localClient in
+                let lcBox = UncheckedSendableBox(localClient)
+                return localClient.eventLoop.makeCompletedFuture {
+                    try localClient.pipeline.syncOperations.addHandler(GlueHandler(partner: chanBox.value))
+                    try chanBox.value.pipeline.syncOperations.addHandler(DirectTCPIPBridgeHandler())
+                    try chanBox.value.pipeline.syncOperations.addHandler(GlueHandler(partner: lcBox.value))
                 }
-            let lc = try b.bind(host: "127.0.0.1", port: 0).wait()
-            return (lc, lc.localAddress!.port!)
-        }()
-        defer { try? sshLocalPort.0.close().wait() }
+            }
+        let sshLocalChan = try await b.bind(host: "127.0.0.1", port: 0).get()
+        let sshLocalPort = sshLocalChan.localAddress!.port!
 
-        let sshPortalClient = PortalClient(endpoint: .tcp(host: "127.0.0.1", port: sshLocalPort.1))
+        let sshPortalClient = PortalClient(endpoint: .tcp(host: "127.0.0.1", port: sshLocalPort))
         let sshWelcome = try await sshPortalClient.connect(autoReconnect: false)
         XCTAssertEqual(sshWelcome.api_server_revision, 57)
 
@@ -587,7 +584,11 @@ final class FullStackIntegrationTests: XCTestCase {
         XCTAssertEqual(sshVer.rex_version, "1.1.0-preview.1")
 
         await sshPortalClient.disconnect()
+        try? await sshLocalChan.close().get()
         await sshTransport.disconnect()
+        sshServer.stop()
+        proxy.stop()
+        try? await group.shutdownGracefully()
         await client.disconnect()
     }
 }
