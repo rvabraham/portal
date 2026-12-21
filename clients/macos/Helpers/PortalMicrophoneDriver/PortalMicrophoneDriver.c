@@ -25,7 +25,7 @@ enum {
 };
 
 typedef struct PortalMicState {
-    AudioServerPlugInDriverRef interface;
+    AudioServerPlugInDriverInterface *interface;
     uint32_t refCount;
     AudioServerPlugInHostRef host;
     os_unfair_lock lock;
@@ -151,7 +151,7 @@ static Boolean portal_HasProperty(AudioServerPlugInDriverRef inDriver, AudioObje
         case kAudioDevicePropertyModelUID:
         case kAudioDevicePropertyTransportType:
         case kAudioDevicePropertyNominalSampleRate:
-        case kAudioDevicePropertyIsRunning:
+        case kAudioDevicePropertyDeviceIsRunning:
             return true;
         default:
             return false;
@@ -202,7 +202,7 @@ static OSStatus portal_GetPropertyDataSize(AudioServerPlugInDriverRef inDriver, 
         case kAudioObjectPropertyClass:
         case kAudioObjectPropertyOwner:
         case kAudioDevicePropertyTransportType:
-        case kAudioDevicePropertyIsRunning:
+        case kAudioDevicePropertyDeviceIsRunning:
             *outDataSize = sizeof(UInt32);
             return kAudioHardwareNoError;
         case kAudioObjectPropertyName:
@@ -307,7 +307,7 @@ static OSStatus portal_GetPropertyData(AudioServerPlugInDriverRef inDriver, Audi
             *((Float64 *)outData) = PORTAL_MIC_SAMPLE_RATE;
             *outDataSize = sizeof(Float64);
             return kAudioHardwareNoError;
-        case kAudioDevicePropertyIsRunning:
+        case kAudioDevicePropertyDeviceIsRunning:
             if (inDataSize < sizeof(UInt32)) return kAudioHardwareBadPropertySizeError;
             os_unfair_lock_lock(&gPortalMicState.lock);
             *((UInt32 *)outData) = (UInt32)(gPortalMicState.ioRunning > 0 ? 1 : 0);
@@ -420,7 +420,7 @@ static AudioServerPlugInDriverInterface gPortalMicInterface = {
     .EndIOOperation = portal_EndIOOperation,
 };
 
-static AudioServerPlugInDriverRef gPortalMicInterfacePtr = &gPortalMicInterface;
+static AudioServerPlugInDriverInterface *gPortalMicInterfacePtr = &gPortalMicInterface;
 
 __attribute__((visibility("default")))
 void *PortalMicrophoneDriverFactory(CFAllocatorRef inAllocator, CFUUIDRef inRequestedTypeUUID) {
