@@ -62,6 +62,18 @@ const (
 	SubprotocolTerminal = "rex.data.terminal.v1"
 	// SubprotocolBytes is the bytes stream subprotocol (uploads/tunnels).
 	SubprotocolBytes = "rex.data.bytes.v1"
+	// SubprotocolAudioPCM16k is 16 kHz mono s16le PCM audio streaming.
+	SubprotocolAudioPCM16k = "rex.data.audio.pcm16k"
+	// SubprotocolAudioPCM24k is 24 kHz mono s16le PCM audio streaming.
+	SubprotocolAudioPCM24k = "rex.data.audio.pcm24k"
+	// SubprotocolAudioPCM48kStereo is 48 kHz stereo s16le PCM audio streaming.
+	SubprotocolAudioPCM48kStereo = "rex.data.audio.pcm48k.stereo"
+	// SubprotocolTailnetTCP is the tailnet TCP helper dial/listen subprotocol.
+	SubprotocolTailnetTCP = "rex.tailnet.tcp.v1"
+
+	// Helper binary names (pure Go, CGO_ENABLED=0).
+	HelperTailscale = "portal-net-tailscale"
+	HelperPair      = "portal-net-pair"
 
 	// CreatorTerminal is the terminal block creator name.
 	CreatorTerminal = "com.superlogical.terminal"

@@ -94,3 +94,16 @@ func ReadAllBytes(s BytesStream, w io.Writer) (int64, error) {
 func isBytesSubprotocol(sub string) bool {
 	return sub == brand.SubprotocolBytes
 }
+
+func isAudioSubprotocol(sub string) bool {
+	switch sub {
+	case brand.SubprotocolAudioPCM16k, brand.SubprotocolAudioPCM24k, brand.SubprotocolAudioPCM48kStereo:
+		return true
+	}
+	return false
+}
+
+// AudioDataProvider is implemented by DataProviders serving rex.data.audio.* PCM streams.
+type AudioDataProvider interface {
+	ServeAudio(ctx context.Context, subprotocol string, clientID string, stream BytesStream) error
+}

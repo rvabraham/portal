@@ -4,6 +4,7 @@ package client
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -32,12 +33,33 @@ type Client struct {
 
 	nextID atomic.Uint64
 
-	mu      sync.Mutex
-	pending map[string]chan protocol.Response
-	events  chan protocol.Event
-	closed  chan struct{}
-	once    sync.Once
-	readErr error
+	mu        sync.Mutex
+	pending   map[string]chan protocol.Response
+	events    chan protocol.Event
+	listeners map[int]func(protocol.Event)
+	nextSubID int
+	closed    chan struct{}
+	once      sync.Once
+	readErr   error
+}
+
+// SubscribeEvents registers a callback that receives every control event
+// without competing with callers reading from Events(). Call the returned
+// function to unsubscribe.
+func (c *Client) SubscribeEvents(fn func(protocol.Event)) func() {
+	c.mu.Lock()
+	if c.listeners == nil {
+		c.listeners = make(map[int]func(protocol.Event))
+	}
+	id := c.nextSubID
+	c.nextSubID++
+	c.listeners[id] = fn
+	c.mu.Unlock()
+	return func() {
+		c.mu.Lock()
+		delete(c.listeners, id)
+		c.mu.Unlock()
+	}
 }
 
 // DialOptions configures a control connection handshake.
@@ -49,6 +71,48 @@ type DialOptions struct {
 	Features       []string
 	ReconnectToken string
 	Timeout        time.Duration
+	TLSConfig      *tls.Config
+	DialContext    func(ctx context.Context, network, addr string) (net.Conn, error)
+}
+
+func buildHTTPClient(endpoint string, tlsCfg *tls.Config, dialFn func(ctx context.Context, network, addr string) (net.Conn, error), path string) (string, *http.Client, error) {
+	scheme, addr := transport.ParseEndpoint(endpoint)
+	tr := &http.Transport{}
+	if tlsCfg != nil {
+		tr.TLSClientConfig = tlsCfg
+	} else if strings.HasPrefix(addr, "https://") || strings.HasPrefix(addr, "wss://") {
+		tr.TLSClientConfig = transport.NewClientTLSConfig(nil, "", false)
+	}
+	if dialFn != nil {
+		tr.DialContext = dialFn
+	}
+	var wsURL string
+	switch scheme {
+	case "unix":
+		wsURL = "ws://portal.local" + path
+		if tr.DialContext == nil {
+			tr.DialContext = func(dctx context.Context, _, _ string) (net.Conn, error) {
+				var d net.Dialer
+				return d.DialContext(dctx, "unix", addr)
+			}
+		}
+	case "ssh":
+		wsURL = "ws://portal.local" + path
+		if tr.DialContext == nil {
+			sshDialer, err := transport.NewSSHDialerFromURL(addr)
+			if err != nil {
+				return "", nil, err
+			}
+			tr.DialContext = sshDialer.DialContext
+		}
+	case "ws":
+		wsURL = strings.TrimRight(addr, "/") + path
+	case "http":
+		wsURL = "ws" + strings.TrimPrefix(strings.TrimRight(addr, "/"), "http") + path
+	default:
+		wsURL = "ws://" + addr + path
+	}
+	return wsURL, &http.Client{Transport: tr}, nil
 }
 
 // Dial opens a rex.control.v1 WebSocket to opts.Endpoint and completes
@@ -57,24 +121,9 @@ func Dial(ctx context.Context, opts DialOptions) (*Client, error) {
 	if opts.Timeout <= 0 {
 		opts.Timeout = 10 * time.Second
 	}
-	scheme, addr := transport.ParseEndpoint(opts.Endpoint)
-	var wsURL string
-	httpClient := &http.Client{}
-	switch scheme {
-	case "unix":
-		wsURL = "ws://portal.local" + protocol.ControlPath
-		httpClient.Transport = &http.Transport{
-			DialContext: func(dctx context.Context, _, _ string) (net.Conn, error) {
-				var d net.Dialer
-				return d.DialContext(dctx, "unix", addr)
-			},
-		}
-	case "ws":
-		wsURL = strings.TrimRight(addr, "/") + protocol.ControlPath
-	case "http":
-		wsURL = "ws" + strings.TrimPrefix(strings.TrimRight(addr, "/"), "http") + protocol.ControlPath
-	default:
-		wsURL = "ws://" + addr + protocol.ControlPath
+	wsURL, httpClient, err := buildHTTPClient(opts.Endpoint, opts.TLSConfig, opts.DialContext, protocol.ControlPath)
+	if err != nil {
+		return nil, err
 	}
 
 	dctx, cancel := context.WithTimeout(ctx, opts.Timeout)
@@ -276,6 +325,15 @@ func (c *Client) readLoop() {
 			if json.Unmarshal(data, &ev) != nil {
 				continue
 			}
+			c.mu.Lock()
+			var subs []func(protocol.Event)
+			for _, fn := range c.listeners {
+				subs = append(subs, fn)
+			}
+			c.mu.Unlock()
+			for _, fn := range subs {
+				fn(ev)
+			}
 			select {
 			case c.events <- ev:
 			default:
@@ -286,24 +344,14 @@ func (c *Client) readLoop() {
 
 // DialData opens a /api/data WebSocket with subprotocol against endpoint.
 func DialData(ctx context.Context, endpoint, subprotocol string) (*websocket.Conn, error) {
-	scheme, addr := transport.ParseEndpoint(endpoint)
-	var wsURL string
-	httpClient := &http.Client{}
-	switch scheme {
-	case "unix":
-		wsURL = "ws://portal.local" + protocol.DataPath
-		httpClient.Transport = &http.Transport{
-			DialContext: func(dctx context.Context, _, _ string) (net.Conn, error) {
-				var d net.Dialer
-				return d.DialContext(dctx, "unix", addr)
-			},
-		}
-	case "ws":
-		wsURL = strings.TrimRight(addr, "/") + protocol.DataPath
-	case "http":
-		wsURL = "ws" + strings.TrimPrefix(strings.TrimRight(addr, "/"), "http") + protocol.DataPath
-	default:
-		wsURL = "ws://" + addr + protocol.DataPath
+	return DialDataWithOptions(ctx, DialOptions{Endpoint: endpoint}, subprotocol)
+}
+
+// DialDataWithOptions opens a /api/data WebSocket using full DialOptions (TLS, SSH, custom dialer).
+func DialDataWithOptions(ctx context.Context, opts DialOptions, subprotocol string) (*websocket.Conn, error) {
+	wsURL, httpClient, err := buildHTTPClient(opts.Endpoint, opts.TLSConfig, opts.DialContext, protocol.DataPath)
+	if err != nil {
+		return nil, err
 	}
 	var subs []string
 	if subprotocol != "" {

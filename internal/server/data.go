@@ -203,6 +203,19 @@ func (h *DataHub) serveHello(ctx context.Context, ws *websocket.Conn, subprotoco
 		}
 	}
 
+	// PCM audio streams (rex.data.audio.*) reuse the binary chunk/empty-EOF framing.
+	if isAudioSubprotocol(subprotocol) {
+		if ap, ok := provider.(AudioDataProvider); ok {
+			stream := &wsBytesStream{ws: ws, ctx: ctx}
+			if err := ap.ServeAudio(ctx, subprotocol, entry.ClientID, stream); err != nil {
+				_ = ws.Close(websocket.StatusInternalError, err.Error())
+				return
+			}
+			_ = stream.CloseNormal()
+			return
+		}
+	}
+
 	rec := &streamRec{
 		token:     token,
 		nonce:     nonce,

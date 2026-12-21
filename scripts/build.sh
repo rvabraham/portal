@@ -25,4 +25,8 @@ LDFLAGS="-X github.com/rvabraham/portal/internal/brand.Commit=${COMMIT} -X githu
 mkdir -p bin
 go build -ldflags "${LDFLAGS}" -o bin/portal ./cmd/portal
 go build -ldflags "${LDFLAGS}" -o bin/portaldev ./cmd/portaldev
-echo "built bin/portal and bin/portaldev for ${TARGET}" >&2
+
+# Network helpers are pure Go (CGO_ENABLED=0).
+CGO_ENABLED=0 go build -ldflags "${LDFLAGS}" -o bin/portal-net-tailscale ./cmd/portal-net-tailscale
+CGO_ENABLED=0 go build -ldflags "${LDFLAGS}" -o bin/portal-net-pair ./cmd/portal-net-pair
+echo "built bin/portal, bin/portaldev, bin/portal-net-tailscale, and bin/portal-net-pair for ${TARGET}" >&2

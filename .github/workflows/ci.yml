@@ -36,8 +36,13 @@ jobs:
       - name: Bootstrap libghostty-vt
         run: ./scripts/bootstrap-linux.sh
 
-      - name: Build portal & portaldev
-        run: ./scripts/build.sh
+      - name: Build portal, portaldev, and pure-Go network helpers
+        run: |
+          ./scripts/build.sh
+          test -x bin/portal
+          test -x bin/portaldev
+          test -x bin/portal-net-tailscale
+          test -x bin/portal-net-pair
 
       - name: Unit, boundary, conformance, and race tests
         env:
@@ -93,8 +98,13 @@ jobs:
       - name: Bootstrap libghostty-vt
         run: ./scripts/bootstrap-macos.sh
 
-      - name: Build portal & portaldev
-        run: ./scripts/build.sh
+      - name: Build portal, portaldev, and pure-Go network helpers
+        run: |
+          ./scripts/build.sh
+          test -x bin/portal
+          test -x bin/portaldev
+          test -x bin/portal-net-tailscale
+          test -x bin/portal-net-pair
 
       - name: Unit, boundary, conformance, and race tests
         env:
