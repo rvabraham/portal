@@ -1,0 +1,193 @@
+{
+  "name": "format",
+  "description": "Get the screen and scrollback as plain text, HTML, or escape sequences. To get only part of the terminal, set area. Its from and to are each 'cursor' or a point such as {\"tag\": \"active\", \"x\": 0, \"y\": 0}. The tag 'active' counts rows from the top of the live screen, 'screen' counts from the top of the scrollback, and 'history' covers only the scrollback. While a full-screen program runs, 'active' and 'screen' both mean the program's screen. Examples: {\"area\": {\"from\": {\"tag\": \"active\", \"x\": 0, \"y\": 0}}} returns only the live screen. {\"area\": {\"to\": \"cursor\"}, \"trim\": true, \"unwrap\": true} returns everything up to the cursor. {\"area\": {\"from\": {\"tag\": \"active\", \"x\": 0, \"y\": 0}, \"to\": {\"tag\": \"active\", \"x\": 39, \"y\": 23}, \"rectangle\": true}} returns the left 40 columns of the live screen.",
+  "invoke": {
+    "method": "com.superlogical.terminal.format"
+  },
+  "args_schema": {
+    "type": "object",
+    "properties": {
+      "format": {
+        "type": "string",
+        "description": "The format to return: 'text' for plain text, 'html' for HTML with inline styles, or 'vt' for escape sequences that redraw the screen with its colors and styles. Defaults to 'text'."
+      },
+      "area": {
+        "type": [
+          "null",
+          "object"
+        ],
+        "properties": {
+          "from": {
+            "type": [
+              "null",
+              "string",
+              "object"
+            ],
+            "description": "The first cell, either 'cursor' or a point such as {\"tag\": \"active\", \"x\": 0, \"y\": 0}. If left out, the area starts at the first cell of the scrollback.",
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "A cell of the terminal. Either the string 'cursor', which is the cell the cursor is on, or an object such as {\"tag\": \"active\", \"x\": 0, \"y\": 0}."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "tag": {
+                    "type": "string",
+                    "description": "Where x and y count from. 'active' counts from the top left of the live screen. 'screen' counts from the first row of the scrollback and continues through the live screen. 'history' counts from the first row of the scrollback and ends at the last row above the live screen. While a full-screen program uses the alternate screen, 'active' and 'screen' both mean that program's screen, and 'history' has no rows."
+                  },
+                  "x": {
+                    "type": "integer",
+                    "description": "The column, counted from 0 at the left edge.",
+                    "minimum": 0
+                  },
+                  "y": {
+                    "type": "integer",
+                    "description": "The row, counted from 0 at the top.",
+                    "minimum": 0
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "to": {
+            "type": [
+              "null",
+              "string",
+              "object"
+            ],
+            "description": "The last cell, either 'cursor' or a point such as {\"tag\": \"active\", \"x\": 79, \"y\": 23}. If left out, the area ends at the last cell of the live screen.",
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "A cell of the terminal. Either the string 'cursor', which is the cell the cursor is on, or an object such as {\"tag\": \"active\", \"x\": 0, \"y\": 0}."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "tag": {
+                    "type": "string",
+                    "description": "Where x and y count from. 'active' counts from the top left of the live screen. 'screen' counts from the first row of the scrollback and continues through the live screen. 'history' counts from the first row of the scrollback and ends at the last row above the live screen. While a full-screen program uses the alternate screen, 'active' and 'screen' both mean that program's screen, and 'history' has no rows."
+                  },
+                  "x": {
+                    "type": "integer",
+                    "description": "The column, counted from 0 at the left edge.",
+                    "minimum": 0
+                  },
+                  "y": {
+                    "type": "integer",
+                    "description": "The row, counted from 0 at the top.",
+                    "minimum": 0
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rectangle": {
+            "type": "boolean",
+            "description": "If true, the area is the block of cells with from and to at opposite corners, such as one column of a full-screen program. If false or left out, the area is every cell from from to to, read like text."
+          }
+        },
+        "description": "Return only this part of the terminal. If left out, the reply holds the whole scrollback and live screen. Both ends are included, and they may be given in either order. If from is left out, the area starts at the first cell of the scrollback. If to is left out, it ends at the last cell of the live screen. For example, {\"from\": {\"tag\": \"active\", \"x\": 0, \"y\": 0}} is only the live screen, and {\"to\": \"cursor\"} is everything up to the cursor. Older servers ignore area and return everything, so the reply may hold more than the area.",
+        "additionalProperties": false
+      },
+      "trim": {
+        "type": "boolean",
+        "description": "Remove spaces from the end of each line."
+      },
+      "unwrap": {
+        "type": "boolean",
+        "description": "Join lines that the terminal wrapped because they were too long, so each line of output is one line the program wrote."
+      },
+      "extra_charsets": {
+        "type": "boolean",
+        "description": "Include the selected character sets. Only used with the vt format."
+      },
+      "extra_cursor": {
+        "type": "boolean",
+        "description": "Include the cursor position. Only used with the vt format."
+      },
+      "extra_hyperlink": {
+        "type": "boolean",
+        "description": "Include the hyperlink in effect at the cursor. Only used with the vt format."
+      },
+      "extra_keyboard": {
+        "type": "boolean",
+        "description": "Include keyboard modes such as modifyOtherKeys. Only used with the vt format."
+      },
+      "extra_kitty_keyboard": {
+        "type": "boolean",
+        "description": "Include the state of the Kitty keyboard protocol. Only used with the vt format."
+      },
+      "extra_modes": {
+        "type": "boolean",
+        "description": "Include terminal modes that differ from their defaults. Only used with the vt format."
+      },
+      "extra_palette": {
+        "type": "boolean",
+        "description": "Include the color palette. Only used with the vt format."
+      },
+      "extra_protection": {
+        "type": "boolean",
+        "description": "Include the character protection mode. Only used with the vt format."
+      },
+      "extra_pwd": {
+        "type": "boolean",
+        "description": "Include the reported working directory. Only used with the vt format."
+      },
+      "extra_scrolling_region": {
+        "type": "boolean",
+        "description": "Include the scrolling region. Only used with the vt format."
+      },
+      "extra_style": {
+        "type": "boolean",
+        "description": "Include the text style in effect at the cursor. Only used with the vt format."
+      },
+      "extra_tabstops": {
+        "type": "boolean",
+        "description": "Include the tab stops. Only used with the vt format."
+      },
+      "max_bytes": {
+        "type": "integer",
+        "description": "The most bytes of content to return, measured once it is encoded as a JSON string. If more output remains, the reply has an id, and you read the rest with blob_read. Values above 983040 (960 KiB) are lowered to that. Zero or left out returns the whole output in one reply, and the call fails with too_large if the output doesn't fit. Must not be negative."
+      }
+    },
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "content": {
+        "type": "string",
+        "description": "The screen and scrollback in the requested format, or only the area if the request set one. If id is set, this is only the first part."
+      },
+      "id": {
+        "type": "integer",
+        "description": "Set only when more output remains. To read the rest, call blob_read with this id and with offset set to the length of content in bytes. A reply without id holds the whole output.",
+        "minimum": 0
+      },
+      "total": {
+        "type": "integer",
+        "description": "The length of the whole output in bytes. Sent only when the request set max_bytes, and left out when it is 0."
+      },
+      "eof": {
+        "type": "boolean",
+        "description": "True if content is the whole output. Sent only when the request set max_bytes. Older servers never send it, so check id instead to tell whether more output remains."
+      }
+    },
+    "required": [
+      "content"
+    ],
+    "additionalProperties": false
+  },
+  "validation_notes": [
+    "Call it as `com.superlogical.terminal.format` with `session_id`, `block_id`, and this method's own arguments under `args`."
+  ],
+  "creator": "com.superlogical.terminal"
+}

@@ -1,0 +1,90 @@
+{
+  "name": "list_dir",
+  "description": "List the subdirectories of a directory, and optionally its files. A relative path or ~ is resolved the way a program in the terminal would resolve it. On Windows, the path of a file URL such as /C:/x is accepted as well.",
+  "invoke": {
+    "method": "com.superlogical.terminal.list_dir"
+  },
+  "args_schema": {
+    "type": "object",
+    "properties": {
+      "path": {
+        "type": "string",
+        "description": "The directory to list: an absolute path, ~ or a path under ~/ for the home directory, or a path relative to the working directory of the terminal's foreground process. Empty lists that working directory. On Windows, /C:/x names C:\\x, so the path of a file:///C:/x URL can be sent as it is, and any other path that starts with a single slash or backslash, such as \\x, is on the drive of the working directory. Percent escapes are not decoded."
+      },
+      "prefix": {
+        "type": "string",
+        "description": "Keep only entries whose names start with this text, ignoring case. Use it to narrow a listing that came back truncated."
+      },
+      "limit": {
+        "type": "integer",
+        "description": "The most entries to return. Zero, negative, or left out means 2000."
+      },
+      "files": {
+        "type": "boolean",
+        "description": "Include entries that aren't directories, such as files, and mark each with file set to true."
+      }
+    },
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "path": {
+        "type": "string",
+        "description": "The directory that was listed, as an absolute path. It is set even when the directory couldn't be read."
+      },
+      "home": {
+        "type": "string",
+        "description": "The home directory of the terminal's program. Empty if the server can't tell."
+      },
+      "status": {
+        "type": "string",
+        "description": "Whether the directory could be read: 'ok', 'missing' (it doesn't exist), 'not_dir' (it, or a directory on its path, isn't a directory), or 'denied' (the server isn't allowed to read it)."
+      },
+      "entries": {
+        "type": [
+          "null",
+          "array"
+        ],
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "The entry's name within the directory."
+            },
+            "symlink": {
+              "type": "boolean",
+              "description": "True if the entry is a symbolic link. A link that leads nowhere is left out of the listing."
+            },
+            "file": {
+              "type": "boolean",
+              "description": "True if the entry isn't a directory, or is a link to something that isn't. Only set when the request sets files."
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "additionalProperties": false
+        },
+        "description": "The matching entries, hidden ones included, in the order the filesystem returns them. Sorting and hiding are up to the client. Empty unless status is 'ok'."
+      },
+      "truncated": {
+        "type": "boolean",
+        "description": "True if some matching entries were left out because the listing reached limit or grew too large for one reply. To see the rest, list again with a prefix."
+      }
+    },
+    "required": [
+      "path",
+      "home",
+      "status",
+      "entries",
+      "truncated"
+    ],
+    "additionalProperties": false
+  },
+  "validation_notes": [
+    "Call it as `com.superlogical.terminal.list_dir` with `session_id`, `block_id`, and this method's own arguments under `args`."
+  ],
+  "creator": "com.superlogical.terminal"
+}

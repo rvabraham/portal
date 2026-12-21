@@ -22,11 +22,16 @@ import (
 
 	"github.com/rvabraham/portal/internal/brand"
 	"github.com/rvabraham/portal/internal/ghostty"
+	"github.com/rvabraham/portal/internal/restore"
 	"github.com/rvabraham/portal/internal/server"
+	"github.com/rvabraham/portal/internal/terminfo"
 )
 
 // Creator implements server.Creator for com.superlogical.terminal.
-type Creator struct{}
+type Creator struct {
+	StateDir string
+	Engine   *restore.Engine
+}
 
 func NewCreator() *Creator { return &Creator{} }
 
@@ -166,7 +171,19 @@ type Block struct {
 	stopCh        chan struct{}
 	pendingEvents []pendingEvent
 
+	blockID         string
+	stateDir        string
+	engine          *restore.Engine
+	oscToken        string
+	statusStore     *ProgramStatusStore
+	resumeStore     *ProgramResumeStore
+	oscScanner      OSCScanner
+	bytesRefs       map[string]server.DataProvider
+	clipboards      map[int]string
+	blobs           map[string]string
 	lastClipboardID int
+	theme           map[string]any
+	pendingResume   *pendingResumeLaunch
 }
 
 type pendingEvent struct {
@@ -193,9 +210,20 @@ func (c *Creator) Create(flavor string, optionsJSON json.RawMessage) (server.Blo
 	}
 	b := &Block{
 		cols: 80, rows: 24, cellW: 8, cellH: 16,
-		ring:    newOutputRing(8 << 20),
-		streams: map[*streamConsumer]struct{}{},
-		stopCh:  make(chan struct{}),
+		ring:        newOutputRing(8 << 20),
+		streams:     map[*streamConsumer]struct{}{},
+		stopCh:      make(chan struct{}),
+		stateDir:    c.StateDir,
+		engine:      c.trustEngine(),
+		oscToken:    newToken(24),
+		statusStore: NewProgramStatusStore(),
+		bytesRefs:   map[string]server.DataProvider{},
+		clipboards:  map[int]string{},
+		blobs:       map[string]string{},
+	}
+	b.resumeStore = NewProgramResumeStore(b.oscToken, b.engine)
+	b.oscScanner.OnOSC = func(num int, body string) {
+		b.handleCustomOSC(num, body)
 	}
 	if len(optionsJSON) > 0 {
 		if err := json.Unmarshal(optionsJSON, &b.opts); err != nil {
@@ -230,6 +258,7 @@ func (b *Block) emitf(name string, payload any) {
 
 // Start opens the PTY, spawns the program, and starts the reader loop.
 func (b *Block) Start(ctx context.Context, blockID string) error {
+	b.blockID = blockID
 	// Resolve the program: command (through a shell) or the shell
 	// itself; shell "none" starts command directly.
 	login := true
@@ -248,7 +277,7 @@ func (b *Block) Start(ctx context.Context, blockID string) error {
 	}
 	home, _ := os.UserHomeDir()
 
-	argv, env := buildSpawn(shellPath, login, b.opts, blockID, home)
+	argv, env := buildSpawnWithToken(shellPath, login, b.opts, blockID, home, b.oscToken)
 
 	master, tty, err := pty.Open()
 	if err != nil {
@@ -328,6 +357,10 @@ func (b *Block) Start(ctx context.Context, blockID string) error {
 		ClipboardWrite: func(text string) (int, int, bool) {
 			b.lastClipboardID++
 			id := b.lastClipboardID
+			if b.clipboards == nil {
+				b.clipboards = map[int]string{}
+			}
+			b.clipboards[id] = text
 			b.pendingEvents = append(b.pendingEvents, pendingEvent{
 				name: "clipboard_written",
 				payload: map[string]any{
@@ -375,7 +408,77 @@ func (b *Block) Start(ctx context.Context, blockID string) error {
 	if b.opts.InitialInput != "" {
 		_, _ = master.Write([]byte(b.opts.InitialInput))
 	}
+	if b.pendingResume != nil && b.pendingResume.Verdict.Trusted && len(b.pendingResume.Verdict.FilteredCommand) > 0 {
+		go b.launchTrustedResume(b.pendingResume)
+	}
 	return nil
+}
+
+func (b *Block) handleCustomOSC(num int, body string) {
+	switch num {
+	case 7501:
+		reply, changed, removed := b.statusStore.HandlePayload(body)
+		if reply != "" && b.master != nil {
+			_, _ = b.master.Write([]byte(reply))
+		}
+		for _, rec := range changed {
+			b.pendingEvents = append(b.pendingEvents, pendingEvent{
+				name: "program_status_changed",
+				payload: map[string]any{
+					"id":     rec.ID,
+					"record": rec,
+					"reason": "report",
+				},
+			})
+		}
+		for _, id := range removed {
+			b.pendingEvents = append(b.pendingEvents, pendingEvent{
+				name: "program_status_removed",
+				payload: map[string]any{
+					"id":     id,
+					"reason": "clear",
+				},
+			})
+		}
+	case 7577:
+		envMap := map[string]string{}
+		for k, v := range b.opts.Env {
+			if s, ok := v.(string); ok {
+				envMap[k] = s
+			}
+		}
+		if b.resumeStore.HandlePayload(body, envMap) {
+			b.pendingEvents = append(b.pendingEvents, pendingEvent{
+				name: "program_resume_changed",
+				payload: map[string]any{
+					"records": b.resumeStore.List(true),
+					"reason":  "report",
+				},
+			})
+		}
+	}
+}
+
+func (b *Block) launchTrustedResume(pr *pendingResumeLaunch) {
+	time.Sleep(150 * time.Millisecond)
+	cmd := exec.Command(pr.Verdict.FilteredCommand[0], pr.Verdict.FilteredCommand[1:]...)
+	_ = cmd
+	// Launch safely via a 0600 temp argv file (never shell interpolation).
+	f, err := os.CreateTemp("", "portal-resume-*.sh")
+	if err != nil {
+		return
+	}
+	defer os.Remove(f.Name())
+	var args []string
+	for _, a := range pr.Verdict.FilteredCommand {
+		args = append(args, "'"+strings.ReplaceAll(a, "'", `'"'"'`)+"'")
+	}
+	line := "exec " + strings.Join(args, " ") + "\n"
+	_, _ = f.WriteString(line)
+	_ = f.Close()
+	_ = os.Chmod(f.Name(), 0o600)
+	b.writeInput([]byte(". '" + f.Name() + "'\r"))
+	time.Sleep(500 * time.Millisecond)
 }
 
 // readLoop reads PTY output: one vt_write per chunk (<= 64 KiB),
@@ -395,6 +498,7 @@ func (b *Block) readLoop(master *os.File) {
 				return
 			}
 			b.term.VTWrite(chunk)
+			b.oscScanner.Feed(chunk)
 			b.ring.Append(chunk)
 			// Fan out to live consumers.
 			for sc := range b.streams {
@@ -541,12 +645,17 @@ func (b *Block) Close(reason string) error {
 	return nil
 }
 
-// DataRef implements BlockImpl: the "terminal" ref.
+// DataRef implements BlockImpl: the "terminal" ref and any active bytes.v1 upload/download refs.
 func (b *Block) DataRef(id string) (server.DataProvider, bool) {
-	if id != "terminal" {
-		return nil, false
+	if id == "terminal" {
+		return &terminalStream{b: b}, true
 	}
-	return &terminalStream{b: b}, true
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if p, ok := b.bytesRefs[id]; ok {
+		return p, true
+	}
+	return nil, false
 }
 
 // ---- block methods ----
@@ -577,6 +686,30 @@ func (b *Block) Method(ctx context.Context, name string, args json.RawMessage) (
 		return b.methodClear(args)
 	case "reset":
 		return b.methodReset(args)
+	case "modes":
+		return b.methodModes(args)
+	case "ports":
+		return b.methodPorts(args)
+	case "program_status":
+		return b.methodProgramStatus(args)
+	case "program_resume_records":
+		return b.methodProgramResumeRecords(args)
+	case "clipboard_read":
+		return b.methodClipboardRead(args)
+	case "blob_read":
+		return b.methodBlobRead(args)
+	case "set_theme":
+		return b.methodSetTheme(args)
+	case "list_dir":
+		return b.methodListDir(args)
+	case "input_mode":
+		return b.methodInputMode(args)
+	case "drop":
+		return b.methodDrop(args)
+	case "upload_begin":
+		return b.methodUploadBegin(ctx, args)
+	case "download_begin":
+		return b.methodDownloadBegin(ctx, args)
 	default:
 		return nil, ErrMethodNotFound
 	}
@@ -598,8 +731,9 @@ func (b *Block) methodFormat(args json.RawMessage) (any, error) {
 		return nil, err
 	}
 	return map[string]any{
-		"data": string(data),
-		"eof":  true,
+		"content": string(data),
+		"total":   len(data),
+		"eof":     true,
 	}, nil
 }
 
@@ -1001,6 +1135,10 @@ func procInfo(p processRef) map[string]any {
 
 // buildSpawn computes argv and the terminal environment (§4.3.4).
 func buildSpawn(shellPath string, login bool, opts options, blockID, home string) ([]string, []string) {
+	return buildSpawnWithToken(shellPath, login, opts, blockID, home, newToken(24))
+}
+
+func buildSpawnWithToken(shellPath string, login bool, opts options, blockID, home, oscToken string) ([]string, []string) {
 	interactive := opts.Interactive
 	shellNone := strings.TrimSpace(opts.Shell) == "none"
 	var argv []string
@@ -1073,12 +1211,16 @@ func buildSpawn(shellPath string, login bool, opts options, blockID, home string
 	// The terminal identity and Rex-visible env (parity profile).
 	bin, _ := os.Executable()
 	setEnv("COLORTERM", "truecolor")
-	setEnv(brand.EnvOSC7577Token, newToken(24))
+	setEnv(brand.EnvOSC7577Token, oscToken)
 	setEnv(brand.EnvMain, bin)
 	setEnv(brand.EnvBinDir, filepath.Dir(bin))
 	setEnv(brand.EnvBlock, blockID)
 	setEnv("SHELL", shellPath)
-	setEnv("TERM", "xterm-256color")
+	termVal := "xterm-256color"
+	if terminfo.IsInstalled() {
+		termVal = brand.TerminfoName
+	}
+	setEnv("TERM", termVal)
 	setEnv("TERM_PROGRAM", brand.TermProgram)
 	setEnv("TERM_PROGRAM_VERSION", brand.TermProgramVersion)
 	setEnv("PWD", opts.Cwd)

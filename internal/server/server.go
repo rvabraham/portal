@@ -30,6 +30,8 @@ type Config struct {
 	// Autostarted reports whether a portal command started this server
 	// (gates REX_SERVER injection into child blocks).
 	Autostarted bool
+	// OnStop is invoked before closing blocks during shutdown (e.g. to persist state).
+	OnStop func(*Server)
 
 	MaxSessions       int
 	MaxWindowsPerSess int
@@ -48,6 +50,10 @@ type Server struct {
 	conns    map[*Conn]bool
 	// tokenClients maps an outstanding reconnect token to its client.
 	tokenClients map[string]*clientRec
+	idemp        *idempotencyCache
+	undo         []*undoEntry
+	hosts        map[string]HostEntry
+	focusHist    map[string][]focusPoint
 
 	registry *Registry
 	// Router dispatches control requests; set before serving.
@@ -57,11 +63,13 @@ type Server struct {
 	// outbound queue with its own seq.
 	ordered chan func()
 
-	startedAt   time.Time
-	instanceID  string
-	hostID      string
-	stopOnce    sync.Once
-	stopped     chan struct{}
+	startedAt  time.Time
+	instanceID string
+	hostID     string
+	stopOnce   sync.Once
+	stopped    chan struct{}
+	baseCtx    context.Context
+	baseCancel context.CancelFunc
 }
 
 type clientRec struct {
@@ -84,23 +92,37 @@ func New(cfg Config, registry *Registry) *Server {
 	if cfg.Admission == "" {
 		cfg.Admission = "peer_credentials"
 	}
+	bctx, bcancel := context.WithCancel(context.Background())
 	s := &Server{
 		cfg:          cfg,
 		sessions:     map[string]*Session{},
 		clients:      map[string]*clientRec{},
 		conns:        map[*Conn]bool{},
 		tokenClients: map[string]*clientRec{},
+		idemp:        newIdempotencyCache(),
+		hosts:        map[string]HostEntry{},
+		focusHist:    map[string][]focusPoint{},
 		registry:     registry,
 		ordered:      make(chan func(), 256),
 		startedAt:    time.Now().UTC(),
 		instanceID:   newUUID(),
 		stopped:      make(chan struct{}),
+		baseCtx:      bctx,
+		baseCancel:   bcancel,
 	}
 	if cfg.StateDir != "" {
 		s.hostID = loadOrCreateHostID(cfg.StateDir)
+		s.loadHosts()
 	}
 	go s.orderedLoop()
 	return s
+}
+
+func (s *Server) ctx() context.Context {
+	if s.baseCtx != nil {
+		return s.baseCtx
+	}
+	return context.Background()
 }
 
 func setDefault(p *int, v int) {
@@ -128,8 +150,25 @@ func (s *Server) RunOrdered(fn func()) {
 // Stop shuts the server down.
 func (s *Server) Stop() {
 	s.stopOnce.Do(func() {
+		if s.cfg.OnStop != nil {
+			s.cfg.OnStop(s)
+		}
+		if s.baseCancel != nil {
+			s.baseCancel()
+		}
 		close(s.stopped)
 		s.mu.Lock()
+		for _, e := range s.undo {
+			if e.timer != nil {
+				e.timer.Stop()
+			}
+			for _, b := range e.blocks {
+				if b.Impl != nil {
+					_ = b.Impl.Close("request")
+				}
+			}
+		}
+		s.undo = nil
 		for _, sess := range s.sessions {
 			for _, b := range sess.Blocks {
 				b.Closing = true

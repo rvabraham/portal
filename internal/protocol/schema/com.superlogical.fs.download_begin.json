@@ -1,0 +1,74 @@
+{
+  "name": "download_begin",
+  "description": "Find files and directories to send to the client as a tar, and return the ticket for the rex.data.bytes.v1 stream that carries it. The block writes the tar and ends its output; the stream ends with ok once all of it is sent.",
+  "invoke": {
+    "method": "com.superlogical.fs.download_begin"
+  },
+  "args_schema": {
+    "type": "object",
+    "properties": {
+      "ref": {
+        "type": "string",
+        "description": "The ref for the download's data stream: download: followed by a UUID the client chooses, in canonical form."
+      },
+      "paths": {
+        "type": [
+          "null",
+          "array"
+        ],
+        "items": {
+          "type": "string"
+        },
+        "description": "The files and directories to send. Each is absolute, or starts with ~ for the home directory, or is relative to the block's working directory, and may be a pattern with *, ? and [...] as Go's filepath.Match reads them. On Windows, a path that starts with a single slash or backslash is read the way Windows reads it. /C:/x means C:\\x, so the path from a file:///C:/x URL can be sent unchanged, and \\x means x at the top of the working directory's drive. Percent escapes such as %20 are not decoded. A path or pattern that matches nothing fails the request. Each match becomes one top-level entry of the tar, named after the last part of its path."
+      },
+      "recursive": {
+        "type": "boolean",
+        "description": "Send directories, with everything in them. Without it a directory among the matches fails the request."
+      }
+    },
+    "required": [
+      "ref",
+      "paths"
+    ],
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "ticket": {
+        "type": "string",
+        "description": "The single-use ticket for the download's data stream."
+      },
+      "expires_in_ms": {
+        "type": "integer",
+        "description": "How long the ticket stays valid after the server issues it, in milliseconds. A download whose stream has not arrived by then is given up.",
+        "minimum": 0,
+        "maximum": 4294967295
+      },
+      "roots": {
+        "type": "integer",
+        "description": "How many top-level entries the tar will hold."
+      },
+      "entries": {
+        "type": "integer",
+        "description": "How many files, directories and symbolic links the tar will hold in all."
+      },
+      "size": {
+        "type": "integer",
+        "description": "How many bytes of file content the tar will hold."
+      }
+    },
+    "required": [
+      "ticket",
+      "expires_in_ms",
+      "roots",
+      "entries",
+      "size"
+    ],
+    "additionalProperties": false
+  },
+  "validation_notes": [
+    "Call it as `com.superlogical.fs.download_begin` with `session_id`, `block_id`, and this method's own arguments under `args`."
+  ],
+  "creator": "com.superlogical.fs"
+}

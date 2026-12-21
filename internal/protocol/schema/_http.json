@@ -1,0 +1,7 @@
+{
+  "help_path": "/api/help",
+  "control_path": "/api/control",
+  "data_path": "/api/data",
+  "llms_txt_path": "/llms.txt",
+  "llms_html_path": "/llms.html"
+}

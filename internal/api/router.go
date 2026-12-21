@@ -5,12 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/rvabraham/portal/internal/brand"
 	"github.com/rvabraham/portal/internal/ids"
 	"github.com/rvabraham/portal/internal/protocol"
+	"github.com/rvabraham/portal/internal/protocol/schema"
 	"github.com/rvabraham/portal/internal/server"
 )
 
@@ -24,49 +24,8 @@ func NewRouter(hub *server.DataHub) *Router {
 	return &Router{hub: hub}
 }
 
-var knownMethods = map[string]bool{
-	"server.status":          true,
-	"server.version":         true,
-	"server.whoami":          true,
-	"server.stop":            true,
-	"session.create":         true,
-	"session.list":           true,
-	"session.attach":         true,
-	"session.attach_all":     true,
-	"session.bootstrap":      true,
-	"session.detach":         true,
-	"session.destroy":        true,
-	"session.view":           true,
-	"session.list_blocks":    true,
-	"session.list_clients":   true,
-	"session.new_window":     true,
-	"session.new_split":      true,
-	"session.new_block":      true,
-	"session.focus_block":    true,
-	"session.focus_window":   true,
-	"session.zoom_block":     true,
-	"session.resize_pane":    true,
-	"session.close_window":   true,
-	"session.set_label":      true,
-	"session.set_window_label": true,
-	"session.set_block_label":  true,
-	"session.own_block":      true,
-	"session.disown_block":   true,
-	"session.describe_block": true,
-	"session.help":           true,
-	"block.close":            true,
-	"block.method":           true,
-	"block_creator.list":     true,
-	"client.list":            true,
-	"client.inspect":         true,
-	"client.set_label":       true,
-	"data.connect":           true,
-	"target.resolve":         true,
-	"help.all":               true,
-}
-
 func (r *Router) MethodKnown(method string) bool {
-	return knownMethods[method]
+	return schema.IsKnownMethod(method)
 }
 
 // Handle dispatches a single control request.
@@ -87,7 +46,9 @@ func (r *Router) Handle(ctx context.Context, srv *server.Server, conn *server.Co
 		return map[string]any{}, nil
 
 	case "session.create":
-		return r.sessionCreate(srv, payload)
+		return withIdempotency(srv, conn, method, payload, func() (any, error) {
+			return r.sessionCreate(srv, payload)
+		})
 	case "session.list":
 		return r.sessionList(srv), nil
 	case "session.attach":
@@ -107,11 +68,17 @@ func (r *Router) Handle(ctx context.Context, srv *server.Server, conn *server.Co
 	case "session.list_clients":
 		return r.sessionListClients(srv, conn, payload)
 	case "session.new_window":
-		return r.sessionNewWindow(srv, conn, payload)
+		return withIdempotency(srv, conn, method, payload, func() (any, error) {
+			return r.sessionNewWindow(srv, conn, payload)
+		})
 	case "session.new_split":
-		return r.sessionNewSplit(srv, conn, payload)
+		return withIdempotency(srv, conn, method, payload, func() (any, error) {
+			return r.sessionNewSplit(srv, conn, payload)
+		})
 	case "session.new_block":
-		return r.sessionNewBlock(srv, conn, payload)
+		return withIdempotency(srv, conn, method, payload, func() (any, error) {
+			return r.sessionNewBlock(srv, conn, payload)
+		})
 	case "session.focus_block":
 		return r.sessionFocusBlock(srv, conn, payload)
 	case "session.focus_window":
@@ -135,14 +102,14 @@ func (r *Router) Handle(ctx context.Context, srv *server.Server, conn *server.Co
 	case "session.describe_block":
 		return r.sessionDescribeBlock(srv, conn, payload)
 	case "session.help":
-		return r.helpAll(srv), nil
+		return r.schemaHelpAll(), nil
 
 	case "block.close":
 		return r.blockClose(srv, conn, payload)
 	case "block.method":
 		return r.blockMethod(ctx, srv, conn, payload)
 	case "block_creator.list":
-		return r.blockCreatorList(srv), nil
+		return r.schemaCreatorList(srv), nil
 
 	case "client.list":
 		return map[string]any{"clients": srv.ClientRecords()}, nil
@@ -156,7 +123,11 @@ func (r *Router) Handle(ctx context.Context, srv *server.Server, conn *server.Co
 	case "target.resolve":
 		return r.targetResolve(srv, payload)
 	case "help.all":
-		return r.helpAll(srv), nil
+		return r.schemaHelpAll(), nil
+	}
+
+	if res, handled, err := r.handleM2(ctx, srv, conn, method, payload); handled {
+		return res, err
 	}
 
 	// Dynamic creator method invocation: <creator>.<short>
@@ -471,7 +442,7 @@ func (r *Router) sessionView(srv *server.Server, conn *server.Conn, payload []by
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"view": srv.View(sess)}, nil
+	return srv.View(sess), nil
 }
 
 func (r *Router) sessionListBlocks(srv *server.Server, conn *server.Conn, payload []byte) (any, error) {
@@ -659,8 +630,9 @@ func (r *Router) sessionResizePane(srv *server.Server, conn *server.Conn, payloa
 
 func (r *Router) sessionCloseWindow(srv *server.Server, conn *server.Conn, payload []byte) (any, error) {
 	var req struct {
-		SessionID string  `json:"session_id"`
-		WindowID  *string `json:"window_id"`
+		SessionID       string  `json:"session_id"`
+		WindowID        *string `json:"window_id"`
+		UndoableForSecs int     `json:"undoable_for_secs"`
 	}
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return nil, server.ErrBadRequest(fmt.Sprintf("input: validating: %v", err))
@@ -668,6 +640,13 @@ func (r *Router) sessionCloseWindow(srv *server.Server, conn *server.Conn, paylo
 	sess, err := r.requireSessionAccess(srv, conn, req.SessionID)
 	if err != nil {
 		return nil, err
+	}
+	if req.UndoableForSecs > 0 && req.WindowID != nil {
+		rev, err := srv.ParkWindowForUndo(principalKey(conn), sess, *req.WindowID, req.UndoableForSecs)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"revision": rev}, nil
 	}
 	rev, err := srv.CloseWindow(sess, req.WindowID)
 	if err != nil {
@@ -790,15 +769,25 @@ func (r *Router) sessionDescribeBlock(srv *server.Server, conn *server.Conn, pay
 	if err != nil {
 		return nil, err
 	}
-	return srv.DescribeBlock(sess, req.BlockID)
+	for _, b := range srv.ListBlocks(sess).Blocks {
+		if b.BlockID == req.BlockID {
+			out := map[string]any{"block": b}
+			if cr, ok := schema.CreatorByName(b.CreatorName); ok && len(cr.API) > 0 {
+				out["api"] = cr.API
+			}
+			return out, nil
+		}
+	}
+	return nil, server.ErrBlockNotFound(req.BlockID)
 }
 
 func (r *Router) blockClose(srv *server.Server, conn *server.Conn, payload []byte) (any, error) {
 	var req struct {
-		SessionID string  `json:"session_id"`
-		BlockID   *string `json:"block_id"`
-		WindowID  *string `json:"window_id"`
-		KeepLast  bool    `json:"keep_last"`
+		SessionID       string  `json:"session_id"`
+		BlockID         *string `json:"block_id"`
+		WindowID        *string `json:"window_id"`
+		KeepLast        bool    `json:"keep_last"`
+		UndoableForSecs int     `json:"undoable_for_secs"`
 	}
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return nil, server.ErrBadRequest(fmt.Sprintf("input: validating: %v", err))
@@ -819,7 +808,14 @@ func (r *Router) blockClose(srv *server.Server, conn *server.Conn, payload []byt
 	} else {
 		return nil, server.ErrBadRequest("input: validating: session_id or block_id is required")
 	}
-	bid, rev, err := srv.CloseBlock(sess, req.BlockID, req.WindowID, req.KeepLast, conn.ClientID(), srv.IsAttached(conn, sess.ID), 0)
+	if req.UndoableForSecs > 0 && req.BlockID != nil {
+		rev, err := srv.ParkBlockForUndo(principalKey(conn), sess, *req.BlockID, req.UndoableForSecs)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"block_id": *req.BlockID, "revision": rev}, nil
+	}
+	bid, rev, err := srv.CloseBlock(sess, req.BlockID, req.WindowID, req.KeepLast, conn.ClientID(), srv.IsAttached(conn, sess.ID), req.UndoableForSecs)
 	if err != nil {
 		return nil, err
 	}
@@ -857,13 +853,15 @@ func (r *Router) blockMethod(ctx context.Context, srv *server.Server, conn *serv
 	if idx := strings.LastIndexByte(short, '.'); idx >= 0 {
 		short = short[idx+1:]
 	}
+	ctx = server.WithCallInfo(ctx, r.callInfoFor(srv, conn, sess, req.BlockID))
 	return srv.CallBlockMethod(ctx, sess, req.BlockID, short, req.Args)
 }
 
 func (r *Router) creatorMethod(ctx context.Context, srv *server.Server, conn *server.Conn, creatorName, short string, payload []byte) (any, error) {
 	var env struct {
-		SessionID string `json:"session_id"`
-		BlockID   string `json:"block_id"`
+		SessionID string          `json:"session_id"`
+		BlockID   string          `json:"block_id"`
+		Args      json.RawMessage `json:"args"`
 	}
 	if err := json.Unmarshal(payload, &env); err != nil {
 		return nil, server.ErrBadRequest(fmt.Sprintf("input: validating: %v", err))
@@ -892,7 +890,12 @@ func (r *Router) creatorMethod(ctx context.Context, srv *server.Server, conn *se
 	if b.CreatorName != creatorName {
 		return nil, server.ErrBadRequest(fmt.Sprintf("block %s is %s, not %s", env.BlockID, b.CreatorName, creatorName))
 	}
-	return srv.CallBlockMethod(ctx, sess, env.BlockID, short, payload)
+	args := env.Args
+	if len(args) == 0 {
+		args = payload
+	}
+	ctx = server.WithCallInfo(ctx, r.callInfoFor(srv, conn, sess, env.BlockID))
+	return srv.CallBlockMethod(ctx, sess, env.BlockID, short, args)
 }
 
 func (r *Router) blockCreatorList(srv *server.Server) map[string]any {
@@ -984,9 +987,6 @@ func (r *Router) dataConnect(srv *server.Server, conn *server.Conn, payload []by
 	if _, ok := srv.BlockByID(sess, req.BlockID); !ok {
 		return nil, server.ErrBlockNotFound(req.BlockID)
 	}
-	if !srv.BlockDataRef(sess, req.BlockID, req.DataRefID) {
-		return nil, server.ErrNotFound(fmt.Sprintf("data ref %q not found on block %s", req.DataRefID, req.BlockID))
-	}
 	tok, err := r.hub.IssueTicket(conn.ClientID(), peerUIDFromConn(conn), sess.ID, req.BlockID, req.DataRefID, req.Subprotocol)
 	if err != nil {
 		return nil, server.ErrInternal(err)
@@ -1001,78 +1001,317 @@ func (r *Router) dataConnect(srv *server.Server, conn *server.Conn, payload []by
 	return out, nil
 }
 
+type resolvedTarget struct {
+	Kind      string `json:"kind"`
+	SessionID string `json:"session_id,omitempty"`
+	WindowID  string `json:"window_id,omitempty"`
+	LayerID   string `json:"layer_id,omitempty"`
+	BlockID   string `json:"block_id,omitempty"`
+	ClientID  string `json:"client_id,omitempty"`
+	Label     string `json:"label"`
+	Ordinal   int    `json:"ordinal,omitempty"`
+	Where     string `json:"where,omitempty"`
+}
+
 func (r *Router) targetResolve(srv *server.Server, payload []byte) (any, error) {
 	var req struct {
-		Kind   string `json:"kind"`
-		Target string `json:"target"`
+		Kinds   []string `json:"kinds"`
+		Queries []string `json:"queries"`
+		Context *struct {
+			SessionID string `json:"session_id"`
+			BlockID   string `json:"block_id"`
+			ClientID  string `json:"client_id"`
+		} `json:"context"`
+		Scope *struct {
+			Session string `json:"session"`
+			Window  string `json:"window"`
+		} `json:"scope"`
 	}
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return nil, server.ErrBadRequest(fmt.Sprintf("input: validating: %v", err))
 	}
-	if req.Target == "" {
-		return nil, server.ErrBadRequest("input: validating: target is required")
+	if len(req.Kinds) == 0 {
+		return nil, server.ErrBadRequest("input: validating: kinds is required")
 	}
-	switch req.Kind {
-	case "session", "":
-		if sess, err := srv.ResolveSession(req.Target); err == nil {
-			return map[string]any{"kind": "session", "session_id": sess.ID, "label": sess.Label}, nil
+	seenKind := map[string]bool{}
+	hasSession := false
+	for _, k := range req.Kinds {
+		if k != "session" && k != "window" && k != "block" && k != "client" {
+			return nil, server.ErrBadRequest(fmt.Sprintf("input: validating: unknown target kind %q", k))
 		}
-		if req.Kind == "session" {
-			return nil, server.ErrSessionNotFound(req.Target)
+		if seenKind[k] {
+			return nil, server.ErrBadRequest(fmt.Sprintf("input: validating: duplicate target kind %q", k))
 		}
-		fallthrough
-	case "block":
-		if sess, b, ok := srv.FindBlock(req.Target); ok {
-			return map[string]any{"kind": "block", "session_id": sess.ID, "block_id": b.ID, "label": b.Label}, nil
+		seenKind[k] = true
+		if k == "session" {
+			hasSession = true
 		}
-		// Match short block ID or label across sessions.
-		for _, sess := range srv.SessionList() {
-			for _, b := range srv.ListBlocks(sess).Blocks {
-				if ids.Short(b.BlockID) == req.Target || b.Label == req.Target {
-					return map[string]any{"kind": "block", "session_id": sess.ID, "block_id": b.BlockID, "label": b.Label}, nil
+	}
+	if seenKind["client"] && len(req.Kinds) > 1 {
+		return nil, server.ErrBadRequest("input: validating: client kind must be requested alone")
+	}
+	if req.Scope != nil && hasSession && req.Scope.Session != "" {
+		return nil, server.ErrBadRequest("input: validating: scope.session is not allowed when kinds includes session")
+	}
+	if req.Scope != nil && req.Scope.Window != "" && !(len(req.Kinds) == 1 && req.Kinds[0] == "block") {
+		return nil, server.ErrBadRequest("input: validating: scope.window is only allowed when kinds is [block]")
+	}
+
+	// Determine caller context session/window/block.
+	var ctxSess *server.Session
+	var ctxBlockID, ctxWindowID, ctxClientID string
+	if req.Context != nil {
+		ctxClientID = req.Context.ClientID
+		if req.Context.BlockID != "" {
+			if s, b, ok := srv.FindBlock(req.Context.BlockID); ok {
+				ctxSess = s
+				ctxBlockID = b.ID
+				v := srv.View(s)
+				for _, w := range v.Windows {
+					for _, l := range w.Layers {
+						for _, blk := range l.Blocks {
+							if blk.BlockID == b.ID {
+								ctxWindowID = w.WindowID
+							}
+						}
+					}
 				}
 			}
 		}
-		return nil, server.ErrNotFound(fmt.Sprintf("target %q not found", req.Target))
-	default:
-		return nil, server.ErrBadRequest(fmt.Sprintf("unknown target kind %q", req.Kind))
+		if ctxSess == nil && req.Context.SessionID != "" {
+			if s, ok := srv.SessionByID(req.Context.SessionID); ok {
+				ctxSess = s
+			}
+		}
 	}
+
+	// Helper to collect candidates of each kind within optional scope.
+	matchID := func(id, q string) bool {
+		return id == q || ids.Short(id) == strings.ToLower(q) || strings.HasSuffix(strings.ToLower(id), strings.ToLower(q))
+	}
+	collectSessions := func() []resolvedTarget {
+		var out []resolvedTarget
+		for _, s := range srv.SessionList() {
+			out = append(out, resolvedTarget{Kind: "session", SessionID: s.ID, Label: s.Label})
+		}
+		return out
+	}
+	resolveScopedSession := func() (*server.Session, bool) {
+		if req.Scope != nil && req.Scope.Session != "" {
+			sq := req.Scope.Session
+			// Full block ID names its owning session.
+			if s, _, ok := srv.FindBlock(sq); ok {
+				return s, true
+			}
+			if s, err := srv.ResolveSession(sq); err == nil {
+				return s, true
+			}
+			for _, s := range srv.SessionList() {
+				if matchID(s.ID, sq) || strings.EqualFold(s.Label, sq) {
+					return s, true
+				}
+			}
+			return nil, false
+		}
+		if ctxSess != nil {
+			return ctxSess, true
+		}
+		return nil, false
+	}
+
+	type queryResult struct {
+		Query      string           `json:"query"`
+		Status     string           `json:"status"`
+		Target     *resolvedTarget  `json:"target,omitempty"`
+		Reason     string           `json:"reason,omitempty"`
+		Candidates []resolvedTarget `json:"candidates,omitempty"`
+	}
+
+	resolveOne := func(q string) queryResult {
+		// Client search.
+		if seenKind["client"] {
+			recs := srv.ClientRecords()
+			var scopeSessID string
+			if req.Scope != nil && req.Scope.Session != "" {
+				if s, ok := resolveScopedSession(); ok {
+					scopeSessID = s.ID
+				} else {
+					return queryResult{Query: q, Status: "not_found", Reason: "session scope not found"}
+				}
+			}
+			inScope := func(rec protocol.ClientRecord) bool {
+				if scopeSessID == "" {
+					return true
+				}
+				for _, sid := range rec.SessionIDs {
+					if sid == scopeSessID {
+						return true
+					}
+				}
+				return false
+			}
+			var cands []resolvedTarget
+			for _, rec := range recs {
+				if !inScope(rec) {
+					continue
+				}
+				label := ""
+				where := ""
+				if rec.Info != nil {
+					label = rec.Info.Label
+					if rec.Info.Name != "" {
+						where = strings.TrimSpace(rec.Info.Name + " " + rec.Info.Version)
+					}
+				}
+				if q == "" {
+					if ctxClientID != "" && rec.ClientID == ctxClientID {
+						t := resolvedTarget{Kind: "client", ClientID: rec.ClientID, Label: label, Where: where}
+						return queryResult{Query: q, Status: "resolved", Target: &t}
+					}
+					continue
+				}
+				if rec.ClientID == q || matchID(rec.ClientID, q) || (label != "" && strings.EqualFold(label, q)) {
+					cands = append(cands, resolvedTarget{Kind: "client", ClientID: rec.ClientID, Label: label, Where: where})
+				}
+			}
+			if len(cands) == 1 {
+				return queryResult{Query: q, Status: "resolved", Target: &cands[0]}
+			}
+			if len(cands) > 1 {
+				return queryResult{Query: q, Status: "ambiguous", Candidates: cands, Reason: "multiple clients match"}
+			}
+			return queryResult{Query: q, Status: "not_found", Reason: fmt.Sprintf("client %q not found", q)}
+		}
+
+		// Try each requested kind in order.
+		var matches []resolvedTarget
+		allSessions := srv.SessionList()
+		scopedSess, hasScopedSess := resolveScopedSession()
+
+		for _, kind := range req.Kinds {
+			switch kind {
+			case "session":
+				if q == "" {
+					if ctxSess != nil {
+						matches = append(matches, resolvedTarget{Kind: "session", SessionID: ctxSess.ID, Label: ctxSess.Label})
+					} else if len(allSessions) == 1 {
+						matches = append(matches, resolvedTarget{Kind: "session", SessionID: allSessions[0].ID, Label: allSessions[0].Label})
+					}
+					continue
+				}
+				if !seenKind["block"] {
+					if s, _, ok := srv.FindBlock(q); ok {
+						matches = append(matches, resolvedTarget{Kind: "session", SessionID: s.ID, Label: s.Label})
+						continue
+					}
+				}
+				for _, c := range collectSessions() {
+					if c.SessionID == q || strings.EqualFold(c.Label, q) || matchID(c.SessionID, q) {
+						matches = append(matches, c)
+					}
+				}
+			case "window":
+				sessionsToSearch := allSessions
+				if hasScopedSess {
+					sessionsToSearch = []*server.Session{scopedSess}
+				} else if req.Scope != nil && req.Scope.Session != "" {
+					continue
+				}
+				for _, s := range sessionsToSearch {
+					v := srv.View(s)
+					for idx, w := range v.Windows {
+						ord := idx + 1
+						if q == "" {
+							if ctxWindowID != "" && w.WindowID == ctxWindowID {
+								matches = append(matches, resolvedTarget{Kind: "window", SessionID: s.ID, WindowID: w.WindowID, Label: w.Label, Ordinal: ord})
+							} else if ctxWindowID == "" && v.ActiveWindowID != nil && *v.ActiveWindowID == w.WindowID {
+								matches = append(matches, resolvedTarget{Kind: "window", SessionID: s.ID, WindowID: w.WindowID, Label: w.Label, Ordinal: ord})
+							}
+							continue
+						}
+						if w.WindowID == q || strings.EqualFold(w.Label, q) || matchID(w.WindowID, q) || fmt.Sprintf("%d", ord) == q {
+							matches = append(matches, resolvedTarget{Kind: "window", SessionID: s.ID, WindowID: w.WindowID, Label: w.Label, Ordinal: ord})
+						}
+					}
+				}
+			case "block":
+				sessionsToSearch := allSessions
+				if hasScopedSess {
+					sessionsToSearch = []*server.Session{scopedSess}
+				} else if req.Scope != nil && req.Scope.Session != "" {
+					continue
+				}
+				winFilter := ""
+				if req.Scope != nil {
+					winFilter = req.Scope.Window
+				}
+				for _, s := range sessionsToSearch {
+					v := srv.View(s)
+					placed := map[string]bool{}
+					for idx, w := range v.Windows {
+						ord := idx + 1
+						if winFilter != "" && !(w.WindowID == winFilter || strings.EqualFold(w.Label, winFilter) || matchID(w.WindowID, winFilter) || fmt.Sprintf("%d", ord) == winFilter) {
+							continue
+						}
+						for _, l := range w.Layers {
+							for _, blk := range l.Blocks {
+								placed[blk.BlockID] = true
+								if q == "" {
+									if ctxBlockID != "" && blk.BlockID == ctxBlockID {
+										matches = append(matches, resolvedTarget{Kind: "block", SessionID: s.ID, WindowID: w.WindowID, LayerID: l.LayerID, BlockID: blk.BlockID, Label: blk.Label, Where: fmt.Sprintf("window %d", ord)})
+									} else if ctxBlockID == "" && w.FocusedBlockID != nil && *w.FocusedBlockID == blk.BlockID && (v.ActiveWindowID == nil || *v.ActiveWindowID == w.WindowID || winFilter != "") {
+										matches = append(matches, resolvedTarget{Kind: "block", SessionID: s.ID, WindowID: w.WindowID, LayerID: l.LayerID, BlockID: blk.BlockID, Label: blk.Label, Where: fmt.Sprintf("window %d", ord)})
+									}
+									continue
+								}
+								if blk.BlockID == q || strings.EqualFold(blk.Label, q) || matchID(blk.BlockID, q) {
+									matches = append(matches, resolvedTarget{Kind: "block", SessionID: s.ID, WindowID: w.WindowID, LayerID: l.LayerID, BlockID: blk.BlockID, Label: blk.Label, Where: fmt.Sprintf("window %d", ord)})
+								}
+							}
+						}
+					}
+					if winFilter == "" && q != "" {
+						for _, b := range srv.ListBlocks(s).Blocks {
+							if placed[b.BlockID] {
+								continue
+							}
+							if b.BlockID == q || strings.EqualFold(b.Label, q) || matchID(b.BlockID, q) {
+								matches = append(matches, resolvedTarget{Kind: "block", SessionID: s.ID, BlockID: b.BlockID, Label: b.Label, Where: "detached"})
+							}
+						}
+					}
+				}
+			}
+		}
+
+		// Deduplicate exact ID hits first.
+		var exact []resolvedTarget
+		for _, m := range matches {
+			if (m.Kind == "session" && m.SessionID == q) || (m.Kind == "window" && m.WindowID == q) || (m.Kind == "block" && m.BlockID == q) {
+				exact = append(exact, m)
+			}
+		}
+		if len(exact) == 1 {
+			return queryResult{Query: q, Status: "resolved", Target: &exact[0]}
+		}
+		if len(matches) == 1 {
+			return queryResult{Query: q, Status: "resolved", Target: &matches[0]}
+		}
+		if len(matches) > 1 {
+			return queryResult{Query: q, Status: "ambiguous", Candidates: matches, Reason: fmt.Sprintf("multiple matches for %q", q)}
+		}
+		return queryResult{Query: q, Status: "not_found", Reason: fmt.Sprintf("%q not found", q)}
+	}
+
+	results := make([]queryResult, 0, len(req.Queries))
+	for _, q := range req.Queries {
+		results = append(results, resolveOne(q))
+	}
+	return map[string]any{"results": results}, nil
 }
 
 func (r *Router) helpAll(srv *server.Server) map[string]any {
-	names := make([]string, 0, len(knownMethods))
-	for m := range knownMethods {
-		names = append(names, m)
-	}
-	sort.Strings(names)
-	methods := make([]map[string]any, 0, len(names))
-	for _, m := range names {
-		methods = append(methods, map[string]any{
-			"name":   m,
-			"invoke": map[string]any{"method": m},
-		})
-	}
-	reg := srv.Registry()
-	for _, cname := range reg.Names() {
-		c, ok := reg.Creator(cname)
-		if !ok {
-			continue
-		}
-		for _, m := range c.API().Methods {
-			methods = append(methods, map[string]any{
-				"name":        m.Invoke,
-				"description": m.Description,
-				"invoke":      map[string]any{"method": m.Invoke},
-				"input_schema":  m.ArgsSchema,
-				"output_schema": m.OutSchema,
-			})
-		}
-	}
-	return map[string]any{
-		"api_revision":     brand.APIRevision,
-		"api_min_revision": brand.APIMinRevision,
-		"methods":          methods,
-	}
+	return r.schemaHelpAll()
 }
 
 func peerUIDFromConn(conn *server.Conn) *int {

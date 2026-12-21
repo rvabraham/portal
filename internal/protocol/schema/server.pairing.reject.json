@@ -1,0 +1,122 @@
+{
+  "name": "server.pairing.reject",
+  "description": "Turn away the device that asked to pair.",
+  "invoke": {
+    "method": "server.pairing.reject"
+  },
+  "local": true,
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "device_id": {
+        "type": "string",
+        "description": "The device_id of the request to reject, from the pairing status."
+      }
+    },
+    "required": [
+      "device_id"
+    ],
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "pairing": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "'off' (no device is paired and no pairing window is open), 'starting' (coming online), or 'on' (paired devices can connect). Treat a value you don't know as 'starting'."
+          },
+          "error": {
+            "type": "string",
+            "description": "Why pairing couldn't come online, such as no network. Left out when there is no problem."
+          },
+          "open_until": {
+            "type": "string",
+            "description": "Until when a new device can ask to pair, as an RFC 3339 timestamp. Left out when no new device can. Allowing a device closes the window early."
+          },
+          "request": {
+            "type": "object",
+            "properties": {
+              "device_id": {
+                "type": "string",
+                "description": "Identifies the device that asked, such as nodekey:2de6\u2026. Pass it to server.pairing.confirm or server.pairing.reject."
+              },
+              "name": {
+                "type": "string",
+                "description": "What the device calls itself, such as Jack's iPhone. The device chose it, so it proves nothing. Left out when the device gave none."
+              },
+              "code": {
+                "type": "string",
+                "description": "Six digits that the device also shows. Confirm only if the device in hand shows the same code."
+              },
+              "requested_at": {
+                "type": "string",
+                "description": "When the device asked, as an RFC 3339 timestamp."
+              }
+            },
+            "description": "The device that has asked to pair and is waiting for an answer. Left out when no device is waiting. Answer it with server.pairing.confirm or server.pairing.reject.",
+            "required": [
+              "device_id",
+              "code",
+              "requested_at"
+            ],
+            "additionalProperties": false
+          },
+          "devices": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "Identifies the device, such as nodekey:7a10\u2026. Pass it to server.pairing.remove."
+                },
+                "name": {
+                  "type": "string",
+                  "description": "What the device called itself when it paired, such as Jack's iPhone. Left out when the device gave none."
+                },
+                "paired_at": {
+                  "type": "string",
+                  "description": "When the device paired, as an RFC 3339 timestamp. Left out when the server didn't record it."
+                },
+                "connected": {
+                  "type": "boolean",
+                  "description": "True while the device has a connection to the server open. Left out when it has none."
+                }
+              },
+              "required": [
+                "id"
+              ],
+              "additionalProperties": false
+            },
+            "description": "The paired devices, oldest first. Left out when there are none."
+          }
+        },
+        "description": "The pairing status after the call.",
+        "required": [
+          "state"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "required": [
+      "pairing"
+    ],
+    "additionalProperties": false
+  },
+  "request_example": "{\"device_id\": \"nodekey:2de6d32549084995e0bd5c6a8c0f5b6f6c2f5a8e0d4b7a1c9e3f2a6b8d0c4e71\"}",
+  "response_example": "{\n  \"pairing\": {\n    \"state\": \"on\",\n    \"open_until\": \"2026-11-29T17:07:31Z\"\n  }\n}",
+  "validation_notes": [
+    "Take `device_id` from `pairing.request` in the status. The device is told that the owner turned it away, and can't ask again with the same key during this window.",
+    "The window stays open until `open_until`, so another device, such as the person's own, can still ask. Close it with `server.pairing.close`.",
+    "If no device with that ID is waiting, the call fails with `not_found`.",
+    "If `device_id` is missing or isn't a device ID, the call fails with `bad_request`.",
+    "If the server can't pair devices, the call fails with `not_supported`.",
+    "The server accepts this method only over its local Unix socket, or its named pipe on Windows. Over any other connection, such as TCP or Tailscale, the call fails with status 403."
+  ]
+}

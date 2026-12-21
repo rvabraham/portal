@@ -1,0 +1,42 @@
+{
+  "name": "set_step",
+  "description": "Move the walkthrough to another step. Emits step_changed when the step changes.",
+  "invoke": {
+    "method": "com.superlogical.onboarding.set_step"
+  },
+  "args_schema": {
+    "type": "object",
+    "properties": {
+      "step": {
+        "type": "string",
+        "description": "The step to move to. Empty means the first step."
+      }
+    },
+    "required": [
+      "step"
+    ],
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "generation": {
+        "type": "integer",
+        "description": "Increases with every change to the state.",
+        "minimum": 0
+      },
+      "step": {
+        "type": "string",
+        "description": "The step the walkthrough is on. Empty means the first step."
+      }
+    },
+    "required": [
+      "generation"
+    ],
+    "additionalProperties": false
+  },
+  "validation_notes": [
+    "Call it as `com.superlogical.onboarding.set_step` with `session_id`, `block_id`, and this method's own arguments under `args`."
+  ],
+  "creator": "com.superlogical.onboarding"
+}

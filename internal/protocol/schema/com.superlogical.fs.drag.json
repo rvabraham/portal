@@ -1,0 +1,90 @@
+{
+  "name": "drag",
+  "description": "Returns what can be dragged from the cell at, for a client that is starting a drag. No items means there is nothing to drag there. Call it only on a block whose flavor sets drag.",
+  "invoke": {
+    "method": "com.superlogical.fs.drag"
+  },
+  "args_schema": {
+    "type": "object",
+    "properties": {
+      "at": {
+        "type": "object",
+        "properties": {
+          "x": {
+            "type": "integer",
+            "description": "The column, counting from 0 at the block's left edge."
+          },
+          "y": {
+            "type": "integer",
+            "description": "The row, counting from 0 at the block's top edge."
+          }
+        },
+        "description": "The cell where the drag starts, counted as in a mouse event.",
+        "required": [
+          "x",
+          "y"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "items": {
+        "type": [
+          "null",
+          "array"
+        ],
+        "items": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "description": "What the item is: file, directory or data. Treat any other value as data."
+            },
+            "name": {
+              "type": "string",
+              "description": "A single file name, such as report.pdf, never a path. Left out for data with no name."
+            },
+            "mime": {
+              "type": "string",
+              "description": "The media type without parameters, such as application/pdf. For a file it is usually guessed from the name. Left out when it is not known."
+            },
+            "size": {
+              "type": [
+                "null",
+                "integer"
+              ],
+              "description": "The size in bytes. Left out when it is not known, as for a folder. An empty file has a size of 0."
+            },
+            "path": {
+              "type": "string",
+              "description": "The absolute path of the item on the machine that holds it: the source block's machine, or the client's own for an item from the client. Send it to a target only when the target block has the same host_id as that machine. Even then it is only a hint."
+            },
+            "data": {
+              "type": "string",
+              "description": "Small content such as text, base64 encoded. At most 64 KiB in total for all the items of one drag.",
+              "contentEncoding": "base64"
+            },
+            "ref": {
+              "type": "string",
+              "description": "A data ref on the source block that serves the item's content. Never forward it to the target."
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        "description": "The things that can be dragged from the cell. Left out when there is nothing to drag there. That is not an error."
+      }
+    },
+    "additionalProperties": false
+  },
+  "validation_notes": [
+    "Call it as `com.superlogical.fs.drag` with `session_id`, `block_id`, and this method's own arguments under `args`."
+  ],
+  "creator": "com.superlogical.fs"
+}

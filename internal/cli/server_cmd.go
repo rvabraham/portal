@@ -10,10 +10,15 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/rvabraham/portal/internal/api"
+	"github.com/rvabraham/portal/internal/audio"
+	"github.com/rvabraham/portal/internal/fs"
 	"github.com/rvabraham/portal/internal/ghostty"
+	"github.com/rvabraham/portal/internal/onboarding"
+	"github.com/rvabraham/portal/internal/restore"
 	"github.com/rvabraham/portal/internal/server"
 	"github.com/rvabraham/portal/internal/terminal"
 	"github.com/rvabraham/portal/internal/transport"
+	"github.com/rvabraham/portal/internal/tunnel"
 )
 
 func newServerCmd(gf *GlobalFlags) *cobra.Command {
@@ -35,6 +40,8 @@ func newServerRunCmd(gf *GlobalFlags, name string) *cobra.Command {
 	var stateDir string
 	var exitEmpty bool
 	var autostarted bool
+	var doRestore bool
+	var builtinsEnabled bool
 	cmd := &cobra.Command{
 		Use:   name,
 		Short: "Run the Portal server in the foreground",
@@ -49,20 +56,40 @@ func newServerRunCmd(gf *GlobalFlags, name string) *cobra.Command {
 			if stateDir == "" {
 				stateDir = transport.StateDir()
 			}
+			endpoint := "unix://" + socketPath
+			eng := restore.NewEngine(builtinsEnabled)
 			reg := server.NewRegistry()
-			reg.Add(terminal.NewCreator())
+			tc := terminal.NewCreator()
+			tc.StateDir = stateDir
+			tc.Engine = eng
+			reg.Add(tc)
+			reg.Add(fs.NewCreator())
+			reg.Add(onboarding.NewCreator())
+			reg.Add(tunnel.NewCreator())
+			reg.Add(audio.NewCreator())
 
 			srv := server.New(server.Config{
-				Endpoint:    "unix://" + socketPath,
+				Endpoint:    endpoint,
 				Addresses:   []string{socketPath},
 				Transport:   "unix",
 				Admission:   "peer_credentials",
 				StateDir:    stateDir,
 				ExitEmpty:   exitEmpty,
 				Autostarted: autostarted,
+				OnStop: func(s *server.Server) {
+					if doRestore {
+						_ = restore.SaveSnapshot(stateDir, endpoint, s.ExportSnapshot())
+					}
+				},
 			}, reg)
 			hub := server.NewDataHub(srv)
 			srv.SetRouter(api.NewRouter(hub))
+
+			if doRestore {
+				if snap, ok, err := restore.LoadSnapshot(stateDir, endpoint); err == nil && ok {
+					_ = srv.ImportSnapshot(snap)
+				}
+			}
 
 			ln, err := transport.ListenUnix(socketPath, srv, hub)
 			if err != nil {
@@ -87,6 +114,8 @@ func newServerRunCmd(gf *GlobalFlags, name string) *cobra.Command {
 	cmd.Flags().StringVar(&stateDir, "state-dir", "", "persistent state directory")
 	cmd.Flags().BoolVar(&exitEmpty, "exit-empty", false, "stop after last session and connection close")
 	cmd.Flags().BoolVar(&autostarted, "autostarted", false, "mark server as started by a portal command")
+	cmd.Flags().BoolVar(&doRestore, "restore", true, "save state on stop and restore on start")
+	cmd.Flags().BoolVar(&builtinsEnabled, "resume-trust-builtins", true, "enable built-in resume trust rules")
 	return cmd
 }
 

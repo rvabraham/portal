@@ -4,7 +4,6 @@ package transport
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -13,13 +12,13 @@ import (
 	"os/user"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/coder/websocket"
 
 	"github.com/rvabraham/portal/internal/brand"
 	"github.com/rvabraham/portal/internal/protocol"
+	"github.com/rvabraham/portal/internal/protocol/schema"
 	"github.com/rvabraham/portal/internal/server"
 )
 
@@ -164,6 +163,7 @@ func (l *Listener) handleData(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
+	ws.SetReadLimit(16 << 20)
 	var uidPtr *int
 	if uid, ok := r.Context().Value(ctxKeyPeerUID{}).(int); ok {
 		uidPtr = &uid
@@ -173,20 +173,10 @@ func (l *Listener) handleData(w http.ResponseWriter, r *http.Request) {
 
 func (l *Listener) handleHelp(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	var payload any
-	if l.srv.Router != nil {
-		dummy := server.NewConn(l.srv, nil, principalFromRequest(r, l.srv.Config()))
-		res, err := l.srv.Router.Handle(r.Context(), l.srv, dummy, "help.all", nil)
-		if err == nil {
-			payload = res
-		}
-	}
-	if payload == nil {
-		payload = map[string]any{
-			"api_revision":     brand.APIRevision,
-			"api_min_revision": brand.APIMinRevision,
-			"methods":          []any{},
-		}
+	payload, err := schema.HTTPHelpPayload()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
 	data, err := protocol.MarshalJSONBytes(payload)
 	if err != nil {
@@ -199,40 +189,12 @@ func (l *Listener) handleHelp(w http.ResponseWriter, r *http.Request) {
 
 func (l *Listener) handleLLMSTxt(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	var b strings.Builder
-	fmt.Fprintf(&b, "# Portal API (rex.control.v1 parity, revision %d)\n\n", brand.APIRevision)
-	fmt.Fprintf(&b, "Control WebSocket: `%s` (subprotocol `%s`)\n", protocol.ControlPath, brand.SubprotocolControl)
-	fmt.Fprintf(&b, "Data WebSocket: `%s` (subprotocols `%s`, `%s`)\n\n", protocol.DataPath, brand.SubprotocolTerminal, brand.SubprotocolBytes)
-	if l.srv.Router != nil {
-		dummy := server.NewConn(l.srv, nil, principalFromRequest(r, l.srv.Config()))
-		if res, err := l.srv.Router.Handle(r.Context(), l.srv, dummy, "help.all", nil); err == nil {
-			if raw, err := json.Marshal(res); err == nil {
-				var parsed struct {
-					Methods []struct {
-						Name        string `json:"name"`
-						Description string `json:"description"`
-					} `json:"methods"`
-				}
-				if json.Unmarshal(raw, &parsed) == nil {
-					b.WriteString("## Methods\n\n")
-					for _, m := range parsed.Methods {
-						if m.Description != "" {
-							fmt.Fprintf(&b, "- `%s`: %s\n", m.Name, m.Description)
-						} else {
-							fmt.Fprintf(&b, "- `%s`\n", m.Name)
-						}
-					}
-				}
-			}
-		}
-	}
-	_, _ = w.Write([]byte(b.String()))
+	_, _ = w.Write([]byte(schema.RenderLLMSTxt()))
 }
 
 func (l *Listener) handleLLMSHTML(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = fmt.Fprintf(w, "<!doctype html><html><head><title>Portal API</title></head><body><h1>Portal API (revision %d)</h1><p>See <a href=%q>/llms.txt</a> and <a href=%q>/api/help</a>.</p></body></html>\n",
-		brand.APIRevision, protocol.LLMSTxtPath, protocol.HelpPath)
+	_, _ = w.Write([]byte(schema.RenderLLMSHTML()))
 }
 
 func principalFromRequest(r *http.Request, cfg server.Config) protocol.Principal {

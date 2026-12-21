@@ -1,0 +1,67 @@
+{
+  "name": "input",
+  "description": "Send text, pastes, and key presses to the terminal in one write, so no other input can land between them. A paste followed by the enter key submits the text whether or not the program has turned on bracketed paste. If any part is of a kind this server does not know, the call fails and nothing is sent.",
+  "invoke": {
+    "method": "com.superlogical.terminal.input"
+  },
+  "args_schema": {
+    "type": "object",
+    "properties": {
+      "parts": {
+        "type": [
+          "null",
+          "array"
+        ],
+        "items": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": [
+                "null",
+                "string"
+              ],
+              "description": "Text to send exactly as given, as write sends its data. It may contain escape sequences."
+            },
+            "paste": {
+              "type": [
+                "null",
+                "string"
+              ],
+              "description": "Text to send as a paste. If the program has turned on bracketed paste, the text is wrapped in paste markers. Otherwise each newline becomes a carriage return. Control characters that could act as commands are replaced with spaces."
+            },
+            "key": {
+              "type": [
+                "null",
+                "string"
+              ],
+              "description": "A key to press and release, such as enter or ctrl+c, written as in a key binding. It is encoded for the program's keyboard modes and does not trigger key bindings."
+            }
+          },
+          "additionalProperties": false
+        },
+        "description": "What to send, in order. Each part has exactly one of text, paste, or key. All parts are sent in one write, so no other input can land between them."
+      }
+    },
+    "required": [
+      "parts"
+    ],
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "bytes_written": {
+        "type": "integer",
+        "description": "The number of bytes queued once every part was encoded."
+      }
+    },
+    "required": [
+      "bytes_written"
+    ],
+    "additionalProperties": false
+  },
+  "validation_notes": [
+    "Call it as `com.superlogical.terminal.input` with `session_id`, `block_id`, and this method's own arguments under `args`."
+  ],
+  "creator": "com.superlogical.terminal"
+}

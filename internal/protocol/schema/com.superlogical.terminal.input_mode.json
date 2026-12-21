@@ -1,0 +1,38 @@
+{
+  "name": "input_mode",
+  "description": "Get how the terminal handles typed input, such as whether it is echoed. On Windows the call fails with not_found.",
+  "invoke": {
+    "method": "com.superlogical.terminal.input_mode"
+  },
+  "args_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "echo": {
+        "type": "boolean",
+        "description": "True if typed characters appear on the screen. A program usually turns this off while it reads a password."
+      },
+      "canonical": {
+        "type": "boolean",
+        "description": "True if input reaches the program a line at a time, with backspace and similar keys handled before the program sees it."
+      },
+      "signals": {
+        "type": "boolean",
+        "description": "True if keys such as Ctrl+C and Ctrl+Z send signals to the foreground process instead of reaching it as input."
+      }
+    },
+    "required": [
+      "echo",
+      "canonical",
+      "signals"
+    ],
+    "additionalProperties": false
+  },
+  "validation_notes": [
+    "Call it as `com.superlogical.terminal.input_mode` with `session_id`, `block_id`, and this method's own arguments under `args`."
+  ],
+  "creator": "com.superlogical.terminal"
+}

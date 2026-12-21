@@ -1,0 +1,102 @@
+{
+  "name": "program_status",
+  "description": "List the status that programs in the terminal have reported. Programs report a status, such as working or blocked, with OSC 7501 escape sequences.",
+  "invoke": {
+    "method": "com.superlogical.terminal.program_status"
+  },
+  "args_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "records": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "description": "The record's ID. A slash separates a parent from a child, as in build/test. Left out for the root record, which holds the reports that give no ID."
+            },
+            "state": {
+              "type": "string",
+              "description": "What the program says it is doing: 'idle', 'working', 'done', 'blocked' (waiting for the user), or 'error'. Treat a value you don't know as 'idle'."
+            },
+            "kind": {
+              "type": "string",
+              "description": "What a blocked program is waiting for: 'permission', 'question', or 'auth' (a password or other credential). Left out if the program didn't say. Treat a value you don't know as if it were left out."
+            },
+            "progress": {
+              "type": [
+                "null",
+                "integer"
+              ],
+              "description": "How far along the program is, as a percentage from 0 to 100. Only working and blocked records have one, and only if the program reported it.",
+              "minimum": 0,
+              "maximum": 255
+            },
+            "app": {
+              "type": "string",
+              "description": "The program's name, such as cargo or terraform, exactly as it reported it."
+            },
+            "effective_app": {
+              "type": "string",
+              "description": "The name of the program the record belongs to: app if it is set, or else the app of the nearest parent record that has one. Left out if no record in the chain has an app."
+            },
+            "title": {
+              "type": "string",
+              "description": "A short label for the record, such as the name of a task. It comes from the program, so show it as plain text."
+            },
+            "msg": {
+              "type": "string",
+              "description": "One line of text describing the status. Show it as plain text. A client may shorten it but shouldn't try to interpret it."
+            },
+            "updated_at": {
+              "type": "string",
+              "description": "When the report arrived, by the server's clock, as an RFC 3339 timestamp.",
+              "format": "date-time"
+            },
+            "owner": {
+              "type": [
+                "null",
+                "object"
+              ],
+              "properties": {
+                "pid": {
+                  "type": "integer",
+                  "description": "The process ID."
+                },
+                "name": {
+                  "type": "string",
+                  "description": "The process's name, found the same way as name in the result of process. Compare it as well as pid, because the system reuses process IDs."
+                }
+              },
+              "description": "The terminal's foreground process when the report arrived. Left out if the server couldn't tell.",
+              "required": [
+                "pid",
+                "name"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "state",
+            "updated_at"
+          ],
+          "additionalProperties": false
+        },
+        "description": "Every record, sorted by id. The root record comes first, and each parent comes before its children. Empty if no program has reported a status."
+      }
+    },
+    "required": [
+      "records"
+    ],
+    "additionalProperties": false
+  },
+  "validation_notes": [
+    "Call it as `com.superlogical.terminal.program_status` with `session_id`, `block_id`, and this method's own arguments under `args`."
+  ],
+  "creator": "com.superlogical.terminal"
+}

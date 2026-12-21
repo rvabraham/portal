@@ -1,0 +1,28 @@
+{
+  "name": "reset",
+  "description": "Reset the terminal to its starting state and clear the screen and scrollback. The program keeps running, and the size and default colors stay the same.",
+  "invoke": {
+    "method": "com.superlogical.terminal.reset"
+  },
+  "args_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "actions": [
+    {
+      "name": "reset",
+      "title": "Reset Terminal",
+      "description": "Return the terminal to its starting state and clear the screen and scrollback.",
+      "category": "Pane",
+      "keywords": "terminal reset clear scrollback emulator can ris"
+    }
+  ],
+  "validation_notes": [
+    "Call it as `com.superlogical.terminal.reset` with `session_id`, `block_id`, and this method's own arguments under `args`."
+  ],
+  "creator": "com.superlogical.terminal"
+}
