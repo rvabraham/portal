@@ -1,0 +1,41 @@
+{
+  "profile": "portal",
+  "binary": "portal",
+  "open_binary": "portal-open",
+  "app_name": "Portal",
+  "bundle_id": "dev.portal.app",
+  "url_scheme": "portal",
+  "config_dir": "portal",
+  "state_dir": "portal",
+  "runtime_dir": "portal",
+  "terminfo_name": "xterm-portal",
+  "version": "0.1.0-preview.1",
+  "parity": {
+    "rex_version": "1.1.0-preview.1",
+    "term_program": "rex",
+    "term_program_version": "1.1.0-preview.1",
+    "xtversion": "rex 1.1.0-preview.1",
+    "api_revision": 57,
+    "api_min_revision": 0,
+    "subprotocol_control": "rex.control.v1",
+    "subprotocol_terminal": "rex.data.terminal.v1",
+    "subprotocol_bytes": "rex.data.bytes.v1",
+    "creator_terminal": "com.superlogical.terminal",
+    "flavor_terminal_shell": "com.superlogical.terminal.shell",
+    "lua_global": "rex",
+    "snapshot_magic": "GHOSTSNP",
+    "apc_frame": "rex1"
+  },
+  "env": {
+    "main": "REX",
+    "block": "REX_BLOCK",
+    "server": "REX_SERVER",
+    "bin_dir": "REX_BIN_DIR",
+    "client": "REX_CLIENT",
+    "term": "REX_TERM",
+    "autostart": "REX_AUTOSTART",
+    "runtime_dir": "REX_RUNTIME_DIR",
+    "session": "REX_SESSION",
+    "osc7577_token": "OSC7577_TOKEN"
+  }
+}

@@ -1,0 +1,184 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+
+	"github.com/spf13/cobra"
+
+	"github.com/rvabraham/portal/internal/brand"
+)
+
+func newEventsCmd(gf *GlobalFlags) *cobra.Command {
+	var scope string
+	cmd := &cobra.Command{
+		Use:   "events",
+		Short: "Stream server events as JSON lines",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			ctx := cmd.Context()
+			c, err := gf.dial(ctx)
+			if err != nil {
+				return err
+			}
+			defer c.Close()
+			if err := c.Call(ctx, "session.attach_all", map[string]any{"event_scope": scope}, &map[string]any{}); err != nil {
+				return err
+			}
+			for {
+				select {
+				case <-ctx.Done():
+					return nil
+				case ev, ok := <-c.Events():
+					if !ok {
+						return nil
+					}
+					b, err := json.Marshal(ev)
+					if err == nil {
+						fmt.Fprintln(cmd.OutOrStdout(), string(b))
+					}
+				}
+			}
+		},
+	}
+	cmd.Flags().StringVar(&scope, "scope", "all", "event scope (session or all)")
+	return cmd
+}
+
+func newAPICmd(gf *GlobalFlags) *cobra.Command {
+	cmd := &cobra.Command{Use: "api", Short: "Inspect and call the server API"}
+	cmd.AddCommand(&cobra.Command{
+		Use:   "list",
+		Short: "List server API methods",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			ctx, cancel := context.WithTimeout(cmd.Context(), gf.Timeout)
+			defer cancel()
+			c, err := gf.dial(ctx)
+			if err != nil {
+				return err
+			}
+			defer c.Close()
+			var res struct {
+				Methods []struct {
+					Name        string `json:"name"`
+					Description string `json:"description"`
+				} `json:"methods"`
+			}
+			if err := c.Call(ctx, "help.all", nil, &res); err != nil {
+				return err
+			}
+			for _, m := range res.Methods {
+				if m.Description != "" {
+					fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\n", m.Name, m.Description)
+				} else {
+					fmt.Fprintln(cmd.OutOrStdout(), m.Name)
+				}
+			}
+			return nil
+		},
+	})
+	cmd.AddCommand(&cobra.Command{
+		Use:   "call METHOD [JSON]",
+		Short: "Call an API method directly",
+		Args:  cobra.RangeArgs(1, 2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			var payload json.RawMessage = json.RawMessage("{}")
+			if len(args) == 2 {
+				payload = json.RawMessage(args[1])
+			}
+			ctx, cancel := context.WithTimeout(cmd.Context(), gf.Timeout)
+			defer cancel()
+			c, err := gf.dial(ctx)
+			if err != nil {
+				return err
+			}
+			defer c.Close()
+			var res any
+			if err := c.Call(ctx, args[0], payload, &res); err != nil {
+				return err
+			}
+			return printJSON(res)
+		},
+	})
+	return cmd
+}
+
+func newWhoamiCmd(gf *GlobalFlags) *cobra.Command {
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "whoami",
+		Short: "Show your identity and server info",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			ctx, cancel := context.WithTimeout(cmd.Context(), gf.Timeout)
+			defer cancel()
+			c, err := gf.dial(ctx)
+			if err != nil {
+				return err
+			}
+			defer c.Close()
+			var res map[string]any
+			if err := c.Call(ctx, "server.whoami", nil, &res); err != nil {
+				return err
+			}
+			if asJSON {
+				return printJSON(res)
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "client_id: %v\nhost_id: %v\n", res["client_id"], res["host_id"])
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "output as JSON")
+	return cmd
+}
+
+func newVersionCmd(gf *GlobalFlags) *cobra.Command {
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "version",
+		Short: "Print version information",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			info := map[string]any{
+				"portal_version":   brand.PortalVersion,
+				"parity_target":    brand.RexVersion,
+				"api_revision":     brand.APIRevision,
+				"api_min_revision": brand.APIMinRevision,
+				"platform":         brand.Platform,
+			}
+			if brand.Commit != "" {
+				info["commit"] = brand.Commit
+			}
+			if asJSON {
+				return printJSON(info)
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "portal %s (parity %s, api rev %d, %s)\n",
+				brand.PortalVersion, brand.RexVersion, brand.APIRevision, brand.Platform)
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "output as JSON")
+	return cmd
+}
+
+func newCompletionCmd(root *cobra.Command) *cobra.Command {
+	return &cobra.Command{
+		Use:       "completion [bash|zsh|fish|powershell]",
+		Short:     "Generate shell completion",
+		ValidArgs: []string{"bash", "zsh", "fish", "powershell"},
+		Args:      cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			switch args[0] {
+			case "bash":
+				return root.GenBashCompletion(os.Stdout)
+			case "zsh":
+				return root.GenZshCompletion(os.Stdout)
+			case "fish":
+				return root.GenFishCompletion(os.Stdout, true)
+			case "powershell":
+				return root.GenPowerShellCompletionWithDesc(os.Stdout)
+			default:
+				return fmt.Errorf("unsupported shell %q", args[0])
+			}
+		},
+	}
+}
