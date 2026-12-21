@@ -16,6 +16,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/rvabraham/portal/internal/auth"
 	"github.com/rvabraham/portal/internal/brand"
 	"github.com/rvabraham/portal/internal/protocol"
 	"github.com/rvabraham/portal/internal/protocol/schema"
@@ -23,6 +24,12 @@ import (
 )
 
 type ctxKeyPeerUID struct{}
+type ctxKeyPrincipal struct{}
+
+// WithPrincipal attaches an authenticated Principal to a request context.
+func WithPrincipal(ctx context.Context, p protocol.Principal) context.Context {
+	return context.WithValue(ctx, ctxKeyPrincipal{}, p)
+}
 
 // Listener wraps an HTTP/WS server bound to a Unix socket or TCP address.
 type Listener struct {
@@ -32,6 +39,20 @@ type Listener struct {
 	ln         net.Listener
 	socketPath string
 	endpoint   string
+	isNetwork  bool
+	policy     *auth.Enforcer
+}
+
+// SetPolicy installs a device policy enforcer on the listener.
+func (l *Listener) SetPolicy(e *auth.Enforcer) {
+	l.policy = e
+}
+
+// NewListener wraps an existing net.Listener (e.g. a custom relay or tunnel listener).
+func NewListener(ln net.Listener, endpoint string, isNetwork bool, srv *server.Server, hub *server.DataHub) *Listener {
+	l := newListener(ln, "", endpoint, srv, hub)
+	l.isNetwork = isNetwork
+	return l
 }
 
 // ListenUnix binds a Unix domain socket at path (mode 0600, parent dir 0700).
@@ -68,7 +89,9 @@ func ListenTCP(addr string, srv *server.Server, hub *server.DataHub) (*Listener,
 	if err != nil {
 		return nil, err
 	}
-	return newListener(ln, "", "http://"+ln.Addr().String(), srv, hub), nil
+	l := newListener(ln, "", "http://"+ln.Addr().String(), srv, hub)
+	l.isNetwork = true
+	return l, nil
 }
 
 func newListener(ln net.Listener, sockPath, endpoint string, srv *server.Server, hub *server.DataHub) *Listener {
@@ -134,6 +157,14 @@ func (l *Listener) Close() error {
 }
 
 func (l *Listener) handleControl(w http.ResponseWriter, r *http.Request) {
+	principal := principalFromRequest(r, l.srv.Config())
+	if l.policy != nil {
+		isNet := l.isNetwork || auth.IsNetworkPrincipal(principal)
+		if dec := l.policy.AllowConnection(principal, isNet); !dec.Allowed {
+			http.Error(w, dec.Reason, http.StatusForbidden)
+			return
+		}
+	}
 	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		Subprotocols:       []string{brand.SubprotocolControl},
 		InsecureSkipVerify: true,
@@ -150,14 +181,27 @@ func (l *Listener) handleControl(w http.ResponseWriter, r *http.Request) {
 	}
 	ws.SetReadLimit(protocol.MaxMessageBytes)
 
-	principal := principalFromRequest(r, l.srv.Config())
 	conn := server.NewConn(l.srv, ws, principal)
 	_ = conn.Serve(r.Context())
 }
 
 func (l *Listener) handleData(w http.ResponseWriter, r *http.Request) {
+	if l.policy != nil {
+		principal := principalFromRequest(r, l.srv.Config())
+		isNet := l.isNetwork || auth.IsNetworkPrincipal(principal)
+		if dec := l.policy.AllowConnection(principal, isNet); !dec.Allowed {
+			http.Error(w, dec.Reason, http.StatusForbidden)
+			return
+		}
+	}
 	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-		Subprotocols:       []string{brand.SubprotocolTerminal, brand.SubprotocolBytes},
+		Subprotocols: []string{
+			brand.SubprotocolTerminal,
+			brand.SubprotocolBytes,
+			brand.SubprotocolAudioPCM16k,
+			brand.SubprotocolAudioPCM24k,
+			brand.SubprotocolAudioPCM48kStereo,
+		},
 		InsecureSkipVerify: true,
 	})
 	if err != nil {
@@ -198,8 +242,21 @@ func (l *Listener) handleLLMSHTML(w http.ResponseWriter, r *http.Request) {
 }
 
 func principalFromRequest(r *http.Request, cfg server.Config) protocol.Principal {
+	if pr, ok := r.Context().Value(ctxKeyPrincipal{}).(protocol.Principal); ok {
+		return pr
+	}
 	p := protocol.Principal{
 		Transport: cfg.Transport,
+	}
+	if r.TLS != nil && len(r.TLS.VerifiedChains) > 0 && len(r.TLS.VerifiedChains[0]) > 0 {
+		cert := r.TLS.VerifiedChains[0][0]
+		p.Kind = "tls_cert"
+		p.Transport = "tls"
+		p.Display = cert.Subject.CommonName
+		if r.RemoteAddr != "" {
+			p.RemoteAddr = r.RemoteAddr
+		}
+		return p
 	}
 	if uid, ok := r.Context().Value(ctxKeyPeerUID{}).(int); ok {
 		uidVal := uid
@@ -213,6 +270,9 @@ func principalFromRequest(r *http.Request, cfg server.Config) protocol.Principal
 	} else {
 		p.Kind = "anonymous"
 		p.Display = "anonymous"
+		if r.TLS != nil && p.Transport == "" {
+			p.Transport = "tls"
+		}
 		if r.RemoteAddr != "" {
 			p.RemoteAddr = r.RemoteAddr
 		}

@@ -45,6 +45,7 @@ func addM2Commands(root *cobra.Command, gf *GlobalFlags) {
 		newSkillCmd(gf),
 		newMicrophoneCmd(gf),
 		newSpeakerCmd(gf),
+		newSSHBridgeCmd(),
 	)
 	// Attach extra subcommands to existing groups.
 	for _, c := range root.Commands() {
@@ -128,15 +129,54 @@ func addM2Commands(root *cobra.Command, gf *GlobalFlags) {
 				},
 			)
 		case "block":
-			c.AddCommand(
-				&cobra.Command{
-					Use:   "new FLAVOR",
-					Short: "Create a new block",
-					Args:  cobra.ExactArgs(1),
-					RunE: func(cmd *cobra.Command, args []string) error {
-						return callSimple(cmd, gf, "session.new_block", map[string]any{"flavor": args[0]})
-					},
+			var blockNewSess string
+			var blockNewLabel string
+			var blockNewJSON bool
+			blockNewCmd := &cobra.Command{
+				Use:   "new FLAVOR [OPTIONS_JSON]",
+				Short: "Create a new block",
+				Args:  cobra.RangeArgs(1, 2),
+				RunE: func(cmd *cobra.Command, args []string) error {
+					ctx, cancel := context.WithTimeout(cmd.Context(), gf.Timeout)
+					defer cancel()
+					c, err := gf.dial(ctx)
+					if err != nil {
+						return err
+					}
+					defer c.Close()
+					sid, err := resolveSessionID(ctx, c, blockNewSess)
+					if err != nil {
+						return err
+					}
+					if err := c.Call(ctx, "session.attach", map[string]any{"session_id": sid}, &map[string]any{}); err != nil {
+						return err
+					}
+					payload := map[string]any{
+						"session_id": sid,
+						"flavor":     args[0],
+					}
+					if blockNewLabel != "" {
+						payload["label"] = blockNewLabel
+					}
+					if len(args) == 2 {
+						payload["options"] = json.RawMessage(args[1])
+					}
+					var out map[string]any
+					if err := c.Call(ctx, "session.new_block", payload, &out); err != nil {
+						return err
+					}
+					if blockNewJSON {
+						return printJSON(out)
+					}
+					fmt.Fprintln(cmd.OutOrStdout(), out["block_id"])
+					return nil
 				},
+			}
+			blockNewCmd.Flags().StringVarP(&blockNewSess, "session", "s", "", "session ID or label")
+			blockNewCmd.Flags().StringVar(&blockNewLabel, "label", "", "block label")
+			blockNewCmd.Flags().BoolVar(&blockNewJSON, "json", false, "output JSON")
+			c.AddCommand(
+				blockNewCmd,
 				&cobra.Command{
 					Use:   "inspect BLOCK",
 					Short: "Inspect a block",
@@ -583,18 +623,7 @@ func dialBytesWS(ctx context.Context, endpoint, ticketStr string) (*websocket.Co
 }
 
 func newForwardCmd(gf *GlobalFlags) *cobra.Command {
-	cmd := &cobra.Command{Use: "forward", Short: "Forward TCP ports and Unix sockets"}
-	for _, sub := range []string{"new", "open", "share", "ssh-agent", "ls", "close"} {
-		s := sub
-		cmd.AddCommand(&cobra.Command{
-			Use:   s,
-			Short: "Port forwarding (" + s + ") — full relay lands in M4",
-			RunE: func(cmd *cobra.Command, _ []string) error {
-				return fmt.Errorf("forward %s requires M4 tunnel relay support", s)
-			},
-		})
-	}
-	return cmd
+	return newM4ForwardCmd(gf)
 }
 
 func newActionsCmd(gf *GlobalFlags) *cobra.Command {
@@ -638,13 +667,7 @@ func newKeymapCmd(gf *GlobalFlags) *cobra.Command {
 }
 
 func newLoginServerCmd(gf *GlobalFlags) *cobra.Command {
-	return &cobra.Command{
-		Use:   "login-server",
-		Short: "Run the multi-user login server (M4)",
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			return fmt.Errorf("login-server lands in M4")
-		},
-	}
+	return newM4LoginServerCmd(gf)
 }
 
 func newHostsCmd(gf *GlobalFlags) *cobra.Command {
@@ -828,23 +851,11 @@ func newSkillCmd(gf *GlobalFlags) *cobra.Command {
 }
 
 func newMicrophoneCmd(gf *GlobalFlags) *cobra.Command {
-	return &cobra.Command{
-		Use:   "microphone",
-		Short: "Stream microphone input (M4)",
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			return fmt.Errorf("audio streaming lands in M4")
-		},
-	}
+	return newM4MicrophoneCmd(gf)
 }
 
 func newSpeakerCmd(gf *GlobalFlags) *cobra.Command {
-	return &cobra.Command{
-		Use:   "speaker",
-		Short: "Stream speaker output (M4)",
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			return fmt.Errorf("audio streaming lands in M4")
-		},
-	}
+	return newM4SpeakerCmd(gf)
 }
 
 func newServerStartCmd(gf *GlobalFlags) *cobra.Command {
@@ -859,13 +870,7 @@ func newServerStartCmd(gf *GlobalFlags) *cobra.Command {
 }
 
 func newServerDevicePolicyCmd(gf *GlobalFlags) *cobra.Command {
-	return &cobra.Command{
-		Use:   "device-policy",
-		Short: "Show device policy settings",
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			return printJSON(map[string]any{"enabled": false})
-		},
-	}
+	return newM4ServerDevicePolicyCmd(gf)
 }
 
 func newServerLogsCmd(gf *GlobalFlags) *cobra.Command {
@@ -885,18 +890,7 @@ func newServerLogsCmd(gf *GlobalFlags) *cobra.Command {
 }
 
 func newServerTailscaleCmd(gf *GlobalFlags) *cobra.Command {
-	cmd := &cobra.Command{Use: "tailscale", Short: "Manage Tailscale integration (M4)"}
-	for _, sub := range []string{"on", "off", "logout", "login", "rename", "pair"} {
-		s := sub
-		cmd.AddCommand(&cobra.Command{
-			Use:   s,
-			Short: "Tailscale " + s,
-			RunE: func(cmd *cobra.Command, _ []string) error {
-				return fmt.Errorf("server tailscale %s lands in M4", s)
-			},
-		})
-	}
-	return cmd
+	return newM4ServerTailscaleCmd(gf)
 }
 
 func newServerInstallCmd(gf *GlobalFlags) *cobra.Command {

@@ -22,6 +22,7 @@ import (
 // GlobalFlags are shared across all CLI subcommands.
 type GlobalFlags struct {
 	Server    string
+	Host      string
 	Client    string
 	Autostart bool
 	Timeout   time.Duration
@@ -45,6 +46,7 @@ func NewRootCommand() *cobra.Command {
 	}
 	pf := root.PersistentFlags()
 	pf.StringVarP(&gf.Server, "server", "S", "", "connect to SERVER address or socket path")
+	pf.StringVarP(&gf.Host, "host", "H", "", "connect to HOST (alias from hosts.json or ssh:// URL)")
 	pf.StringVarP(&gf.Client, "client", "C", "", "act on client CLIENT, given as a label or ID")
 	pf.BoolVar(&gf.Autostart, "autostart", gf.Autostart, "start a missing local server")
 	pf.DurationVar(&gf.Timeout, "timeout", gf.Timeout, "limit each connection and nonstreaming request to DURATION")
@@ -80,8 +82,11 @@ func NewRootCommand() *cobra.Command {
 }
 
 func (g *GlobalFlags) endpoint() string {
+	if g.Host != "" {
+		return transport.ResolveHostAlias(g.Host, "")
+	}
 	if g.Server != "" {
-		return g.Server
+		return transport.ResolveHostAlias(g.Server, "")
 	}
 	if v := strings.TrimSpace(os.Getenv(brand.EnvServer)); v != "" {
 		return v
@@ -110,7 +115,7 @@ func (g *GlobalFlags) dial(ctx context.Context, features ...string) (*client.Cli
 		return c, nil
 	}
 	// Only autostart for the default local Unix socket when enabled.
-	if !g.Autostart || g.Server != "" {
+	if !g.Autostart || g.Server != "" || g.Host != "" {
 		return nil, err
 	}
 	scheme, sockPath := transport.ParseEndpoint(ep)

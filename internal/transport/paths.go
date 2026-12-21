@@ -68,5 +68,14 @@ func ParseEndpoint(ep string) (scheme, addr string) {
 	if strings.HasPrefix(ep, "http://") || strings.HasPrefix(ep, "https://") {
 		return "http", ep
 	}
+	if strings.HasPrefix(ep, "ssh://") {
+		return "ssh", ep
+	}
+	if strings.HasPrefix(ep, "tailnet://") {
+		return "tailnet", ep
+	}
+	if strings.HasPrefix(ep, "pair://") || strings.HasPrefix(ep, "portal://pair") || strings.HasPrefix(ep, "paired-server://") {
+		return "pair", ep
+	}
 	return "tcp", ep
 }

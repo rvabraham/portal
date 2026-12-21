@@ -9,18 +9,24 @@ import (
 
 	"github.com/rvabraham/portal/internal/blockplugin"
 	"github.com/rvabraham/portal/internal/brand"
+	"github.com/rvabraham/portal/internal/clipboard"
 	"github.com/rvabraham/portal/internal/ids"
 	"github.com/rvabraham/portal/internal/lua"
+	"github.com/rvabraham/portal/internal/pairing"
 	"github.com/rvabraham/portal/internal/protocol"
 	"github.com/rvabraham/portal/internal/protocol/schema"
 	"github.com/rvabraham/portal/internal/server"
+	"github.com/rvabraham/portal/internal/tailscale"
 )
 
 // Router implements server.Router.
 type Router struct {
-	hub     *server.DataHub
-	cfgMgr  *lua.ConfigManager
-	plugMgr *blockplugin.Manager
+	hub          *server.DataHub
+	cfgMgr       *lua.ConfigManager
+	plugMgr      *blockplugin.Manager
+	pairingMgr   *pairing.Manager
+	tailscaleMgr *tailscale.Manager
+	clipboard    *clipboard.Store
 }
 
 // NewRouter creates a control API router backed by hub.
@@ -130,6 +136,9 @@ func (r *Router) Handle(ctx context.Context, srv *server.Server, conn *server.Co
 		return r.schemaHelpAll(), nil
 	}
 
+	if res, handled, err := r.handleM4(ctx, srv, conn, method, payload); handled {
+		return res, err
+	}
 	if res, handled, err := r.handleM3(ctx, srv, conn, method, payload); handled {
 		return res, err
 	}
@@ -547,7 +556,15 @@ func (r *Router) sessionNewBlock(srv *server.Server, conn *server.Conn, payload 
 	if err != nil {
 		return nil, err
 	}
-	b, err := srv.CreateBlock(sess, req.Flavor, req.Options, req.Label)
+	flavor := req.Flavor
+	if _, ok := srv.Registry().CreatorForFlavor(flavor); !ok {
+		if cr, cok := srv.Registry().Creator(flavor); cok {
+			if fls := cr.Flavors(); len(fls) > 0 {
+				flavor = fls[0].Flavor
+			}
+		}
+	}
+	b, err := srv.CreateBlock(sess, flavor, req.Options, req.Label)
 	if err != nil {
 		return nil, err
 	}

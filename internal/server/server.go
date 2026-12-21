@@ -36,6 +36,13 @@ type Config struct {
 	StatusConfigProvider func() StatusConfig
 	// StatusPluginsProvider supplies live plugin status rows and generation for server.status.
 	StatusPluginsProvider func() ([]StatusPlugin, int)
+	// StatusPairingProvider supplies live pairing status for server.status.
+	StatusPairingProvider func() any
+	// StatusTailscaleProvider supplies live tailscale status for server.status.
+	StatusTailscaleProvider func() any
+	// MethodPolicy enforces device policy on control API method dispatch.
+	// Return (false, reason) to refuse with HTTP 403.
+	MethodPolicy func(principal protocol.Principal, method string) (bool, string)
 
 	MaxSessions       int
 	MaxWindowsPerSess int
@@ -161,6 +168,7 @@ func (s *Server) Stop() {
 			s.baseCancel()
 		}
 		close(s.stopped)
+		var toClose []BlockImpl
 		s.mu.Lock()
 		for _, e := range s.undo {
 			if e.timer != nil {
@@ -168,7 +176,7 @@ func (s *Server) Stop() {
 			}
 			for _, b := range e.blocks {
 				if b.Impl != nil {
-					_ = b.Impl.Close("request")
+					toClose = append(toClose, b.Impl)
 				}
 			}
 		}
@@ -178,10 +186,15 @@ func (s *Server) Stop() {
 				b.Closing = true
 			}
 			for _, b := range sess.Blocks {
-				_ = b.Impl.Close("request")
+				if b.Impl != nil {
+					toClose = append(toClose, b.Impl)
+				}
 			}
 		}
 		s.mu.Unlock()
+		for _, impl := range toClose {
+			_ = impl.Close("request")
+		}
 	})
 }
 

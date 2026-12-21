@@ -54,6 +54,10 @@ func errConflict(msg string) error {
 	return &APIError{Status: http.StatusConflict, Code: "conflict", Message: msg}
 }
 
+func errRefused(msg string) error {
+	return &APIError{Status: http.StatusForbidden, Code: "refused", Message: msg}
+}
+
 func errInternal(err error) error {
 	return &APIError{Status: http.StatusInternalServerError, Code: "internal", Message: err.Error()}
 }

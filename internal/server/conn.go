@@ -415,6 +415,12 @@ func isOrderedMethod(method string) bool {
 func (c *Conn) handleRequest(ctx context.Context, id, method string, payload []byte) {
 	seq := c.CurrentSeq()
 	run := func() {
+		if pol := c.srv.Config().MethodPolicy; pol != nil {
+			if ok, reason := pol(c.principal, method); !ok {
+				c.sendResponse(id, seq, nil, asResponseError(errRefused(reason)))
+				return
+			}
+		}
 		result, err := c.srv.Router.Handle(ctx, c.srv, c, method, payload)
 		if err != nil {
 			rerr := asResponseError(err)

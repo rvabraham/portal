@@ -38,6 +38,8 @@ type StatusSnapshot struct {
 	Listeners         []StatusListener `json:"listeners,omitempty"`
 	Plugins           []StatusPlugin   `json:"plugins,omitempty"`
 	PluginsGeneration int              `json:"plugins_generation,omitempty"`
+	Pairing           any              `json:"pairing,omitempty"`
+	Tailscale         any              `json:"tailscale,omitempty"`
 }
 
 type StatusConfig struct {
@@ -83,6 +85,8 @@ func (s *Server) Status() StatusSnapshot {
 	sessCount := len(s.sessions)
 	cfgFn := s.cfg.StatusConfigProvider
 	plugFn := s.cfg.StatusPluginsProvider
+	pairFn := s.cfg.StatusPairingProvider
+	tsFn := s.cfg.StatusTailscaleProvider
 	s.mu.RUnlock()
 	cfgStatus := StatusConfig{Generation: 1, Hash: ""}
 	if cfgFn != nil {
@@ -105,6 +109,12 @@ func (s *Server) Status() StatusSnapshot {
 			snap.Plugins = plugs
 		}
 		snap.PluginsGeneration = gen
+	}
+	if pairFn != nil {
+		snap.Pairing = pairFn()
+	}
+	if tsFn != nil {
+		snap.Tailscale = tsFn()
 	}
 	if s.cfg.Endpoint != "" {
 		snap.Listeners = []StatusListener{{
@@ -167,6 +177,21 @@ func (s *Server) SetStatusProviders(cfgFn func() StatusConfig, plugFn func() ([]
 	defer s.mu.Unlock()
 	s.cfg.StatusConfigProvider = cfgFn
 	s.cfg.StatusPluginsProvider = plugFn
+}
+
+// SetNetworkStatusProviders installs live pairing and tailscale status callbacks.
+func (s *Server) SetNetworkStatusProviders(pairFn func() any, tsFn func() any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cfg.StatusPairingProvider = pairFn
+	s.cfg.StatusTailscaleProvider = tsFn
+}
+
+// SetMethodPolicy installs a control API method policy evaluator.
+func (s *Server) SetMethodPolicy(fn func(protocol.Principal, string) (bool, string)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cfg.MethodPolicy = fn
 }
 
 // Attach connects c to sess for event delivery and ownership.
@@ -460,6 +485,7 @@ func ErrNotFound(msg string) error       { return errNotFound(msg) }
 func ErrSessionNotFound(id string) error { return errSessionNotFound(id) }
 func ErrBlockNotFound(id string) error   { return errBlockNotFound(id) }
 func ErrConflict(msg string) error       { return errConflict(msg) }
+func ErrRefused(msg string) error        { return errRefused(msg) }
 func ErrInternal(err error) error        { return errInternal(err) }
 
 // RemoveFailedSession removes a session whose initial windows failed during
