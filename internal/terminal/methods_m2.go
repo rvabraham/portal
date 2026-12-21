@@ -126,21 +126,40 @@ func (c *Creator) trustEngine() *restore.Engine {
 func (b *Block) methodModes(_ json.RawMessage) (any, error) {
 	b.mu.Lock()
 	bp := b.bracketedPasteLocked()
+	altScreen := false
+	if b.term != nil {
+		if f, err := b.term.Format("vt", false, false); err == nil {
+			s := string(f)
+			// Track last explicit alt-screen switch in VT state if present.
+			lastOn := max(strings.LastIndex(s, "\x1b[?1049h"), max(strings.LastIndex(s, "\x1b[?1047h"), strings.LastIndex(s, "\x1b[?47h")))
+			lastOff := max(strings.LastIndex(s, "\x1b[?1049l"), max(strings.LastIndex(s, "\x1b[?1047l"), strings.LastIndex(s, "\x1b[?47l")))
+			if lastOn >= 0 && lastOn > lastOff {
+				altScreen = true
+			}
+		}
+	}
 	b.mu.Unlock()
+	screen := "primary"
+	if altScreen {
+		screen = "alternate"
+	}
 	modes := []map[string]any{
 		{"name": "bracketed_paste", "number": 2004, "ansi": false, "set": bp, "default": false},
-		{"name": "synchronized_output", "number": 2026, "ansi": false, "set": false, "default": false},
-		{"name": "focus_event", "number": 1004, "ansi": false, "set": false, "default": false},
-		{"name": "alt_screen", "number": 1049, "ansi": false, "set": false, "default": false},
+		{"name": "alt_screen_save_cursor_clear_enter", "number": 1049, "ansi": false, "set": altScreen, "default": false},
 		{"name": "cursor_visible", "number": 25, "ansi": false, "set": true, "default": true},
 	}
-	return map[string]any{"modes": modes}, nil
+	return map[string]any{"screen": screen, "modes": modes}, nil
 }
 
 func (b *Block) methodPorts(_ json.RawMessage) (any, error) {
+	b.mu.Lock()
+	pid := b.childPid
+	b.mu.Unlock()
+	status, ports := scanListeningPortsForPID(pid)
 	return map[string]any{
-		"status": "complete",
-		"ports":  scanListeningPorts(),
+		"status":    status,
+		"ports":     ports,
+		"processes": []any{},
 	}, nil
 }
 
@@ -324,6 +343,18 @@ func (b *Block) methodListDir(args json.RawMessage) (any, error) {
 }
 
 func (b *Block) methodInputMode(_ json.RawMessage) (any, error) {
+	b.mu.Lock()
+	m := b.master
+	b.mu.Unlock()
+	if m != nil {
+		if echo, canonical, signals, ok := getPTYInputMode(int(m.Fd())); ok {
+			return map[string]any{
+				"echo":      echo,
+				"canonical": canonical,
+				"signals":   signals,
+			}, nil
+		}
+	}
 	return map[string]any{
 		"echo":      true,
 		"canonical": true,
@@ -579,8 +610,4 @@ func (d *termDownloadProvider) ServeBytes(ctx context.Context, stream server.Byt
 		}
 	}
 	return stream.WriteEOF()
-}
-
-func scanListeningPorts() []map[string]any {
-	return []map[string]any{}
 }

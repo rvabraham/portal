@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/rvabraham/portal/internal/ids"
@@ -492,62 +493,46 @@ func (r *Router) handleM2(ctx context.Context, srv *server.Server, conn *server.
 		}
 		return res, true, nil
 
-	case "client.keymap":
-		return map[string]any{
-			"generation":  0,
-			"bindings":    []any{},
-			"diagnostics": []any{},
-			"actions":     []any{},
-		}, true, nil
-
-	case "client.action":
+	case "client.perform":
 		var req struct {
-			Action string         `json:"action"`
-			Args   map[string]any `json:"args"`
-		}
-		_ = json.Unmarshal(payload, &req)
-		return map[string]any{"handled": false, "action": req.Action}, true, nil
-
-	case "client.key":
-		var req struct {
-			SessionID string `json:"session_id"`
-			BlockID   string `json:"block_id"`
-			Key       struct {
-				Key    string `json:"key"`
-				Mods   string `json:"mods"`
-				Text   string `json:"text"`
-				Action string `json:"action"`
-			} `json:"key"`
+			ClientID  string         `json:"client_id"`
+			Action    string         `json:"action"`
+			Args      map[string]any `json:"args"`
+			Origin    string         `json:"origin"`
+			SessionID string         `json:"session_id"`
 		}
 		if err := json.Unmarshal(payload, &req); err != nil {
 			return nil, true, server.ErrBadRequest("input: decoding: " + err.Error())
 		}
-		if req.Key.Action == "release" {
-			return map[string]any{"handled": false}, true, nil
+		res, err := srv.PerformClientAction(ctx, req.ClientID, req.Action, req.Args, req.Origin, req.SessionID)
+		if err != nil {
+			return nil, true, err
 		}
-		if req.SessionID != "" && req.BlockID != "" {
-			if sess, ok := srv.SessionByID(req.SessionID); ok {
-				var part map[string]any
-				if req.Key.Text != "" {
-					part = map[string]any{"text": req.Key.Text}
-				} else if req.Key.Key != "" {
-					k := req.Key.Key
-					if req.Key.Mods != "" {
-						k = req.Key.Mods + "+" + k
-					}
-					part = map[string]any{"key": k}
-				}
-				if part != nil {
-					args, _ := json.Marshal(map[string]any{"parts": []map[string]any{part}})
-					if _, err := srv.CallBlockMethod(server.WithCallInfo(ctx, r.callInfoFor(srv, conn, sess, req.BlockID)), sess, req.BlockID, "input", args); err == nil {
-						return map[string]any{"handled": true}, true, nil
-					}
-				}
-			}
+		out := map[string]any{"performed_by": req.ClientID}
+		if res != nil {
+			out["result"] = res
 		}
-		return map[string]any{"handled": false}, true, nil
+		return out, true, nil
 
-	case "client.perform", "client.reply", "client.set_script":
+	case "client.reply":
+		var req struct {
+			CallID string `json:"call_id"`
+			Result any    `json:"result"`
+			Error  *struct {
+				Code    string `json:"code"`
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal(payload, &req); err != nil {
+			return nil, true, server.ErrBadRequest("input: decoding: " + err.Error())
+		}
+		errCode, errMsg := "", ""
+		if req.Error != nil {
+			errCode, errMsg = req.Error.Code, req.Error.Message
+		}
+		if err := srv.ResolveClientReply(req.CallID, req.Result, errCode, errMsg); err != nil {
+			return nil, true, err
+		}
 		return map[string]any{}, true, nil
 
 	// ---- hosts.* ----
@@ -625,24 +610,30 @@ func (r *Router) handleM2(ctx context.Context, srv *server.Server, conn *server.
 		}
 		return map[string]any{"completions": completions}, true, nil
 
-	// ---- server.* (M2 / config / pairing / tailscale / apple) ----
-	case "server.config_reload":
-		return map[string]any{"reloaded": true, "diagnostics": []any{}}, true, nil
-
-	case "server.plugin_restart":
-		return map[string]any{"restarted": true}, true, nil
-
+	// ---- server.apple.* ----
 	case "server.apple.privacy_status":
-		return map[string]any{"supported": false}, true, nil
+		return map[string]any{"services": []any{}}, true, nil
 
 	case "server.apple.grant_file_access":
-		return nil, true, server.ErrBadRequest("not supported on this platform")
-
-	case "server.pairing.open", "server.pairing.confirm", "server.pairing.reject", "server.pairing.close", "server.pairing.remove":
-		return map[string]any{"state": "disabled"}, true, nil
-
-	case "server.tailscale.enable", "server.tailscale.disable", "server.tailscale.login", "server.tailscale.logout", "server.tailscale.rename":
-		return map[string]any{"enabled": false, "state": "stopped"}, true, nil
+		var req struct {
+			Files []struct {
+				Path  string `json:"path"`
+				Token string `json:"token"`
+			} `json:"files"`
+		}
+		if err := json.Unmarshal(payload, &req); err != nil {
+			return nil, true, server.ErrBadRequest("input: decoding: " + err.Error())
+		}
+		results := make([]map[string]any, 0, len(req.Files))
+		for _, f := range req.Files {
+			access := "denied"
+			if fh, oerr := os.Open(f.Path); oerr == nil {
+				_ = fh.Close()
+				access = "readable"
+			}
+			results = append(results, map[string]any{"path": f.Path, "access": access})
+		}
+		return map[string]any{"files": results}, true, nil
 	}
 	return nil, false, nil
 }

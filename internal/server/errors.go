@@ -61,3 +61,7 @@ func errRefused(msg string) error {
 func errInternal(err error) error {
 	return &APIError{Status: http.StatusInternalServerError, Code: "internal", Message: err.Error()}
 }
+
+func ErrTimeout(msg string) error {
+	return &APIError{Status: http.StatusGatewayTimeout, Code: "timeout", Message: msg}
+}

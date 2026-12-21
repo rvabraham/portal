@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -405,9 +404,31 @@ func newM4ServerTailscaleCmd(gf *GlobalFlags) *cobra.Command {
 		},
 		&cobra.Command{
 			Use:   "pair",
-			Short: "Show tailnet pairing address",
+			Short: "Show tailnet pairing address and status",
 			RunE: func(cmd *cobra.Command, _ []string) error {
-				return callSimple(cmd, gf, "server.status", nil)
+				ctx, cancel := context.WithTimeout(cmd.Context(), gf.Timeout)
+				defer cancel()
+				c, err := gf.dial(ctx)
+				if err != nil {
+					return err
+				}
+				defer c.Close()
+				var st map[string]any
+				if err := c.Call(ctx, "server.status", nil, &st); err != nil {
+					return err
+				}
+				out := map[string]any{"status": st}
+				if ts, ok := st["tailscale"].(map[string]any); ok {
+					if dns, ok := ts["dns_name"].(string); ok && dns != "" {
+						out["address"] = "tailnet://" + dns
+					}
+					if h, ok := ts["https"].(map[string]any); ok {
+						if u, ok := h["url"].(string); ok && u != "" {
+							out["url"] = u
+						}
+					}
+				}
+				return printJSON(out)
 			},
 		},
 	)
@@ -633,6 +654,9 @@ func newM4SpeakerCmd(gf *GlobalFlags) *cobra.Command {
 
 func newM4LoginServerCmd(gf *GlobalFlags) *cobra.Command {
 	var accountsPath string
+	var socketPath string
+	var pamService string
+	var checkOnly bool
 	cmd := &cobra.Command{
 		Use:   "login-server",
 		Short: "Run the multi-user login server",
@@ -647,14 +671,29 @@ func newM4LoginServerCmd(gf *GlobalFlags) *cobra.Command {
 			} else {
 				af = &loginserver.AccountsFile{}
 			}
-			ls := loginserver.New(nil, af, &loginserver.MemoryRecorder{})
-			_ = ls
-			b, _ := json.Marshal(map[string]any{"status": "ready", "rules": len(af.Rules)})
-			fmt.Fprintln(cmd.OutOrStdout(), string(b))
-			return nil
+			pamAuth := loginserver.NewPAMAuthenticator(pamService)
+			if checkOnly {
+				return printJSON(map[string]any{
+					"status":      "ready",
+					"rules":       len(af.Rules),
+					"pam":         loginserver.PAMSupported(),
+					"pam_service": pamAuth.Service,
+					"socket":      socketPath,
+				})
+			}
+			if socketPath == "" {
+				socketPath = filepath.Join(transport.StateDir(), "login-server.sock")
+			}
+			ls := loginserver.New(pamAuth, af, &loginserver.MemoryRecorder{})
+			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
+			defer stop()
+			return ls.ServeUnix(ctx, socketPath)
 		},
 	}
 	cmd.Flags().StringVar(&accountsPath, "accounts", "", "path to accounts JSON mapping file")
+	cmd.Flags().StringVar(&socketPath, "listen", "", "Unix socket path for login server")
+	cmd.Flags().StringVar(&pamService, "pam-service", loginserver.DefaultPAMService, "PAM service name")
+	cmd.Flags().BoolVar(&checkOnly, "check", false, "validate configuration and print status JSON")
 	return cmd
 }
 
