@@ -71,8 +71,8 @@ final class GhosttyRenderTests: XCTestCase {
             term.write("  日本語テキスト · 한국어 · Ελληνικά · → ⇒ ≠ λ\r\n")
             term.write("  🚀 Portal  ⚡ Metal  🦀 Rust  🐹 Go  🎯 120Hz\r\n\r\n")
             term.write("  \u{1B}[38;2;108;227;160m╭────────────────────────────────────────────────────────╮\u{1B}[0m\r\n")
-            // 56 inner columns: 2 + 14 + 2 + 16 + 2 + 1 + 1 + 13 + 5 = 56
-            term.write("  \u{1B}[38;2;108;227;160m│\u{1B}[0m  ~/repos/portal  \u{1B}[38;2;102;179;255m(m6-macos-parity)\u{1B}[0m  > \u{1B}[1;37mportal attach\u{1B}[0m     \u{1B}[38;2;108;227;160m│\u{1B}[0m\r\n")
+            // 56 inner columns: 2 + 14 + 2 + 17 + 4 + 13 + 4 = 56
+            term.write("  \u{1B}[38;2;108;227;160m│\u{1B}[0m  ~/repos/portal  \u{1B}[38;2;102;179;255m(m6-macos-parity)\u{1B}[0m  > \u{1B}[1;37mportal attach\u{1B}[0m    \u{1B}[38;2;108;227;160m│\u{1B}[0m\r\n")
             term.write("  \u{1B}[38;2;108;227;160m╰────────────────────────────────────────────────────────╯\u{1B}[0m\r\n\r\n")
             term.write("  \u{1B}[38;2;156;168;190mCursor trail effect (comet shader) ↓\u{1B}[0m\r\n")
             term.write("  ❯ echo \"hello from Portal Metal\"")

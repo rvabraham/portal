@@ -259,7 +259,7 @@ public final class TextShaper {
         let range = CFRange(location: 0, length: CFStringGetLength(cfStr))
         var resolvedFont = CTFontCreateForString(baseFont, cfStr, range)
         let resolvedName = CTFontCopyPostScriptName(resolvedFont) as String
-        let isColor = resolvedName.contains("Emoji") || isEmojiCandidate(text)
+        let isColor = resolvedName.contains("Emoji") || text.unicodeScalars.contains { $0.value == 0xFE0F }
 
         // If the chosen fallback font is drastically larger, keep it within cell bounds.
         if !isColor && CTFontGetSize(resolvedFont) != CTFontGetSize(baseFont) {

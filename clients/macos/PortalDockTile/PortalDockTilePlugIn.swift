@@ -2,14 +2,15 @@ import AppKit
 import Foundation
 
 /// Dock tile plug-in displaying Portal's live attention badge count and status dot.
-public final class PortalDockTilePlugIn: NSObject, NSDockTilePlugIn {
+@MainActor
+public final class PortalDockTilePlugIn: NSObject, @preconcurrency NSDockTilePlugIn {
     public static let suiteName = "dev.portal.app.docktile"
     public static let badgeCountKey = "badgeCount"
     public static let hasBlockedKey = "hasBlocked"
     public static let badgeChangedNotification = Notification.Name("dev.portal.app.dockBadgeChanged")
 
     private var dockTile: NSDockTile?
-    private var observer: NSObjectProtocol?
+    private nonisolated(unsafe) var observer: NSObjectProtocol?
 
     public func setDockTile(_ dockTile: NSDockTile?) {
         if let observer {
@@ -24,7 +25,9 @@ public final class PortalDockTilePlugIn: NSObject, NSDockTilePlugIn {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            self?.refreshBadge()
+            MainActor.assumeIsolated {
+                self?.refreshBadge()
+            }
         }
         refreshBadge()
     }

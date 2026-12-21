@@ -85,6 +85,22 @@ public struct CopyModeState: Equatable, Sendable {
         self.viewportRows = max(1, viewportRows)
     }
 
+    public static func == (lhs: CopyModeState, rhs: CopyModeState) -> Bool {
+        lhs.isActive == rhs.isActive &&
+            lhs.cursor == rhs.cursor &&
+            lhs.selection == rhs.selection &&
+            lhs.viewportTopRow == rhs.viewportTopRow &&
+            lhs.viewportRows == rhs.viewportRows &&
+            lhs.cols == rhs.cols &&
+            lhs.pendingCount == rhs.pendingCount &&
+            lhs.lastSearchQuery == rhs.lastSearchQuery &&
+            lhs.lastSearchForward == rhs.lastSearchForward &&
+            lhs.lastCharFind?.char == rhs.lastCharFind?.char &&
+            lhs.lastCharFind?.forward == rhs.lastCharFind?.forward &&
+            lhs.lastCharFind?.till == rhs.lastCharFind?.till &&
+            lhs.statusMessage == rhs.statusMessage
+    }
+
     public mutating func enter(cursor: GridPosition, viewportTopRow: Int, viewportRows: Int, cols: Int) {
         self.isActive = true
         self.cursor = cursor
