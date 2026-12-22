@@ -546,3 +546,94 @@ public actor DropContentSender {
         )
     }
 }
+
+// MARK: - Pasteboard Payloads & Shell Quoting (AppKit Cross-Window Drag & Drop)
+
+public enum PortalDragPasteboardIdentifiers {
+    public static let dragItems = "dev.portal.drag-items"
+    public static let paneDrag = "dev.portal.pane-drag"
+}
+
+public struct PortalDragPayload: Codable, Equatable, Sendable {
+    public let sourceHostID: String?
+    public let sourceSessionID: String
+    public let sourceBlockID: String
+    public let cell: DropCell
+    public let items: [DragDropItem]
+
+    public init(
+        sourceHostID: String?,
+        sourceSessionID: String,
+        sourceBlockID: String,
+        cell: DropCell = DropCell(x: 0, y: 0),
+        items: [DragDropItem]
+    ) {
+        self.sourceHostID = sourceHostID
+        self.sourceSessionID = sourceSessionID
+        self.sourceBlockID = sourceBlockID
+        self.cell = cell
+        self.items = items
+    }
+}
+
+public struct PortalPaneDragPayload: Codable, Equatable, Sendable {
+    public let sessionID: String
+    public let windowID: String
+    public let paneID: String
+    public let title: String
+
+    public init(sessionID: String, windowID: String, paneID: String, title: String) {
+        self.sessionID = sessionID
+        self.windowID = windowID
+        self.paneID = paneID
+        self.title = title
+    }
+}
+
+public enum DropZonePosition: String, Codable, Equatable, Sendable {
+    case center
+    case left
+    case right
+    case top
+    case bottom
+}
+
+public struct PaneDropZone: Equatable, Sendable {
+    public let targetPaneID: String
+    public let position: DropZonePosition
+
+    public init(targetPaneID: String, position: DropZonePosition) {
+        self.targetPaneID = targetPaneID
+        self.position = position
+    }
+}
+
+public extension BlockDrop {
+    /// Returns a POSIX shell-safe argument for dropping a file path into a terminal pane.
+    /// Simple safe paths like `./dunes.jpg` are left unquoted to match Rex's demo output.
+    static func shellQuotePath(_ path: String) -> String {
+        guard !path.isEmpty else { return "''" }
+        let safeScalars = path.unicodeScalars.allSatisfy { s in
+            let v = s.value
+            return (v >= 0x30 && v <= 0x39) // 0-9
+                || (v >= 0x41 && v <= 0x5A) // A-Z
+                || (v >= 0x61 && v <= 0x7A) // a-z
+                || v == 0x2F || v == 0x2E || v == 0x5F || v == 0x2D || v == 0x2B || v == 0x3A || v == 0x3D || v == 0x40 || v == 0x2C
+        }
+        if safeScalars {
+            return path
+        }
+        return "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    static func computeDropZone(normalizedX x: Double, normalizedY y: Double) -> DropZonePosition {
+        let clampedX = max(0, min(1, x))
+        let clampedY = max(0, min(1, y))
+        let edge = 0.25
+        if clampedX < edge { return .left }
+        if clampedX > 1.0 - edge { return .right }
+        if clampedY < edge { return .top }
+        if clampedY > 1.0 - edge { return .bottom }
+        return .center
+    }
+}

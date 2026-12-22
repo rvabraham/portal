@@ -200,12 +200,12 @@ jobs:
           done
           "$APP/Contents/Helpers/Versions/Current/PortalServer.app/Contents/MacOS/portal" version
 
-          echo "=== Live Portal.app NSWindow/NSHostingView snapshot capture (5 views incl. non-terminal blocks) ==="
+          echo "=== Live Portal.app NSWindow/NSHostingView snapshot capture (6 views incl. M10 demo parity) ==="
           SNAP_DIR="$RUNNER_TEMP/m8-gui-screenshots"
           mkdir -p "$SNAP_DIR"
           "$APP/Contents/MacOS/Portal" --snapshot-dir "$SNAP_DIR"
           ls -lh "$SNAP_DIR"
-          for f in m8-live-window-dark-splits.png m8-live-window-command-palette.png m8-live-window-light-preferences.png m8-live-window-light-activity.png m9-live-window-non-terminal-blocks.png; do
+          for f in m8-live-window-dark-splits.png m8-live-window-command-palette.png m8-live-window-light-preferences.png m8-live-window-light-activity.png m9-live-window-non-terminal-blocks.png m10-live-window-demo-parity.png; do
             test -s "$SNAP_DIR/$f"
           done
 

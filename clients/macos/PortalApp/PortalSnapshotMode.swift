@@ -3,10 +3,14 @@ import AppKit
 import ClientCore
 import Features
 import GhosttyRender
+import GhosttyVT
+import ImageIO
+import Metal
 import Settings
 import SplitEngine
 import SwiftUI
 import Sync
+import UniformTypeIdentifiers
 
 /// Renders Portal's real shipping SwiftUI views inside real NSWindow/NSHostingView
 /// instances when invoked with `--snapshot-dir <path>` (used by macOS CI verification).
@@ -95,6 +99,17 @@ enum PortalSnapshotRunner {
             to: outURL.appendingPathComponent("m9-live-window-non-terminal-blocks.png")
         )
 
+        // 6. M10 Dark theme: Rex video demo parity (minimal chrome, live tab title, Kitty/Metal image, drop overlay & grab pill, ↑↓ indicator)
+        let demoController = makeDemoParityController()
+        renderView(
+            MainWindowView(controller: demoController)
+                .environment(\.colorScheme, .dark)
+                .preferredColorScheme(.dark),
+            size: NSSize(width: 1280, height: 800),
+            appearance: .darkAqua,
+            to: outURL.appendingPathComponent("m10-live-window-demo-parity.png")
+        )
+
         let summary: [String: Any] = [
             "api_revision": PortalProtocol.apiRevision,
             "client_actions": ActionCatalog.all.count,
@@ -108,6 +123,7 @@ enum PortalSnapshotRunner {
                 "m8-live-window-light-preferences.png",
                 "m8-live-window-light-activity.png",
                 "m9-live-window-non-terminal-blocks.png",
+                "m10-live-window-demo-parity.png",
             ],
         ]
         if let json = try? JSONSerialization.data(withJSONObject: summary, options: [.prettyPrinted, .sortedKeys]),
@@ -424,7 +440,7 @@ enum PortalSnapshotRunner {
             exit_code: 137,
             error: "OOM killed while polling cluster events",
             attempt: 2,
-            backoff_seconds: 4,
+            backoff_seconds: 2,
             message: "Process exited (status 137). Restart to restore live metrics."
         ))
 
@@ -472,8 +488,251 @@ enum PortalSnapshotRunner {
             "────────────────────────────────────────────────────────────",
             "  env: prod-eu   rev: 82a42d0   replicas: 4/4",
             "  last snapshot: 12:18:42 UTC (rex.data.terminal.v1)",
-            "  error: plugin_crashed exit_code=137 (backoff 4s)",
+            "  error: plugin_crashed exit_code=137 (backoff 2s)",
         ]
+
+        _ = store.activity.dismissTopNotice()
+        return controller
+    }
+
+    private static func makeJuliaPNGData(width: Int = 360, height: Int = 225) -> Data? {
+        var rgba = [UInt8](repeating: 0, count: width * height * 4)
+        let cx = -0.745
+        let cy = 0.186
+        for py in 0..<height {
+            let zy0 = (Double(py) / Double(height - 1) - 0.5) * 2.2
+            for px in 0..<width {
+                let zx0 = (Double(px) / Double(width - 1) - 0.5) * 3.4
+                var zx = zx0
+                var zy = zy0
+                var iter = 0
+                let maxIter = 72
+                while zx * zx + zy * zy < 4.0 && iter < maxIter {
+                    let xt = zx * zx - zy * zy + cx
+                    zy = 2.0 * zx * zy + cy
+                    zx = xt
+                    iter += 1
+                }
+                let off = (py * width + px) * 4
+                if iter == maxIter {
+                    rgba[off] = 18
+                    rgba[off + 1] = 14
+                    rgba[off + 2] = 30
+                    rgba[off + 3] = 255
+                } else {
+                    let t = Double(iter) / Double(maxIter)
+                    let r = min(255, max(0, Int((0.18 + 0.82 * sin(t * 9.5 + 0.3)) * 255)))
+                    let g = min(255, max(0, Int((0.25 + 0.72 * sin(t * 7.2 + 1.8)) * 255)))
+                    let b = min(255, max(0, Int((0.35 + 0.65 * cos(t * 11.0 + 0.6)) * 255)))
+                    rgba[off] = UInt8(r)
+                    rgba[off + 1] = UInt8(g)
+                    rgba[off + 2] = UInt8(b)
+                    rgba[off + 3] = 255
+                }
+            }
+        }
+        let data = Data(rgba)
+        let space = CGColorSpaceCreateDeviceRGB()
+        let info = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        guard let provider = CGDataProvider(data: data as CFData),
+              let image = CGImage(
+                  width: width,
+                  height: height,
+                  bitsPerComponent: 8,
+                  bitsPerPixel: 32,
+                  bytesPerRow: width * 4,
+                  space: space,
+                  bitmapInfo: CGBitmapInfo(rawValue: info),
+                  provider: provider,
+                  decode: nil,
+                  shouldInterpolate: true,
+                  intent: .defaultIntent
+              ) else {
+            return nil
+        }
+        let out = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(out, UTType.png.identifier as CFString, 1, nil) else {
+            return nil
+        }
+        CGImageDestinationAddImage(dest, image, nil)
+        guard CGImageDestinationFinalize(dest) else { return nil }
+        return out as Data
+    }
+
+    private static func renderKittyFractalViaMetal() -> CGImage? {
+        guard let pngData = makeJuliaPNGData(),
+              let device = MTLCreateSystemDefaultDevice(),
+              let renderer = try? MetalTerminalRenderer(device: device, theme: .portalObsidian, fontFamily: "Menlo", fontSize: 13.0, scale: 2.0),
+              let term = try? Terminal(cols: 42, rows: 14),
+              let rs = try? RenderState() else {
+            return nil
+        }
+        term.setDefaultColors(
+            foreground: PortalTheme.portalObsidian.foreground,
+            background: PortalTheme.portalObsidian.background,
+            cursor: PortalTheme.portalObsidian.cursor
+        )
+        let parser = KittyGraphicsParser()
+        let cw = Int(renderer.shaper.cellWidth)
+        let ch = Int(renderer.shaper.cellHeight)
+        let seq = "\u{1B}_Ga=T,f=100,t=d,i=101,c=42,r=14,q=2;\(pngData.base64EncodedString())\u{1B}\\"
+        for seg in parser.parseSegments(Data(seq.utf8)) {
+            switch seg {
+            case .vtBytes(let bytes):
+                term.write(bytes)
+            case .kittyCommand(let control, let payload):
+                _ = parser.applyCommand(
+                    control: control,
+                    payload: payload,
+                    cursorCol: 0,
+                    cursorRow: 0,
+                    gridCols: 42,
+                    gridRows: 14,
+                    cellWidthPx: cw,
+                    cellHeightPx: ch
+                )
+            }
+        }
+        guard let frame = try? rs.captureFrame(from: term) else { return nil }
+        let imgW = max(1, Int(ceil(Float(42) * renderer.shaper.cellWidth)))
+        let imgH = max(1, Int(ceil(Float(14) * renderer.shaper.cellHeight)))
+        return try? renderer.renderOffscreen(
+            panes: [PaneSurfaceDescriptor(
+                frame: frame,
+                bounds: CGRect(x: 0, y: 0, width: imgW, height: imgH),
+                paddingX: 0,
+                paddingY: 0,
+                kittyGraphics: parser.snapshot()
+            )],
+            width: imgW,
+            height: imgH,
+            clearColor: PortalTheme.portalObsidian.background
+        )
+    }
+
+    private static func makeDemoParityController() -> AppController {
+        let controller = AppController()
+        let store = controller.store
+
+        store.appearanceScheme = "dark"
+        store.activeThemeID = "portal-obsidian"
+        store.sidebarVisible = false
+        store.toolbarLayout = "above"
+        store.activitySidebarMode = false
+
+        _ = store.removeHost(idOrName: "local")
+        store.upsertHost(HostState(id: "studio", name: "This Mac", endpointDescription: "API rev 64 · Local", isLocal: true, status: .connected))
+
+        // Match Rex demo layout:
+        // Left: terminal (`nu ~/demo`) with active ↑↓ transfer indicator
+        // Top-right: `fs.browser` (`~/demo/files/3-pictures`) with translucent blue drop target & grab pill
+        // Bottom-right: focused `viewer.file` (`julia-ember.jpg`) -> live top tab pill shows `julia-ember.jpg`!
+        var tree = SplitTreeState(root: .leaf(paneID: "blk-term"), focusedPaneID: "blk-viewer")
+        tree.split(anchorID: "blk-term", newPaneID: "blk-fs", splitID: "sp-m10-1", direction: .horizontal, side: .after, ratio: 0.48)
+        tree.split(anchorID: "blk-fs", newPaneID: "blk-viewer", splitID: "sp-m10-2", direction: .vertical, side: .after, ratio: 0.48)
+        tree.focusedPaneID = "blk-viewer"
+
+        let termBlock = BlockState(
+            from: ViewBlock(block_id: "blk-term", label: "nu ~/demo", creator_name: PortalProtocol.creatorTerminal, flavor: PortalProtocol.flavorTerminalShell),
+            existingTitle: "nu ~/demo"
+        )
+        let fsBlock = customBlock(
+            "blk-fs",
+            title: "/Users/demo/files/3-pictures",
+            creator: PortalProtocol.creatorFS,
+            flavor: PortalProtocol.flavorFSBrowser,
+            drop: ["file", "directory"]
+        )
+        let viewerBlock = customBlock(
+            "blk-viewer",
+            title: "julia-ember.jpg",
+            creator: PortalProtocol.creatorViewer,
+            flavor: PortalProtocol.flavorViewerFile,
+            drop: ["file", "directory"]
+        )
+
+        let demoWin = WindowState(
+            id: "win-demo",
+            label: "Fallback Tab",
+            splitTree: tree,
+            blocks: [
+                "blk-term": termBlock,
+                "blk-fs": fsBlock,
+                "blk-viewer": viewerBlock,
+            ]
+        )
+        store.sessions["demo-sess"] = SessionState(
+            id: "demo-sess",
+            hostID: "studio",
+            label: "Demo",
+            activeWindowID: "win-demo",
+            windows: [demoWin]
+        )
+        store.activeHostID = "studio"
+        store.activeSessionID = "demo-sess"
+
+        // Active transfer populates the ↑↓ button in the terminal header (matching `06-crosshost-drag-drop.png`).
+        store.activeUploads = [
+            FileUploadState(
+                id: "xfer-dunes",
+                fileName: "dunes.jpg",
+                totalBytes: 65_120,
+                direction: .crossHost,
+                sourceBlockID: "blk-fs",
+                targetBlockID: "blk-term",
+                phase: .uploading(bytesSent: 42_000, totalBytes: 65_120)
+            ),
+        ]
+
+        // Showcase translucent blue drop-target overlay & floating dark grab pill on the fs.browser pane.
+        store.activePaneDragID = "blk-fs"
+        store.activePaneDragTitle = "dunes.jpg"
+        store.activePaneDragZone = PaneDropZone(targetPaneID: "blk-fs", position: .right)
+        store.activePaneDragPreviewLocation = CGPoint(x: 945, y: 185)
+
+        controller.previewLinesByBlock["blk-term"] = [
+            "~/demo ❯ portal block new com.superlogical.fs.browser '{\"working_dir\":\"~/demo/files\"}'",
+            "block:01a29a9a-7de7-7f0e-a68b-0d93be2d0929",
+            "",
+            "~/demo ❯ ls ./dunes.jpg",
+            "-rw-r--r--  1 demo  staff  65120 Dec 21 12:46 ./dunes.jpg",
+            "",
+            "~/demo ❯ _",
+        ]
+
+        controller.previewLinesByBlock["blk-fs"] = [
+            "~/demo/files/3-pictures                                  2/8",
+            "  chart-transparent.png        12k   Dec 21 12:46  rw-r--r--",
+            "▸ dunes.jpg                    65k   Dec 21 12:46  rw-r--r--",
+            "  julia-blue.png              1.0M   Dec 21 12:46  rw-r--r--",
+            "  julia-ember.jpg             246k   Dec 21 12:46  rw-r--r--",
+            "  plasma-animated.gif         314k   Dec 21 12:46  rw-r--r--",
+            "  plasma-small.bmp            720k   Dec 21 12:46  rw-r--r--",
+            "  plasma.tiff                 2.9M   Dec 21 12:46  rw-r--r--",
+            "  portrait-from-a-phone.jpg    43k   Dec 21 12:46  rw-r--r--",
+            "",
+            "enter open · h up · / filter · y copy path · . hidden · q close",
+        ]
+
+        if let kittyImage = renderKittyFractalViaMetal() {
+            controller.viewerPreviewByBlock["blk-viewer"] = ViewerPreviewSnapshot(
+                image: kittyImage,
+                headerLeft: "julia-ember.jpg · 4 of 8",
+                headerRight: "image  1600 × 1000  (Kitty/Metal)",
+                siblings: [
+                    "chart-transp…",
+                    "dunes.jpg",
+                    "julia-blue.png",
+                    "julia-ember.…",
+                    "plasma-anima…",
+                    "plasma-small…",
+                    "plasma.tiff",
+                    "portrait-fro…",
+                ],
+                selectedIndex: 3,
+                footerHint: "] next · [ previous · n list · tab text · i details"
+            )
+        }
 
         _ = store.activity.dismissTopNotice()
         return controller

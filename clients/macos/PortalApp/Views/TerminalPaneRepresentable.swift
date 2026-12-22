@@ -4,6 +4,9 @@ import GhosttyTerminal
 import SwiftUI
 
 struct TerminalPaneRepresentable: NSViewRepresentable {
+    let paneID: String
+    let isFSBrowser: Bool
+    let controller: AppController
     let surface: TerminalSurface
     let isActive: Bool
     let theme: PortalTheme
@@ -15,24 +18,31 @@ struct TerminalPaneRepresentable: NSViewRepresentable {
     let inactiveContentOpacity: CGFloat
     let onKeyEvent: (NSEvent) -> Bool
 
-    func makeNSView(context: Context) -> TerminalSurfaceView {
-        let view = TerminalSurfaceView(surface: surface, theme: theme)
-        view.isActivePane = isActive
-        view.panePaddingX = paddingX
-        view.panePaddingY = paddingY
-        view.minimumContrast = minimumContrast
-        view.inactiveContentOpacity = inactiveContentOpacity
-        view.onKeyEvent = onKeyEvent
-        return view
+    func makeNSView(context: Context) -> PaneInteractiveHostNSView {
+        let surfaceView = TerminalSurfaceView(surface: surface, theme: theme)
+        surfaceView.isActivePane = isActive
+        surfaceView.panePaddingX = paddingX
+        surfaceView.panePaddingY = paddingY
+        surfaceView.minimumContrast = minimumContrast
+        surfaceView.inactiveContentOpacity = inactiveContentOpacity
+        surfaceView.onKeyEvent = onKeyEvent
+        return PaneInteractiveHostNSView(
+            paneID: paneID,
+            isFSBrowser: isFSBrowser,
+            surfaceView: surfaceView,
+            controller: controller
+        )
     }
 
-    func updateNSView(_ nsView: TerminalSurfaceView, context: Context) {
-        nsView.isActivePane = isActive
-        nsView.panePaddingX = paddingX
-        nsView.panePaddingY = paddingY
-        nsView.minimumContrast = minimumContrast
-        nsView.inactiveContentOpacity = inactiveContentOpacity
-        nsView.currentTheme = theme
-        nsView.onKeyEvent = onKeyEvent
+    func updateNSView(_ nsView: PaneInteractiveHostNSView, context: Context) {
+        nsView.controller = controller
+        let sv = nsView.surfaceView
+        sv.isActivePane = isActive
+        sv.panePaddingX = paddingX
+        sv.panePaddingY = paddingY
+        sv.minimumContrast = minimumContrast
+        sv.inactiveContentOpacity = inactiveContentOpacity
+        sv.currentTheme = theme
+        sv.onKeyEvent = onKeyEvent
     }
 }

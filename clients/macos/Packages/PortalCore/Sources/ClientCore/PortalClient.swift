@@ -802,6 +802,103 @@ public actor PortalClient {
         struct Req: Encodable { let name: String }
         try await callVoid(method: "server.plugin_restart", payload: Req(name: name))
     }
+
+    // MARK: - Bulk Byte Transfer (`rex.data.bytes.v1`)
+
+    public func openBytesDataStream(
+        sessionID: String,
+        blockID: String,
+        dataRefID: String
+    ) async throws -> BytesDataStream {
+        let resp = try await dataConnect(
+            sessionID: sessionID,
+            blockID: blockID,
+            dataRefID: dataRefID,
+            subprotocol: BytesStreamProtocol.subprotocol
+        )
+        let ticket = try DataToken(base64URL: resp.ticket)
+        let stream = BytesDataStream(
+            endpoint: endpoint.withPath(PortalProtocol.dataPath),
+            subprotocol: resp.subprotocol ?? BytesStreamProtocol.subprotocol,
+            eventLoopGroup: eventLoopGroup
+        )
+        try await stream.connect(ticket: ticket)
+        return stream
+    }
+
+    public func terminalUploadBegin(
+        sessionID: String,
+        blockID: String,
+        args: TerminalUploadBeginArgs
+    ) async throws {
+        struct EmptyResult: Decodable {}
+        let _: EmptyResult = try await callBlockMethod(
+            sessionID: sessionID,
+            blockID: blockID,
+            method: "upload_begin",
+            args: args
+        )
+    }
+
+    public func terminalDownloadBegin(
+        sessionID: String,
+        blockID: String,
+        args: TerminalDownloadBeginArgs
+    ) async throws {
+        struct EmptyResult: Decodable {}
+        let _: EmptyResult = try await callBlockMethod(
+            sessionID: sessionID,
+            blockID: blockID,
+            method: "download_begin",
+            args: args
+        )
+    }
+
+    public func fsUploadBegin(
+        sessionID: String,
+        blockID: String,
+        ref: String,
+        entries: [String],
+        roots: [String],
+        size: Int,
+        path: String? = nil
+    ) async throws {
+        struct Args: Encodable {
+            let ref: String
+            let entries: [String]
+            let roots: [String]
+            let size: Int
+            let path: String?
+        }
+        struct EmptyResult: Decodable {}
+        let _: EmptyResult = try await callBlockMethod(
+            sessionID: sessionID,
+            blockID: blockID,
+            method: "upload_begin",
+            args: Args(ref: ref, entries: entries, roots: roots, size: size, path: path)
+        )
+    }
+
+    public func fsDownloadBegin(
+        sessionID: String,
+        blockID: String,
+        ref: String,
+        paths: [String],
+        recursive: Bool = false
+    ) async throws {
+        struct Args: Encodable {
+            let ref: String
+            let paths: [String]
+            let recursive: Bool
+        }
+        struct EmptyResult: Decodable {}
+        let _: EmptyResult = try await callBlockMethod(
+            sessionID: sessionID,
+            blockID: blockID,
+            method: "download_begin",
+            args: Args(ref: ref, paths: paths, recursive: recursive)
+        )
+    }
 }
 
 private struct BlockMethodRequest<Args: Encodable>: Encodable {
@@ -961,5 +1058,105 @@ public actor TerminalDataStream {
             await conn.close()
         }
         packetContinuation.finish()
+    }
+}
+
+// MARK: - Bulk Byte Stream Actor (`rex.data.bytes.v1`)
+
+public actor BytesDataStream {
+    public let endpoint: WebSocketEndpoint
+    public let subprotocol: String
+    private let eventLoopGroup: MultiThreadedEventLoopGroup
+    private var connection: NIOWebSocketConnection?
+    private var iteratorBox: WebSocketIteratorBox?
+
+    public init(
+        endpoint: WebSocketEndpoint,
+        subprotocol: String = BytesStreamProtocol.subprotocol,
+        eventLoopGroup: MultiThreadedEventLoopGroup
+    ) {
+        self.endpoint = endpoint
+        self.subprotocol = subprotocol
+        self.eventLoopGroup = eventLoopGroup
+    }
+
+    public func connect(ticket: DataToken) async throws {
+        let conn = try await NIOWebSocketConnection.connect(
+            endpoint: endpoint,
+            subprotocol: subprotocol,
+            eventLoopGroup: eventLoopGroup
+        )
+        try await conn.sendBinary(DataFrameCodec.encodeHello(ticket: ticket))
+
+        var iter = conn.messages.makeAsyncIterator()
+        guard let first = await iter.next() else {
+            await conn.forceDisconnect()
+            throw PortalClientError.connectionClosed
+        }
+        guard case .binary(let frame) = first else {
+            await conn.forceDisconnect()
+            throw PortalClientError.unexpectedHandshake("expected binary WELCOME/REJECT frame on bytes channel")
+        }
+        let result = try DataFrameCodec.decodeServerHandshake(frame)
+        switch result {
+        case .success:
+            self.connection = conn
+            self.iteratorBox = WebSocketIteratorBox(iter)
+        case .failure(let reason):
+            await conn.forceDisconnect()
+            throw PortalClientError.dataRejected(reason)
+        }
+    }
+
+    public func sendFrame(_ data: Data) async throws {
+        guard let conn = connection else {
+            throw PortalClientError.connectionClosed
+        }
+        try await conn.sendBinary(data)
+    }
+
+    public func sendEndOfStream() async throws {
+        try await sendFrame(BytesStreamProtocol.endOfStreamMarker)
+    }
+
+    /// Reads the next binary chunk from `rex.data.bytes.v1`.
+    /// Returns `nil` when end-of-stream (`Data()`) or disconnect is observed.
+    public func nextChunk() async -> Data? {
+        guard let box = iteratorBox else { return nil }
+        while let msg = await box.iterator.next() {
+            switch msg {
+            case .binary(let data):
+                if data.isEmpty {
+                    return nil
+                }
+                return data
+            case .text:
+                continue
+            case .closed:
+                return nil
+            }
+        }
+        return nil
+    }
+
+    /// Reads all remaining bytes until the explicit empty EOF marker (`Data()`).
+    public func readAll(maxBytes: Int = 256 * 1024 * 1024) async throws -> Data {
+        var result = Data()
+        while let chunk = await nextChunk() {
+            try Task.checkCancellation()
+            if result.count + chunk.count > maxBytes {
+                throw PortalClientError.dataRejected("stream exceeded \(maxBytes)-byte safety cap")
+            }
+            result.append(chunk)
+        }
+        return result
+    }
+
+    public func close() async {
+        iteratorBox = nil
+        if let conn = connection {
+            connection = nil
+            await conn.close()
+        }
     }
 }

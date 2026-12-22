@@ -111,13 +111,20 @@ public struct DroppedFileItem: Identifiable, Equatable, Sendable {
     }
 }
 
-/// Manages drag-and-drop file upload queueing and progress state over `rex.data.bytes.v1`.
+/// Manages drag-and-drop file transfer queueing, progress, and cancellation state over `rex.data.bytes.v1`.
 public struct FileUploadState: Identifiable, Equatable, Sendable {
+    public enum Direction: String, Equatable, Sendable {
+        case upload
+        case download
+        case crossHost
+    }
+
     public enum Phase: Equatable, Sendable {
         case queued
         case uploading(bytesSent: Int, totalBytes: Int)
         case completed(remotePath: String?)
         case failed(String)
+        case cancelled
     }
 
     public let id: String
@@ -126,6 +133,9 @@ public struct FileUploadState: Identifiable, Equatable, Sendable {
     public let batchID: String?
     public let index: Int
     public let count: Int
+    public let direction: Direction
+    public let sourceBlockID: String?
+    public let targetBlockID: String?
     public var phase: Phase
 
     public init(
@@ -135,6 +145,9 @@ public struct FileUploadState: Identifiable, Equatable, Sendable {
         batchID: String? = nil,
         index: Int = 0,
         count: Int = 1,
+        direction: Direction = .upload,
+        sourceBlockID: String? = nil,
+        targetBlockID: String? = nil,
         phase: Phase = .queued
     ) {
         self.id = id
@@ -143,7 +156,17 @@ public struct FileUploadState: Identifiable, Equatable, Sendable {
         self.batchID = batchID
         self.index = index
         self.count = count
+        self.direction = direction
+        self.sourceBlockID = sourceBlockID
+        self.targetBlockID = targetBlockID
         self.phase = phase
+    }
+
+    public var isActive: Bool {
+        switch phase {
+        case .queued, .uploading: return true
+        case .completed, .failed, .cancelled: return false
+        }
     }
 
     public var progress: Double {
@@ -152,7 +175,7 @@ public struct FileUploadState: Identifiable, Equatable, Sendable {
         case .queued: return 0.0
         case .uploading(let sent, let total): return min(1.0, Double(sent) / Double(max(1, total)))
         case .completed: return 1.0
-        case .failed: return 0.0
+        case .failed, .cancelled: return 0.0
         }
     }
 }

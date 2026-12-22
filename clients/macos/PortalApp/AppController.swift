@@ -14,6 +14,15 @@ import SwiftUI
 import Sync
 import UniformTypeIdentifiers
 
+public struct ViewerPreviewSnapshot {
+    public let image: CGImage
+    public let headerLeft: String
+    public let headerRight: String
+    public let siblings: [String]
+    public let selectedIndex: Int
+    public let footerHint: String
+}
+
 @MainActor
 @Observable
 public final class AppController: PortalAutomationBridge {
@@ -32,11 +41,14 @@ public final class AppController: PortalAutomationBridge {
     public var lastError: String?
     /// Optional lines per block ID used by live Find/Copy Mode previews and snapshots.
     public var previewLinesByBlock: [String: [String]] = [:]
+    /// Optional native Kitty/Metal raster viewer previews (used by snapshot showcase).
+    public var viewerPreviewByBlock: [String: ViewerPreviewSnapshot] = [:]
 
     private let serverManager = BundledServerManager()
     private var clients: [String: PortalClient] = [:]
     private var streams: [String: TerminalDataStream] = [:]
     private var streamTasks: [String: Task<Void, Never>] = [:]
+    private var transferTasks: [String: Task<Void, Never>] = [:]
     private var surfaces: [String: TerminalSurface] = [:]
     private var actionRouter: PortalActionRouter?
 
@@ -354,8 +366,12 @@ public final class AppController: PortalAutomationBridge {
         created.setDefaultTheme(theme)
         created.onTitleChanged = { [weak self] title in
             Task { @MainActor in
-                guard let self, let sid = self.store.activeSessionID else { return }
-                self.store.updateBlockTitle(sessionID: sid, blockID: blockID, title: title)
+                guard let self else { return }
+                if let sid = self.store.sessions.values.first(where: { sess in
+                    sess.windows.contains(where: { $0.blocks[blockID] != nil })
+                })?.id ?? self.store.activeSessionID {
+                    self.store.updateBlockTitle(sessionID: sid, blockID: blockID, title: title)
+                }
             }
         }
         created.onInputBytes = { [weak self] data in
@@ -575,32 +591,537 @@ public final class AppController: PortalAutomationBridge {
         }
     }
 
-    // MARK: - File Drag-and-Drop Uploads (`rex.data.bytes.v1`)
+    // MARK: - File Drag-and-Drop & Cross-Block Transfers (`rex.data.bytes.v1`)
+
+    public func cancelTransfer(id: String) {
+        transferTasks[id]?.cancel()
+        transferTasks.removeValue(forKey: id)
+        if let idx = store.activeUploads.firstIndex(where: { $0.id == id }) {
+            store.activeUploads[idx].phase = .cancelled
+        }
+        store.lastStatusMessage = "Cancelled transfer"
+    }
+
+    public func prepareFSBrowserDrag(blockID: String, at cell: DropCell) async -> PortalDragPayload? {
+        guard let hid = store.activeHostID,
+              let sid = store.activeSessionID,
+              let client = clients[hid] else {
+            return nil
+        }
+        if let resp = try? await client.blockDrag(sessionID: sid, blockID: blockID, at: cell),
+           let items = resp.items, !items.isEmpty {
+            return PortalDragPayload(
+                sourceHostID: hid,
+                sourceSessionID: sid,
+                sourceBlockID: blockID,
+                cell: cell,
+                items: items
+            )
+        }
+        // Fall back to structured `fs.selected` metadata if no cell-hit item was returned.
+        if let selected = try? await client.fsSelected(sessionID: sid, blockID: blockID),
+           let selItems = selected.items, !selItems.isEmpty {
+            let dragItems = selItems.map { item in
+                DragDropItem(
+                    kind: item.kind ?? "file",
+                    name: item.name,
+                    mime: item.mime,
+                    size: item.size,
+                    path: item.path
+                )
+            }
+            return PortalDragPayload(
+                sourceHostID: hid,
+                sourceSessionID: sid,
+                sourceBlockID: blockID,
+                cell: cell,
+                items: dragItems
+            )
+        }
+        return nil
+    }
+
+    public func writePromisedFile(from payload: PortalDragPayload, itemIndex: Int, to destinationURL: URL) async throws {
+        guard itemIndex >= 0 && itemIndex < payload.items.count else {
+            throw BlockDropError.invalidSendItemIndex(index: itemIndex, count: payload.items.count)
+        }
+        let item = payload.items[itemIndex]
+        if let inlineB64 = item.data, let inlineBytes = Data(base64Encoded: inlineB64) {
+            try inlineBytes.write(to: destinationURL, options: .atomic)
+            return
+        }
+        guard let sourceHostID = payload.sourceHostID,
+              let client = clients[sourceHostID] else {
+            throw PortalClientError.connectionClosed
+        }
+        let transferID = "download:\(UUID().uuidString.lowercased())"
+        let displayName = item.name ?? destinationURL.lastPathComponent
+        let total = Int(item.size ?? 0)
+        store.activeUploads.append(FileUploadState(
+            id: transferID,
+            fileName: displayName,
+            totalBytes: total,
+            direction: .download,
+            sourceBlockID: payload.sourceBlockID,
+            phase: .queued
+        ))
+
+        do {
+            let ref: String
+            if let existingRef = item.ref, !existingRef.isEmpty {
+                ref = existingRef
+            } else if let remotePath = item.path, !remotePath.isEmpty {
+                ref = transferID
+                try await client.fsDownloadBegin(
+                    sessionID: payload.sourceSessionID,
+                    blockID: payload.sourceBlockID,
+                    ref: ref,
+                    paths: [remotePath],
+                    recursive: item.kind == "directory"
+                )
+            } else {
+                throw BlockDropError.missingSourceRef(itemIndex: itemIndex)
+            }
+
+            let stream = try await client.openBytesDataStream(
+                sessionID: payload.sourceSessionID,
+                blockID: payload.sourceBlockID,
+                dataRefID: ref
+            )
+            defer { Task { await stream.close() } }
+            try await stream.sendEndOfStream()
+
+            var raw = Data()
+            while let chunk = await stream.nextChunk() {
+                try Task.checkCancellation()
+                raw.append(chunk)
+                updateTransferPhase(id: transferID, phase: .uploading(bytesSent: raw.count, totalBytes: max(total, raw.count)))
+            }
+
+            // `fs.download_begin` returns a POSIX ustar tar archive; unpack single file cleanly for Finder.
+            if item.kind != "directory",
+               let entries = try? USTARTarFileReader().readEntries(from: raw),
+               let fileEntry = entries.first(where: { $0.kind == .file }) {
+                try fileEntry.data.write(to: destinationURL, options: .atomic)
+            } else if item.kind == "directory",
+                      let entries = try? USTARTarFileReader().readEntries(from: raw) {
+                try FileManager.default.createDirectory(at: destinationURL, withIntermediateDirectories: true)
+                for entry in entries {
+                    let target = destinationURL.appendingPathComponent(entry.path)
+                    if entry.kind == .directory {
+                        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+                    } else if entry.kind == .file {
+                        try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                        try entry.data.write(to: target, options: .atomic)
+                    }
+                }
+            } else {
+                try raw.write(to: destinationURL, options: .atomic)
+            }
+            updateTransferPhase(id: transferID, phase: .completed(remotePath: destinationURL.path))
+        } catch is CancellationError {
+            updateTransferPhase(id: transferID, phase: .cancelled)
+            throw CancellationError()
+        } catch {
+            updateTransferPhase(id: transferID, phase: .failed(error.localizedDescription))
+            throw error
+        }
+    }
+
+    public func handlePortalBlockDrop(_ payload: PortalDragPayload, onto targetBlockID: String, at cell: DropCell? = nil) {
+        guard let targetHostID = store.activeHostID,
+              let targetSessionID = store.activeSessionID,
+              let targetClient = clients[targetHostID],
+              let sourceHostID = payload.sourceHostID,
+              let sourceClient = clients[sourceHostID] else {
+            let id = "drop:\(UUID().uuidString.lowercased())"
+            let firstName = payload.items.first?.name ?? "item"
+            store.activeUploads.append(FileUploadState(
+                id: id,
+                fileName: firstName,
+                totalBytes: Int(payload.items.first?.size ?? 0),
+                direction: .crossHost,
+                sourceBlockID: payload.sourceBlockID,
+                targetBlockID: targetBlockID,
+                phase: .failed("No active connection for drag-and-drop transfer")
+            ))
+            store.lastStatusMessage = "Drop requires active host connection"
+            return
+        }
+
+        let targetBlock = store.activeWindow?.blocks[targetBlockID]
+        let sameHost = (sourceHostID == targetHostID)
+        let batchID = UUID().uuidString.lowercased()
+
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.transferTasks.removeValue(forKey: batchID) }
+
+            // Terminal pane drop: paste shell-quoted paths (staging remote items first when cross-host).
+            if targetBlock?.isTerminalShell == true {
+                if sameHost {
+                    let paths = payload.items.compactMap(\.path)
+                    if !paths.isEmpty {
+                        let pasted = paths.map(BlockDrop.shellQuotePath).joined(separator: " ")
+                        try? await targetClient.terminalInput(sessionID: targetSessionID, blockID: targetBlockID, parts: [.paste(pasted)])
+                        self.store.lastStatusMessage = "Pasted \(paths.count) path(s)"
+                    }
+                    return
+                }
+                var stagedPaths: [String] = []
+                for (idx, item) in payload.items.enumerated() {
+                    let name = item.name ?? item.path.map { ($0 as NSString).lastPathComponent } ?? "file-\(idx)"
+                    let xferID = "upload:\(UUID().uuidString.lowercased())"
+                    let expectedSize = Int(item.size ?? 0)
+                    self.store.activeUploads.append(FileUploadState(
+                        id: xferID,
+                        fileName: name,
+                        totalBytes: expectedSize,
+                        batchID: batchID,
+                        index: idx,
+                        count: payload.items.count,
+                        direction: .crossHost,
+                        sourceBlockID: payload.sourceBlockID,
+                        targetBlockID: targetBlockID,
+                        phase: .queued
+                    ))
+                    do {
+                        let fileData = try await self.readSourceItemBytes(
+                            client: sourceClient,
+                            sessionID: payload.sourceSessionID,
+                            blockID: payload.sourceBlockID,
+                            item: item
+                        )
+                        try await self.uploadBytesToTerminal(
+                            client: targetClient,
+                            sessionID: targetSessionID,
+                            blockID: targetBlockID,
+                            uploadID: xferID,
+                            fileName: name,
+                            data: fileData,
+                            batchID: batchID,
+                            index: idx,
+                            count: payload.items.count
+                        )
+                        stagedPaths.append("./\(name)")
+                        self.updateTransferPhase(id: xferID, phase: .completed(remotePath: "./\(name)"))
+                    } catch is CancellationError {
+                        self.updateTransferPhase(id: xferID, phase: .cancelled)
+                        return
+                    } catch {
+                        self.updateTransferPhase(id: xferID, phase: .failed(error.localizedDescription))
+                        self.lastError = error.localizedDescription
+                    }
+                }
+                if !stagedPaths.isEmpty {
+                    let pasted = stagedPaths.map(BlockDrop.shellQuotePath).joined(separator: " ")
+                    try? await targetClient.terminalInput(sessionID: targetSessionID, blockID: targetBlockID, parts: [.paste(pasted)])
+                }
+                return
+            }
+
+            // Non-terminal block drop: run DropContentSender (`drag` -> sanitized `drop` -> `rex.data.bytes.v1`).
+            let firstName = payload.items.first?.name ?? "dropped item"
+            let totalSize = payload.items.reduce(0) { $0 + Int($1.size ?? 0) }
+            let xferID = "drop:\(UUID().uuidString.lowercased())"
+            self.store.activeUploads.append(FileUploadState(
+                id: xferID,
+                fileName: payload.items.count == 1 ? firstName : "\(firstName) (+\(payload.items.count - 1))",
+                totalBytes: totalSize,
+                batchID: batchID,
+                index: 0,
+                count: payload.items.count,
+                direction: sameHost ? .upload : .crossHost,
+                sourceBlockID: payload.sourceBlockID,
+                targetBlockID: targetBlockID,
+                phase: .queued
+            ))
+
+            let transport = LiveDropContentTransport(
+                sourceClient: sourceClient,
+                targetClient: targetClient,
+                sourceSessionID: payload.sourceSessionID,
+                targetSessionID: targetSessionID
+            ) { [weak self] sent, total in
+                Task { @MainActor [weak self] in
+                    self?.updateTransferPhase(id: xferID, phase: .uploading(bytesSent: sent, totalBytes: max(total, sent)))
+                }
+            }
+            let sender = DropContentSender(transport: transport)
+            do {
+                let outcome = try await sender.perform(
+                    query: BlockDrag.Query(
+                        sessionID: payload.sourceSessionID,
+                        sourceBlockID: payload.sourceBlockID,
+                        sourceHostID: sourceHostID,
+                        at: BlockDrag.Cell(x: payload.cell.x, y: payload.cell.y)
+                    ),
+                    target: BlockDrop.Target(
+                        sessionID: targetSessionID,
+                        blockID: targetBlockID,
+                        hostID: targetHostID,
+                        at: cell
+                    )
+                )
+                self.updateTransferPhase(id: xferID, phase: .completed(remotePath: nil))
+                self.store.lastStatusMessage = "Transferred \(outcome.droppedItemCount) item(s) (\(outcome.totalBytesTransferred) B)"
+            } catch is CancellationError {
+                self.updateTransferPhase(id: xferID, phase: .cancelled)
+            } catch {
+                self.updateTransferPhase(id: xferID, phase: .failed(error.localizedDescription))
+                self.lastError = error.localizedDescription
+                self.store.lastStatusMessage = "Drop failed: \(error.localizedDescription)"
+            }
+            self.syncDockBadge()
+        }
+        transferTasks[batchID] = task
+    }
 
     public func handleDroppedFiles(_ urls: [URL]) {
-        let batchID = UUID().uuidString.lowercased()
-        for (idx, url) in urls.enumerated() {
-            let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
-            let upload = FileUploadState(
-                fileName: url.lastPathComponent,
-                totalBytes: size,
-                batchID: batchID,
-                index: idx,
-                count: urls.count,
-                phase: .uploading(bytesSent: size, totalBytes: size)
-            )
-            store.activeUploads.append(upload)
-            _ = store.activity.upsert(ProgramActivityReport(
-                blockID: store.activeWindow?.splitTree.focusedPaneID ?? "upload",
-                sessionID: store.activeSessionID ?? "local",
-                windowID: store.activeWindow?.id ?? "w0",
-                programName: "Upload",
-                state: .done,
-                progress: 1.0,
-                message: "Queued \(url.lastPathComponent) over rex.data.bytes.v1"
-            ))
+        handleDroppedFiles(urls, onto: nil, at: nil)
+    }
+
+    public func handleDroppedFiles(_ urls: [URL], onto targetBlockID: String? = nil, at cell: DropCell? = nil) {
+        guard !urls.isEmpty else { return }
+        let resolvedBlockID = targetBlockID ?? store.activeWindow?.splitTree.focusedPaneID
+        guard let targetHostID = store.activeHostID,
+              let targetSessionID = store.activeSessionID,
+              let blockID = resolvedBlockID,
+              let client = clients[targetHostID] else {
+            for (idx, url) in urls.enumerated() {
+                let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+                store.activeUploads.append(FileUploadState(
+                    fileName: url.lastPathComponent,
+                    totalBytes: size,
+                    index: idx,
+                    count: urls.count,
+                    direction: .upload,
+                    targetBlockID: resolvedBlockID,
+                    phase: .failed("No active connection to target host")
+                ))
+            }
+            store.lastStatusMessage = "Connect to a host to transfer dropped files"
+            return
         }
-        syncDockBadge()
+
+        let targetHostIsLocal = store.hosts.first(where: { $0.id == targetHostID })?.isLocal ?? false
+        let targetBlock = store.activeWindow?.blocks[blockID]
+        let batchID = UUID().uuidString.lowercased()
+
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.transferTasks.removeValue(forKey: batchID) }
+
+            // Terminal pane drop: paste local shell-quoted paths directly; upload real bytes for remote hosts.
+            if targetBlock?.isTerminalShell == true {
+                if targetHostIsLocal {
+                    let quoted = urls.map { BlockDrop.shellQuotePath($0.path) }.joined(separator: " ")
+                    try? await client.terminalInput(sessionID: targetSessionID, blockID: blockID, parts: [.paste(quoted)])
+                    self.store.lastStatusMessage = "Pasted \(urls.count) path(s)"
+                    return
+                }
+                var uploadedPaths: [String] = []
+                for (idx, url) in urls.enumerated() {
+                    let fileName = url.lastPathComponent
+                    let fileSize = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+                    let xferID = "upload:\(UUID().uuidString.lowercased())"
+                    self.store.activeUploads.append(FileUploadState(
+                        id: xferID,
+                        fileName: fileName,
+                        totalBytes: fileSize,
+                        batchID: batchID,
+                        index: idx,
+                        count: urls.count,
+                        direction: .upload,
+                        targetBlockID: blockID,
+                        phase: .queued
+                    ))
+                    do {
+                        let data = try Data(contentsOf: url)
+                        try await self.uploadBytesToTerminal(
+                            client: client,
+                            sessionID: targetSessionID,
+                            blockID: blockID,
+                            uploadID: xferID,
+                            fileName: fileName,
+                            data: data,
+                            batchID: batchID,
+                            index: idx,
+                            count: urls.count
+                        )
+                        uploadedPaths.append("./\(fileName)")
+                        self.updateTransferPhase(id: xferID, phase: .completed(remotePath: "./\(fileName)"))
+                    } catch is CancellationError {
+                        self.updateTransferPhase(id: xferID, phase: .cancelled)
+                        return
+                    } catch {
+                        self.updateTransferPhase(id: xferID, phase: .failed(error.localizedDescription))
+                        self.lastError = error.localizedDescription
+                    }
+                }
+                if !uploadedPaths.isEmpty {
+                    let pasted = uploadedPaths.map(BlockDrop.shellQuotePath).joined(separator: " ")
+                    try? await client.terminalInput(sessionID: targetSessionID, blockID: blockID, parts: [.paste(pasted)])
+                }
+                return
+            }
+
+            // Non-terminal block drop (`fs.browser`, `viewer.file`, custom plugin): call `drop` + stream real file bytes.
+            let localItems: [(url: URL, item: BlockDrag.Item, size: Int)] = urls.map { url in
+                var isDir: ObjCBool = false
+                FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
+                let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+                let mime = isDir.boolValue
+                    ? "inode/directory"
+                    : (UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream")
+                let item = BlockDrag.Item(
+                    kind: isDir.boolValue ? "directory" : "file",
+                    name: url.lastPathComponent,
+                    mime: mime,
+                    size: Int64(size),
+                    path: url.path
+                )
+                return (url, item, size)
+            }
+
+            do {
+                let prepared = try BlockDrop.prepareItems(
+                    from: localItems.map(\.item),
+                    sourceHostID: targetHostIsLocal ? targetHostID : nil,
+                    targetHostID: targetHostID
+                )
+                let dropResp = try await client.blockDrop(
+                    sessionID: targetSessionID,
+                    blockID: blockID,
+                    at: cell,
+                    items: prepared
+                )
+                let sendEntries = dropResp.send ?? []
+                for entry in sendEntries {
+                    guard entry.item >= 0 && entry.item < localItems.count else { continue }
+                    let local = localItems[entry.item]
+                    let xferID = "upload:\(UUID().uuidString.lowercased())"
+                    self.store.activeUploads.append(FileUploadState(
+                        id: xferID,
+                        fileName: local.url.lastPathComponent,
+                        totalBytes: local.size,
+                        batchID: batchID,
+                        index: entry.item,
+                        count: max(1, sendEntries.count),
+                        direction: .upload,
+                        targetBlockID: blockID,
+                        phase: .queued
+                    ))
+                    do {
+                        let data = try Data(contentsOf: local.url)
+                        let stream = try await client.openBytesDataStream(
+                            sessionID: targetSessionID,
+                            blockID: blockID,
+                            dataRefID: entry.ref
+                        )
+                        defer { Task { await stream.close() } }
+                        let frames = BytesStreamCodec.encodeUploadFrames(data: data)
+                        var sent = 0
+                        for frame in frames {
+                            try Task.checkCancellation()
+                            try await stream.sendFrame(frame)
+                            if !frame.isEmpty {
+                                sent += frame.count
+                                self.updateTransferPhase(id: xferID, phase: .uploading(bytesSent: sent, totalBytes: max(1, data.count)))
+                            }
+                        }
+                        self.updateTransferPhase(id: xferID, phase: .completed(remotePath: nil))
+                    } catch is CancellationError {
+                        self.updateTransferPhase(id: xferID, phase: .cancelled)
+                        return
+                    } catch {
+                        self.updateTransferPhase(id: xferID, phase: .failed(error.localizedDescription))
+                        self.lastError = error.localizedDescription
+                    }
+                }
+                self.store.lastStatusMessage = "Dropped \(urls.count) item(s)"
+            } catch {
+                self.lastError = error.localizedDescription
+                self.store.lastStatusMessage = "Drop failed: \(error.localizedDescription)"
+            }
+            self.syncDockBadge()
+        }
+        transferTasks[batchID] = task
+    }
+
+    private func updateTransferPhase(id: String, phase: FileUploadState.Phase) {
+        if let idx = store.activeUploads.firstIndex(where: { $0.id == id }) {
+            store.activeUploads[idx].phase = phase
+        }
+    }
+
+    private func readSourceItemBytes(
+        client: PortalClient,
+        sessionID: String,
+        blockID: String,
+        item: DragDropItem
+    ) async throws -> Data {
+        if let b64 = item.data, let raw = Data(base64Encoded: b64) {
+            return raw
+        }
+        let ref: String
+        if let existing = item.ref, !existing.isEmpty {
+            ref = existing
+        } else if let path = item.path, !path.isEmpty {
+            ref = "download:\(UUID().uuidString.lowercased())"
+            try await client.fsDownloadBegin(sessionID: sessionID, blockID: blockID, ref: ref, paths: [path], recursive: false)
+        } else {
+            throw BlockDropError.missingSourceRef(itemIndex: 0)
+        }
+        let stream = try await client.openBytesDataStream(sessionID: sessionID, blockID: blockID, dataRefID: ref)
+        defer { Task { await stream.close() } }
+        try await stream.sendEndOfStream()
+        let raw = try await stream.readAll()
+        if let entries = try? USTARTarFileReader().readEntries(from: raw),
+           let firstFile = entries.first(where: { $0.kind == .file }) {
+            return firstFile.data
+        }
+        return raw
+    }
+
+    private func uploadBytesToTerminal(
+        client: PortalClient,
+        sessionID: String,
+        blockID: String,
+        uploadID: String,
+        fileName: String,
+        data: Data,
+        batchID: String,
+        index: Int,
+        count: Int
+    ) async throws {
+        try await client.terminalUploadBegin(
+            sessionID: sessionID,
+            blockID: blockID,
+            args: TerminalUploadBeginArgs(
+                ref: uploadID,
+                name: fileName,
+                size: data.count,
+                batch: batchID,
+                index: index,
+                count: count
+            )
+        )
+        let stream = try await client.openBytesDataStream(
+            sessionID: sessionID,
+            blockID: blockID,
+            dataRefID: uploadID
+        )
+        defer { Task { await stream.close() } }
+        var sent = 0
+        for frame in BytesStreamCodec.encodeUploadFrames(data: data) {
+            try Task.checkCancellation()
+            try await stream.sendFrame(frame)
+            if !frame.isEmpty {
+                sent += frame.count
+                updateTransferPhase(id: uploadID, phase: .uploading(bytesSent: sent, totalBytes: max(1, data.count)))
+            }
+        }
     }
 
     // MARK: - Go to Anything Items
@@ -795,6 +1316,57 @@ private struct ClientBlockOpenTransport: BlockOpenTransport {
 
     func fsSelected(sessionID: String, blockID: String) async throws -> FSSelectedResponse {
         try await client.fsSelected(sessionID: sessionID, blockID: blockID)
+    }
+}
+
+private struct LiveDropContentTransport: DropContentTransport {
+    let sourceClient: PortalClient
+    let targetClient: PortalClient
+    let sourceSessionID: String
+    let targetSessionID: String
+    let onProgress: @Sendable (Int, Int) -> Void
+
+    func drag(sessionID: String, blockID: String, at: DropCell) async throws -> BlockDragResponse {
+        try await sourceClient.blockDrag(sessionID: sourceSessionID, blockID: blockID, at: at)
+    }
+
+    func drop(sessionID: String, blockID: String, at: DropCell?, items: [DragDropItem]) async throws -> BlockDropResponse {
+        try await targetClient.blockDrop(sessionID: targetSessionID, blockID: blockID, at: at, items: items)
+    }
+
+    func streamContent(
+        sessionID: String,
+        sourceBlockID: String,
+        sourceRef: String,
+        targetBlockID: String,
+        targetRef: String
+    ) async throws -> Int {
+        let srcStream = try await sourceClient.openBytesDataStream(
+            sessionID: sourceSessionID,
+            blockID: sourceBlockID,
+            dataRefID: sourceRef
+        )
+        let dstStream = try await targetClient.openBytesDataStream(
+            sessionID: targetSessionID,
+            blockID: targetBlockID,
+            dataRefID: targetRef
+        )
+        defer {
+            Task {
+                await srcStream.close()
+                await dstStream.close()
+            }
+        }
+        try await srcStream.sendEndOfStream()
+        var total = 0
+        while let chunk = await srcStream.nextChunk() {
+            try Task.checkCancellation()
+            try await dstStream.sendFrame(chunk)
+            total += chunk.count
+            onProgress(total, total)
+        }
+        try await dstStream.sendEndOfStream()
+        return total
     }
 }
 
