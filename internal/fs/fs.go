@@ -28,9 +28,11 @@ type Creator struct{}
 
 func NewCreator() *Creator { return &Creator{} }
 
-func (c *Creator) Name() string        { return brand.CreatorFS }
-func (c *Creator) Title() string       { return "Files" }
-func (c *Creator) Description() string { return "Browse files and transfer files and directories with the client." }
+func (c *Creator) Name() string  { return brand.CreatorFS }
+func (c *Creator) Title() string { return "Files" }
+func (c *Creator) Description() string {
+	return "Browse files and transfer files and directories with the client."
+}
 
 func (c *Creator) Flavors() []server.FlavorInfo {
 	return []server.FlavorInfo{
@@ -100,6 +102,7 @@ type block struct {
 	isBrowser bool
 	browser   *fsbrowser.Browser
 	emit      func(name string, payload any)
+	exited    func(exitCode int, err string)
 	transfers map[string]server.DataProvider
 }
 
@@ -118,9 +121,18 @@ func (b *block) Start(ctx context.Context, blockID string) error {
 	if !b.isBrowser {
 		return nil
 	}
+	b.mu.Lock()
+	emit := b.emit
+	exited := b.exited
+	b.mu.Unlock()
+	var closeFn func()
+	if exited != nil {
+		closeFn = func() { exited(0, "") }
+	}
 	br, err := fsbrowser.New(fsbrowser.Options{
-		Dir:    b.workDir,
-		EmitFn: b.emit,
+		Dir:     b.workDir,
+		EmitFn:  emit,
+		CloseFn: closeFn,
 	})
 	if err != nil {
 		return err
@@ -152,7 +164,50 @@ func (b *block) SetEmitter(emit func(name string, payload any)) {
 	}
 }
 
-func (b *block) SetExited(fn func(exitCode int, err string)) {}
+func (b *block) SetExited(fn func(exitCode int, err string)) {
+	b.mu.Lock()
+	b.exited = fn
+	br := b.browser
+	b.mu.Unlock()
+	if br != nil && fn != nil {
+		br.SetCloseFn(func() { fn(0, "") })
+	}
+}
+
+func (b *block) openItemsFunc(ctx context.Context, info server.CallInfo) func(items []fsbrowser.Entry, index int) error {
+	if info.OpenItems == nil {
+		return nil
+	}
+	return func(entries []fsbrowser.Entry, index int) error {
+		openItems := make([]server.OpenItem, len(entries))
+		for i, ent := range entries {
+			kind := "file"
+			if ent.IsDir {
+				kind = "directory"
+			}
+			it := server.OpenItem{
+				Kind: kind,
+				Name: ent.Name,
+				Path: ent.Path,
+			}
+			if !ent.IsDir {
+				sz := ent.Size
+				it.Size = &sz
+				if mt := filetype.DetectFromName(ent.Name); mt != "" {
+					it.MIME = mt
+				}
+			}
+			openItems[i] = it
+		}
+		_, err := info.OpenItems(ctx, server.OpenItemsRequest{
+			Items:   openItems,
+			Index:   index,
+			Opener:  info.BlockID,
+			OwnerID: info.ClientID,
+		})
+		return err
+	}
+}
 
 func (b *block) DataRef(id string) (server.DataProvider, bool) {
 	b.mu.Lock()
@@ -410,7 +465,7 @@ func (b *block) Method(ctx context.Context, name string, args json.RawMessage) (
 		if s == "" {
 			s = in.Text
 		}
-		br.HandleInput(s)
+		br.HandleInputWithOpen(s, b.openItemsFunc(ctx, info))
 		return map[string]any{}, nil
 
 	case "send_key":
@@ -424,7 +479,7 @@ func (b *block) Method(ctx context.Context, name string, args json.RawMessage) (
 			Key string `json:"key"`
 		}
 		_ = json.Unmarshal(args, &in)
-		br.HandleKey(in.Key)
+		br.HandleKeyWithOpen(in.Key, b.openItemsFunc(ctx, info))
 		return map[string]any{}, nil
 
 	case "resize":

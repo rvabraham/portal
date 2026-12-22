@@ -1,5 +1,3 @@
-// Package viewer implements the com.superlogical.viewer built-in block creator
-// and its com.superlogical.viewer.file terminal-mode TUI viewer.
 package viewer
 
 import (
@@ -9,11 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
+	"image"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"charm.land/lipgloss/v2"
@@ -28,11 +27,13 @@ import (
 )
 
 const (
-	defaultCols = 100
-	defaultRows = 30
-	vtRingCap   = 256 * 1024
-	maxDropData = 64 * 1024 // 64 KiB total inline data per drop request
-	maxReadFile = 8 * 1024 * 1024
+	defaultCols        = 100
+	defaultRows        = 30
+	vtRingCap          = 2 * 1024 * 1024  // 2 MiB so Kitty image frames replay cleanly
+	maxDropData        = 64 * 1024        // 64 KiB total inline data per drop request
+	maxDropStreamBytes = 64 * 1024 * 1024 // 64 MiB max per streamed drop item
+	defaultDropTTL     = 2 * time.Minute
+	maxReadFile        = 8 * 1024 * 1024
 )
 
 // Item represents an open or dropped entry shown by the viewer.
@@ -76,13 +77,13 @@ func (c *Creator) Description() string {
 
 func (c *Creator) Flavors() []server.FlavorInfo {
 	return []server.FlavorInfo{{
-		Name:        "file",
-		Flavor:      brand.FlavorViewerFile,
-		Title:       "Viewer",
-		Description: "Shows one file as text, hex, JSON, CSV table, archive, folder, image preview, or info card.",
+		Name:          "file",
+		Flavor:        brand.FlavorViewerFile,
+		Title:         "Viewer",
+		Description:   "Shows one file as text, hex, JSON, CSV table, archive, folder, image preview, or info card.",
 		OptionsSchema: json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"}},"additionalProperties":false}`),
-		UI:          []string{"terminal"},
-		Drop:        []string{"file", "directory", "text/plain"},
+		UI:            []string{"terminal"},
+		Drop:          []string{"file", "directory", "text/plain"},
 		Open: []server.OpenClaim{{
 			Types: []string{"*/*"},
 			Rank:  "fallback",
@@ -125,18 +126,23 @@ func (c *Creator) Create(flavor string, options json.RawMessage) (server.BlockIm
 		return nil, server.ErrNotFound("unknown flavor: " + flavor)
 	}
 	var opts struct {
-		Path string `json:"path"`
+		Path      string `json:"path"`
+		HalfBlock bool   `json:"half_block"`
 	}
 	if len(options) > 0 {
 		_ = json.Unmarshal(options, &opts)
 	}
 	return &block{
-		initPath: expandHome(opts.Path),
-		cols:     defaultCols,
-		rows:     defaultRows,
-		mode:     modeAuto,
-		drops:    map[string]*dropStreamProvider{},
-		conns:    map[*consumer]bool{},
+		initPath:      expandHome(opts.Path),
+		halfBlockMode: opts.HalfBlock,
+		cols:          defaultCols,
+		rows:          defaultRows,
+		mode:          modeAuto,
+		dropTTL:       defaultDropTTL,
+		dropMaxBytes:  maxDropStreamBytes,
+		drops:         map[string]*dropStreamProvider{},
+		conns:         map[*consumer]bool{},
+		closeCh:       make(chan struct{}),
 	}, nil
 }
 
@@ -163,7 +169,7 @@ func (m viewMode) String() string {
 	case modeJSON:
 		return "json"
 	case modeCSV:
-		return "csv"
+		return "table"
 	case modeArchive:
 		return "archive"
 	case modeFolder:
@@ -176,6 +182,14 @@ func (m viewMode) String() string {
 		return "auto"
 	}
 }
+
+type tabViewMode int
+
+const (
+	tabAuto tabViewMode = iota
+	tabText
+	tabHex
+)
 
 type consumer struct {
 	sink   server.DataSink
@@ -191,48 +205,63 @@ type block struct {
 	emit     func(name string, payload any)
 	exited   func(code int, msg string)
 
-	vt     *ghostty.Terminal
-	ring   []byte
-	total  uint64
-	conns  map[*consumer]bool
-	closed bool
+	vt      *ghostty.Terminal
+	ring    []byte
+	total   uint64
+	conns   map[*consumer]bool
+	closed  bool
+	closeCh chan struct{}
 
 	cols int
 	rows int
 
-	items       []Item
-	index       int
-	activeMode  viewMode
-	mode        viewMode
-	showInfo    bool
-	forceHex    bool
-	scroll      int
-	filterMode  bool
-	filterInput string
-	filterQuery string
-	collapsed   bool // JSON top-level collapse toggle
-	errBanner   string
+	items         []Item
+	index         int
+	activeMode    viewMode
+	mode          viewMode
+	tabMode       tabViewMode
+	showInfo      bool
+	forceHex      bool
+	showList      bool
+	listScroll    int
+	scroll        int
+	filterMode    bool
+	filterInput   string
+	filterQuery   string
+	collapsed     bool // JSON top-level collapse toggle
+	errBanner     string
+	halfBlockMode bool
+	hasKittyImage bool
+	lastTitle     string
 
 	// Cached decoded representation for the current item.
-	loadedKey string
-	content   []byte
-	info      fileMeta
-	lines     []string
-	modeAuto  viewMode
+	loadedKey     string
+	content       []byte
+	info          fileMeta
+	lines         []string
+	modeAuto      viewMode
+	csvTable      *csvTable
+	archiveStack  []*archiveFrame
+	decodedImg    image.Image
+	decodedImgFmt string
+	imgErr        string
 
-	drops map[string]*dropStreamProvider
+	dropTTL      time.Duration
+	dropMaxBytes int64
+	drops        map[string]*dropStreamProvider
 }
 
 type fileMeta struct {
-	Name    string
-	Path    string
-	MIME    string
-	Size    int64
-	Mode    os.FileMode
-	ModTime time.Time
-	SHA256  string
-	IsDir   bool
-	InMem   bool
+	Name     string
+	Path     string
+	RealPath string
+	MIME     string
+	Size     int64
+	Mode     os.FileMode
+	ModTime  time.Time
+	SHA256   string
+	IsDir    bool
+	InMem    bool
 }
 
 func (b *block) Start(ctx context.Context, blockID string) error {
@@ -252,28 +281,48 @@ func (b *block) Start(ctx context.Context, blockID string) error {
 			Path: b.initPath,
 		}}
 		b.index = 0
+		b.showList = false
 		b.loadCurrentLocked()
 	}
 	b.writeFrameLocked([]byte("\x1b[?25l"))
-	b.renderLocked()
+	title := b.renderLocked()
+	emit := b.emit
 	b.mu.Unlock()
+	if title != "" && emit != nil {
+		emit("title_changed", map[string]any{"title": title})
+	}
 	return nil
 }
 
 func (b *block) Close(reason string) error {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	if b.closed {
+		b.mu.Unlock()
 		return nil
 	}
 	b.closed = true
+	close(b.closeCh)
+	b.resetViewResourcesLocked()
+	drops := make([]*dropStreamProvider, 0, len(b.drops))
+	for ref, p := range b.drops {
+		drops = append(drops, p)
+		delete(b.drops, ref)
+	}
 	for c := range b.conns {
 		c.once.Do(func() { close(c.stopCh) })
 		delete(b.conns, c)
 	}
+	if b.hasKittyImage && b.vt != nil {
+		b.vt.VTWrite([]byte(kittyClearSeq))
+		b.hasKittyImage = false
+	}
 	if b.vt != nil {
 		b.vt.Close()
 		b.vt = nil
+	}
+	b.mu.Unlock()
+	for _, p := range drops {
+		p.cancel()
 	}
 	return nil
 }
@@ -336,15 +385,19 @@ func (b *block) Method(ctx context.Context, name string, args json.RawMessage) (
 		b.mu.Lock()
 		b.items = in.Items
 		b.index = in.Index
-		b.scroll = 0
-		b.filterQuery = ""
-		b.filterMode = false
-		b.showInfo = false
-		b.forceHex = false
+		b.showList = len(in.Items) > 1
+		b.listScroll = 0
 		b.loadedKey = ""
 		b.loadCurrentLocked()
-		b.renderLocked()
+		if len(b.archiveStack) > 0 && len(b.archiveStack[len(b.archiveStack)-1].entries) > 1 {
+			b.showList = true
+		}
+		title := b.renderLocked()
+		emit := b.emit
 		b.mu.Unlock()
+		if title != "" && emit != nil {
+			emit("title_changed", map[string]any{"title": title})
+		}
 		return map[string]any{}, nil
 
 	case "drop":
@@ -383,7 +436,10 @@ func (b *block) Method(ctx context.Context, name string, args json.RawMessage) (
 
 		var newItems []Item
 		var sends []DropSendSpec
+		var title string
+		var emit func(string, any)
 		b.mu.Lock()
+		emit = b.emit
 		for i, it := range in.Items {
 			if it.Path != "" {
 				newItems = append(newItems, Item{
@@ -417,8 +473,11 @@ func (b *block) Method(ctx context.Context, name string, args json.RawMessage) (
 			// Request content stream via a new target-side data ref.
 			ref := "drop:" + uuid.NewString()
 			itemCopy := it
-			p := &dropStreamProvider{
-				onData: func(data []byte) {
+			p := newDropStreamProvider(
+				b.dropMaxBytes,
+				b.dropTTL,
+				b.closeCh,
+				func(data []byte) {
 					nm := itemCopy.Name
 					if nm == "" {
 						nm = "dropped-stream"
@@ -429,31 +488,54 @@ func (b *block) Method(ctx context.Context, name string, args json.RawMessage) (
 					}
 					sz := int64(len(data))
 					b.mu.Lock()
+					if b.closed {
+						b.mu.Unlock()
+						return
+					}
 					delete(b.drops, ref)
 					b.items = []Item{{Kind: "data", Name: nm, MIME: mt, Size: &sz, Data: data}}
 					b.index = 0
-					b.scroll = 0
+					b.showList = false
 					b.loadedKey = ""
 					b.loadCurrentLocked()
-					b.renderLocked()
+					t := b.renderLocked()
+					em := b.emit
+					b.mu.Unlock()
+					if t != "" && em != nil {
+						em("title_changed", map[string]any{"title": t})
+					}
+				},
+				func(err error) {
+					b.mu.Lock()
+					delete(b.drops, ref)
+					if err != nil && !b.closed {
+						b.errBanner = sanitizeSingleLine("drop failed: " + err.Error())
+						b.renderLocked()
+					}
 					b.mu.Unlock()
 				},
-			}
+				func() {
+					b.mu.Lock()
+					delete(b.drops, ref)
+					b.mu.Unlock()
+				},
+			)
 			b.drops[ref] = p
 			sends = append(sends, DropSendSpec{Item: i, Ref: ref})
 		}
 		if len(newItems) > 0 {
 			b.items = newItems
 			b.index = 0
-			b.scroll = 0
-			b.filterQuery = ""
-			b.showInfo = false
-			b.forceHex = false
+			b.showList = len(newItems) > 1
+			b.listScroll = 0
 			b.loadedKey = ""
 			b.loadCurrentLocked()
-			b.renderLocked()
+			title = b.renderLocked()
 		}
 		b.mu.Unlock()
+		if title != "" && emit != nil {
+			emit("title_changed", map[string]any{"title": title})
+		}
 		if len(sends) > 0 {
 			return map[string]any{"send": sends}, nil
 		}
@@ -521,8 +603,8 @@ func (b *block) Method(ctx context.Context, name string, args json.RawMessage) (
 
 func (b *block) handleInput(s string) {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	if b.closed {
+		b.mu.Unlock()
 		return
 	}
 	i := 0
@@ -535,14 +617,29 @@ func (b *block) handleInput(s string) {
 		case strings.HasPrefix(rest, "\x1b[B"):
 			b.handleKeyLocked("down")
 			i += 3
+		case strings.HasPrefix(rest, "\x1b[C"):
+			b.handleKeyLocked("right")
+			i += 3
+		case strings.HasPrefix(rest, "\x1b[D"):
+			b.handleKeyLocked("left")
+			i += 3
 		case strings.HasPrefix(rest, "\x1b[5~"):
 			b.handleKeyLocked("page_up")
 			i += 4
 		case strings.HasPrefix(rest, "\x1b[6~"):
 			b.handleKeyLocked("page_down")
 			i += 4
+		case strings.HasPrefix(rest, "\x1b[H"):
+			b.handleKeyLocked("home")
+			i += 3
+		case strings.HasPrefix(rest, "\x1b[F"):
+			b.handleKeyLocked("end")
+			i += 3
 		case rest[0] == '\x1b':
 			b.handleKeyLocked("escape")
+			i++
+		case rest[0] == '\t':
+			b.handleKeyLocked("tab")
 			i++
 		case rest[0] == '\r' || rest[0] == '\n':
 			b.handleKeyLocked("enter")
@@ -555,17 +652,27 @@ func (b *block) handleInput(s string) {
 			i++
 		}
 	}
-	b.renderLocked()
+	title := b.renderLocked()
+	emit := b.emit
+	b.mu.Unlock()
+	if title != "" && emit != nil {
+		emit("title_changed", map[string]any{"title": title})
+	}
 }
 
 func (b *block) handleKey(key string) {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	if b.closed {
+		b.mu.Unlock()
 		return
 	}
 	b.handleKeyLocked(strings.ToLower(key))
-	b.renderLocked()
+	title := b.renderLocked()
+	emit := b.emit
+	b.mu.Unlock()
+	if title != "" && emit != nil {
+		emit("title_changed", map[string]any{"title": title})
+	}
 }
 
 func (b *block) handleKeyLocked(key string) {
@@ -582,17 +689,18 @@ func (b *block) handleKeyLocked(key string) {
 			b.scroll = 0
 		case "backspace":
 			if len(b.filterInput) > 0 {
-				b.filterInput = b.filterInput[:len(b.filterInput)-1]
+				r := []rune(b.filterInput)
+				b.filterInput = string(r[:len(r)-1])
 			}
 		default:
-			if len(key) == 1 && key[0] >= 0x20 && key[0] <= 0x7e {
+			if len([]rune(key)) == 1 && key[0] >= 0x20 && key[0] != 0x7f {
 				b.filterInput += key
 			}
 		}
 		return
 	}
 
-	pageSize := b.rows - 4
+	pageSize := b.rows - 3
 	if pageSize < 1 {
 		pageSize = 1
 	}
@@ -614,10 +722,57 @@ func (b *block) handleKeyLocked(key string) {
 	case "g", "home":
 		b.scroll = 0
 	case "shift+g", "end":
-		b.scroll = 1 << 20
+		b.scroll = 1 << 22
+	case "n":
+		b.showList = !b.showList
+	case "tab":
+		b.showInfo = false
+		b.forceHex = false
+		b.scroll = 0
+		switch b.modeAuto {
+		case modeJSON, modeCSV:
+			switch b.tabMode {
+			case tabAuto:
+				b.tabMode = tabText
+			case tabText:
+				b.tabMode = tabHex
+			default:
+				b.tabMode = tabAuto
+			}
+		case modeText:
+			if b.tabMode == tabHex {
+				b.tabMode = tabAuto
+			} else {
+				b.tabMode = tabHex
+			}
+		case modeHex:
+			if b.tabMode == tabText {
+				b.tabMode = tabHex
+			} else {
+				b.tabMode = tabText
+			}
+		case modeImage:
+			if b.tabMode == tabHex {
+				b.tabMode = tabAuto
+			} else {
+				b.tabMode = tabHex
+			}
+		default:
+			if b.tabMode == tabHex {
+				b.tabMode = tabAuto
+			} else {
+				b.tabMode = tabHex
+			}
+		}
+		b.rebuildViewLocked()
 	case "h":
 		b.showInfo = false
 		b.forceHex = !b.forceHex
+		if b.forceHex {
+			b.tabMode = tabHex
+		} else {
+			b.tabMode = tabAuto
+		}
 		b.scroll = 0
 		b.rebuildViewLocked()
 	case "i":
@@ -625,7 +780,7 @@ func (b *block) handleKeyLocked(key string) {
 		b.scroll = 0
 		b.rebuildViewLocked()
 	case "c":
-		if b.modeAuto == modeJSON {
+		if b.modeAuto == modeJSON && b.tabMode == tabAuto {
 			b.collapsed = !b.collapsed
 			b.scroll = 0
 			b.rebuildViewLocked()
@@ -633,23 +788,89 @@ func (b *block) handleKeyLocked(key string) {
 	case "/":
 		b.filterMode = true
 		b.filterInput = b.filterQuery
+	case "enter", "l", "right":
+		// Re-drill into root archive summary after popping out with backspace.
+		if len(b.archiveStack) == 0 && b.modeAuto == modeArchive && len(b.content) > 0 {
+			nested, err := openArchive(b.info.Name, b.info.MIME, b.content, 0)
+			if err != nil {
+				b.errBanner = sanitizeSingleLine(err.Error())
+				return
+			}
+			b.archiveStack = append(b.archiveStack, nested)
+			if len(nested.entries) > 0 {
+				b.showList = len(nested.entries) > 1 || len(b.items) > 1
+				b.loadArchiveEntryLocked(nested, 0)
+			} else {
+				b.lines = []string{"  (empty archive)"}
+			}
+			return
+		}
+		// Drill into nested archive entry inside the current archive stack.
+		if len(b.archiveStack) > 0 && b.modeAuto == modeArchive && len(b.content) > 0 {
+			top := b.archiveStack[len(b.archiveStack)-1]
+			if top.selected >= 0 && top.selected < len(top.entries) {
+				ent := top.entries[top.selected]
+				mt := filetype.DetectFromNameAndBytes(ent.Name, b.content)
+				if isArchiveNameOrMIME(ent.Name, mt) {
+					nested, err := openArchive(filepath.Base(ent.Name), mt, b.content, len(b.archiveStack))
+					if err != nil {
+						b.errBanner = sanitizeSingleLine(err.Error())
+						return
+					}
+					b.archiveStack = append(b.archiveStack, nested)
+					if len(nested.entries) > 0 {
+						b.loadArchiveEntryLocked(nested, 0)
+					} else {
+						b.lines = []string{"  (empty archive)"}
+					}
+					return
+				}
+			}
+		}
+	case "backspace":
+		if len(b.archiveStack) > 0 {
+			b.archiveStack = b.archiveStack[:len(b.archiveStack)-1]
+			if len(b.archiveStack) > 0 {
+				parent := b.archiveStack[len(b.archiveStack)-1]
+				b.loadArchiveEntryLocked(parent, parent.selected)
+			} else {
+				// Popped out of root archive back to sibling file list.
+				b.loadedKey = ""
+				b.loadCurrentLocked()
+				if len(b.archiveStack) > 0 {
+					// If root item itself is an archive, stay on its summary instead of looping.
+					b.archiveStack = nil
+					b.modeAuto = modeArchive
+					b.errBanner = ""
+					b.lines = renderArchiveSummary(b.info.Name, b.info.MIME, b.content)
+				}
+			}
+		}
 	case "[":
+		if len(b.archiveStack) > 0 {
+			top := b.archiveStack[len(b.archiveStack)-1]
+			if len(top.entries) > 1 {
+				next := (top.selected - 1 + len(top.entries)) % len(top.entries)
+				b.loadArchiveEntryLocked(top, next)
+			}
+			return
+		}
 		if len(b.items) > 1 {
 			b.index = (b.index - 1 + len(b.items)) % len(b.items)
-			b.scroll = 0
-			b.filterQuery = ""
-			b.forceHex = false
-			b.showInfo = false
 			b.loadedKey = ""
 			b.loadCurrentLocked()
 		}
 	case "]":
+		if len(b.archiveStack) > 0 {
+			top := b.archiveStack[len(b.archiveStack)-1]
+			if len(top.entries) > 1 {
+				next := (top.selected + 1) % len(top.entries)
+				b.loadArchiveEntryLocked(top, next)
+			}
+			return
+		}
 		if len(b.items) > 1 {
 			b.index = (b.index + 1) % len(b.items)
-			b.scroll = 0
-			b.filterQuery = ""
-			b.forceHex = false
-			b.showInfo = false
 			b.loadedKey = ""
 			b.loadCurrentLocked()
 		}
@@ -660,10 +881,40 @@ func (b *block) handleKeyLocked(key string) {
 		} else if b.filterQuery != "" {
 			b.filterQuery = ""
 			b.scroll = 0
-		} else if b.exited != nil {
+		} else if key == "q" && b.exited != nil {
 			go b.exited(0, "")
 		}
 	}
+}
+
+func (b *block) breadcrumbPathLocked() string {
+	var parts []string
+	for _, fr := range b.archiveStack {
+		parts = append(parts, fr.name)
+		if fr.selected >= 0 && fr.selected < len(fr.entries) {
+			if fr == b.archiveStack[len(b.archiveStack)-1] {
+				parts = append(parts, filepath.Base(fr.entries[fr.selected].Name))
+			}
+		}
+	}
+	return strings.Join(parts, " · ")
+}
+
+func (b *block) activeTitleLocked() string {
+	if len(b.archiveStack) > 0 {
+		top := b.archiveStack[len(b.archiveStack)-1]
+		if top.selected >= 0 && top.selected < len(top.entries) {
+			return sanitizeTitle(filepath.Base(top.entries[top.selected].Name))
+		}
+		return sanitizeTitle(top.name)
+	}
+	if b.info.Name != "" {
+		return sanitizeTitle(b.info.Name)
+	}
+	if b.info.Path != "" {
+		return sanitizeTitle(filepath.Base(b.info.Path))
+	}
+	return ""
 }
 
 // --- server.DataProvider ---
@@ -757,9 +1008,31 @@ func (b *block) writeFrameLocked(data []byte) {
 	}
 }
 
-func (b *block) renderLocked() {
+func (b *block) siblingListLocked() (names []string, active int, inArchive bool) {
+	if len(b.archiveStack) > 0 {
+		top := b.archiveStack[len(b.archiveStack)-1]
+		names = make([]string, len(top.entries))
+		for i, e := range top.entries {
+			names[i] = e.DisplayName
+		}
+		return names, top.selected, true
+	}
+	names = make([]string, len(b.items))
+	for i, it := range b.items {
+		nm := it.Name
+		if nm == "" && it.Path != "" {
+			nm = filepath.Base(it.Path)
+		}
+		names[i] = sanitizeSingleLine(nm)
+	}
+	return names, b.index, false
+}
+
+// renderLocked writes one complete VT frame matching Rex's minimal viewer chrome
+// and returns a new title string when the active title changed.
+func (b *block) renderLocked() string {
 	if b.closed || b.vt == nil {
-		return
+		return ""
 	}
 	w := b.cols
 	if w < 20 {
@@ -770,36 +1043,38 @@ func (b *block) renderLocked() {
 		h = 6
 	}
 
-	headerStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#ffffff")).Background(lipgloss.Color("#2b3a67"))
-	footerStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#b0b7c3")).Background(lipgloss.Color("#1f2430"))
+	titleBold := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#c0caf5"))
 	dimStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#7f8794"))
+	divStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#414868"))
+	selItemStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#c0caf5"))
+	itemDimStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#9aa5ce"))
+	keyStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#c0caf5"))
 	errStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#ff6b6b")).Bold(true)
 
 	var sb strings.Builder
+	// Clear prior Kitty image placements so stale images never linger on redraw.
+	if b.hasKittyImage {
+		sb.WriteString(kittyClearSeq)
+		b.hasKittyImage = false
+	}
 	sb.WriteString("\x1b[2J\x1b[H")
 
-	if len(b.items) == 0 {
-		sb.WriteString(headerStyle.Render(padRight(" Viewer", w)) + "\r\n")
+	// Emit OSC 2 title sequence when active file changes.
+	var changedTitle string
+	curTitle := b.activeTitleLocked()
+	if curTitle != "" && curTitle != b.lastTitle {
+		b.lastTitle = curTitle
+		changedTitle = curTitle
+		sb.WriteString("\x1b]2;" + curTitle + "\x07")
+	}
+
+	if len(b.items) == 0 && b.errBanner == "" {
+		sb.WriteString(titleBold.Render("Viewer") + "\r\n")
 		sb.WriteString("\r\n")
 		sb.WriteString(dimStyle.Render("  No file open. Call com.superlogical.viewer.open or drop a file here.") + "\r\n")
 		b.writeFrameLocked([]byte(sb.String()))
-		return
+		return changedTitle
 	}
-
-	title := b.info.Name
-	if title == "" {
-		title = filepath.Base(b.info.Path)
-	}
-	modeLabel := b.activeMode.String()
-	if b.showInfo {
-		modeLabel = "info"
-	}
-	pos := ""
-	if len(b.items) > 1 {
-		pos = fmt.Sprintf(" [%d/%d]", b.index+1, len(b.items))
-	}
-	hdr := fmt.Sprintf(" %s%s  (%s | %s | %s)", title, pos, b.info.MIME, humanSize(b.info.Size), modeLabel)
-	sb.WriteString(headerStyle.Render(padRight(truncate(hdr, w), w)) + "\r\n")
 
 	bodyRows := h - 2
 	if b.filterMode || b.filterQuery != "" {
@@ -809,21 +1084,74 @@ func (b *block) renderLocked() {
 		bodyRows = 1
 	}
 
+	// Determine left sibling list width.
+	sibNames, sibActive, inArchive := b.siblingListLocked()
+	showList := b.showList && len(sibNames) > 0 && w >= 44
+	listW := 0
+	if showList {
+		switch {
+		case w <= 80:
+			listW = 16
+		case w <= 120:
+			listW = 20
+		default:
+			listW = 24
+		}
+	}
+	mainColOffset := 1
+	mainW := w
+	if showList {
+		mainColOffset = listW + 2 // 1-based column right after "│"
+		mainW = w - listW - 1
+		if mainW < 8 {
+			mainW = 8
+		}
+	}
+
+	// Prepare main pane lines + right header metadata.
+	var visible []string
+	var rightMeta string
+	var kittySeq string
+
+	isImageRender := b.errBanner == "" && !b.showInfo && b.activeMode == modeImage && b.decodedImg != nil
 	if b.errBanner != "" {
-		sb.WriteString(errStyle.Render(" "+b.errBanner) + "\r\n")
+		visible = []string{" " + errStyle.Render(sanitizeSingleLine(b.errBanner))}
+		rightMeta = b.activeMode.String()
+	} else if !b.showInfo && b.activeMode == modeCSV && b.csvTable != nil {
+		var firstVis, lastVis, totalRows int
+		visible, firstVis, lastVis, totalRows, b.scroll = b.csvTable.viewportLines(b.scroll, bodyRows, b.filterQuery)
+		if totalRows == 0 {
+			rightMeta = "table  0/0"
+		} else {
+			rightMeta = fmt.Sprintf("table  %d-%d/%d", firstVis, lastVis, totalRows)
+		}
+	} else if isImageRender {
+		ib := b.decodedImg.Bounds()
+		rightMeta = fmt.Sprintf("image  %d x %d", ib.Dx(), ib.Dy())
+		if b.halfBlockMode {
+			visible = renderImageHalfBlocks(b.decodedImg, mainW-1, bodyRows*2)
+		} else {
+			seq, err := encodeKittyImage(b.decodedImg, 2, mainColOffset, mainW, bodyRows)
+			if err != nil {
+				visible = []string{" " + errStyle.Render(sanitizeSingleLine("image encode error: "+err.Error()))}
+			} else {
+				kittySeq = seq
+			}
+		}
 	} else {
-		visible := b.lines
+		rawLines := b.lines
 		if b.filterQuery != "" && !b.showInfo {
 			q := strings.ToLower(b.filterQuery)
 			var matched []string
-			for _, ln := range b.lines {
+			for _, ln := range rawLines {
 				if strings.Contains(strings.ToLower(ln), q) {
 					matched = append(matched, ln)
 				}
 			}
-			visible = matched
+			rawLines = matched
 		}
-		maxScroll := len(visible) - bodyRows
+		total := len(rawLines)
+		maxScroll := total - bodyRows
 		if maxScroll < 0 {
 			maxScroll = 0
 		}
@@ -831,41 +1159,288 @@ func (b *block) renderLocked() {
 			b.scroll = maxScroll
 		}
 		end := b.scroll + bodyRows
-		if end > len(visible) {
-			end = len(visible)
+		if end > total {
+			end = total
 		}
-		for i := b.scroll; i < end; i++ {
-			sb.WriteString(visible[i] + "\x1b[K\r\n")
+		visible = rawLines[b.scroll:end]
+
+		modeLabel := b.activeMode.String()
+		if b.showInfo {
+			modeLabel = "info"
 		}
-		for i := end - b.scroll; i < bodyRows; i++ {
-			sb.WriteString("\x1b[K\r\n")
+		if b.showInfo {
+			rightMeta = "info"
+		} else if total == 0 {
+			rightMeta = fmt.Sprintf("%s  0/0", modeLabel)
+		} else {
+			rightMeta = fmt.Sprintf("%s  %d-%d/%d", modeLabel, b.scroll+1, end, total)
 		}
 	}
 
+	// Row 0: minimal header ("minified.json · 4 of 5" left, "json  1-14/245" right).
+	var hdrLeftPlain string
+	var hdrLeftStyled string
+	if inArchive {
+		bc := b.breadcrumbPathLocked()
+		top := b.archiveStack[len(b.archiveStack)-1]
+		pos := fmt.Sprintf(" · %d of %d", top.selected+1, len(top.entries))
+		hdrLeftPlain = bc + pos
+		hdrLeftStyled = titleBold.Render(bc) + dimStyle.Render(pos)
+	} else {
+		nm := sanitizeSingleLine(b.info.Name)
+		if nm == "" {
+			nm = sanitizeSingleLine(filepath.Base(b.info.Path))
+		}
+		if len(b.items) > 1 {
+			pos := fmt.Sprintf(" · %d of %d", b.index+1, len(b.items))
+			hdrLeftPlain = nm + pos
+			hdrLeftStyled = titleBold.Render(nm) + dimStyle.Render(pos)
+		} else {
+			hdrLeftPlain = nm
+			hdrLeftStyled = titleBold.Render(nm)
+		}
+	}
+	rightLen := len([]rune(rightMeta))
+	leftLen := len([]rune(hdrLeftPlain))
+	gap := w - leftLen - rightLen
+	if gap < 1 {
+		availLeft := w - rightLen - 1
+		if availLeft < 4 {
+			availLeft = 4
+		}
+		hdrLeftStyled = titleBold.Render(truncateEnd(hdrLeftPlain, availLeft))
+		gap = w - len([]rune(truncateEnd(hdrLeftPlain, availLeft))) - rightLen
+		if gap < 1 {
+			gap = 1
+		}
+	}
+	sb.WriteString(hdrLeftStyled + strings.Repeat(" ", gap) + dimStyle.Render(rightMeta) + "\r\n")
+
+	// Maintain sibling list scroll window so active item stays visible.
+	if showList {
+		if sibActive < b.listScroll {
+			b.listScroll = sibActive
+		}
+		if sibActive >= b.listScroll+bodyRows {
+			b.listScroll = sibActive - bodyRows + 1
+		}
+		if b.listScroll < 0 {
+			b.listScroll = 0
+		}
+	}
+
+	// Render body rows with optional left sibling list + vertical divider.
+	for row := 0; row < bodyRows; row++ {
+		if showList {
+			idx := b.listScroll + row
+			nameMax := listW - 3 // "❯ " + 1 trailing pad
+			if nameMax < 4 {
+				nameMax = 4
+			}
+			var cell string
+			if idx < len(sibNames) {
+				nm := sibNames[idx]
+				if inArchive {
+					nm = truncateMiddle(nm, nameMax)
+				} else {
+					nm = truncateEnd(nm, nameMax)
+				}
+				padded := padRight(nm, nameMax)
+				if idx == sibActive {
+					cell = selItemStyle.Render("❯ " + padded + " ")
+				} else {
+					cell = itemDimStyle.Render("  " + padded + " ")
+				}
+			} else {
+				cell = strings.Repeat(" ", listW)
+			}
+			sb.WriteString(cell + divStyle.Render("│"))
+		}
+		if row < len(visible) {
+			sb.WriteString(visible[row])
+		}
+		sb.WriteString("\r\n")
+	}
+
+	// Optional live filter bar.
 	if b.filterMode {
-		sb.WriteString(fmt.Sprintf(" /%s_\x1b[K\r\n", b.filterInput))
+		sb.WriteString(fmt.Sprintf(" /%s_%s\r\n", sanitizeSingleLine(b.filterInput), dimStyle.Render("  enter confirm · esc clear")))
 	} else if b.filterQuery != "" {
-		sb.WriteString(dimStyle.Render(fmt.Sprintf(" filter: %s (Esc to clear)", b.filterQuery)) + "\x1b[K\r\n")
+		sb.WriteString(dimStyle.Render(fmt.Sprintf(" filter: %s (Esc to clear)", sanitizeSingleLine(b.filterQuery))) + "\r\n")
 	}
 
-	hints := " j/k scroll  / filter  h hex  i info  [/] prev/next  q back/quit"
-	sb.WriteString(footerStyle.Render(padRight(truncate(hints, w), w)))
+	// Minimal dotted footer.
+	tabLabel := "hex"
+	switch b.activeMode {
+	case modeJSON, modeCSV:
+		tabLabel = "text"
+	case modeHex:
+		if b.modeAuto == modeJSON {
+			tabLabel = "json"
+		} else if b.modeAuto == modeCSV {
+			tabLabel = "table"
+		} else if b.modeAuto == modeImage {
+			tabLabel = "image"
+		} else {
+			tabLabel = "text"
+		}
+	case modeText:
+		tabLabel = "hex"
+	case modeImage:
+		tabLabel = "hex"
+	}
+	hint := func(k, lbl string) string {
+		return keyStyle.Render(k) + " " + dimStyle.Render(lbl)
+	}
+	sep := dimStyle.Render(" · ")
+	parts := []string{
+		hint("]", "next"),
+		hint("[", "previous"),
+		hint("n", "list"),
+	}
+	if inArchive {
+		parts = append(parts, hint("backspace", "out"))
+	}
+	if b.activeMode == modeText || b.activeMode == modeJSON || b.activeMode == modeCSV {
+		parts = append(parts, hint("/", "filter"))
+	}
+	parts = append(parts, hint("tab", tabLabel), hint("i", "details"))
+	sb.WriteString(strings.Join(parts, sep))
+
+	// Emit Kitty graphics overlay AFTER clearing/drawing chrome so it sits cleanly
+	// in the right image pane area without overlapping the left sibling list.
+	if kittySeq != "" {
+		sb.WriteString(kittySeq)
+		b.hasKittyImage = true
+	}
+
 	b.writeFrameLocked([]byte(sb.String()))
+	return changedTitle
 }
 
+// --- dropStreamProvider (rex.data.bytes.v1) ---
+
 type dropStreamProvider struct {
-	onData func([]byte)
+	maxBytes int64
+	closeCh  <-chan struct{}
+	onData   func([]byte)
+	onError  func(error)
+	onDone   func()
+
+	claimed  atomic.Bool
+	received atomic.Int64
+
+	mu       sync.Mutex
+	timer    *time.Timer
+	cancelFn context.CancelFunc
+}
+
+func newDropStreamProvider(
+	maxBytes int64,
+	ttl time.Duration,
+	closeCh <-chan struct{},
+	onData func([]byte),
+	onError func(error),
+	onDone func(),
+) *dropStreamProvider {
+	if maxBytes <= 0 {
+		maxBytes = maxDropStreamBytes
+	}
+	d := &dropStreamProvider{
+		maxBytes: maxBytes,
+		closeCh:  closeCh,
+		onData:   onData,
+		onError:  onError,
+		onDone:   onDone,
+	}
+	if ttl > 0 {
+		d.timer = time.AfterFunc(ttl, func() {
+			if d.claimed.CompareAndSwap(false, true) {
+				if d.onDone != nil {
+					d.onDone()
+				}
+			}
+		})
+	}
+	return d
+}
+
+func (d *dropStreamProvider) cancel() {
+	d.mu.Lock()
+	if d.timer != nil {
+		d.timer.Stop()
+		d.timer = nil
+	}
+	fn := d.cancelFn
+	d.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
 }
 
 func (d *dropStreamProvider) Attach(sink server.DataSink, resumeOffset uint64, resume bool, _, _ bool) (server.DetachFunc, error) {
-	return func() {}, nil
+	return nil, errors.New("drop ref only supports rex.data.bytes.v1")
 }
-func (d *dropStreamProvider) TotalSent() uint64 { return 0 }
+
+func (d *dropStreamProvider) TotalSent() uint64 { return uint64(d.received.Load()) }
 func (d *dropStreamProvider) RingStart() uint64 { return 0 }
+
 func (d *dropStreamProvider) ServeBytes(ctx context.Context, stream server.BytesStream) error {
+	if !d.claimed.CompareAndSwap(false, true) {
+		return errors.New("drop ref already claimed or expired")
+	}
+	sctx, cancel := context.WithCancel(ctx)
+	d.mu.Lock()
+	if d.timer != nil {
+		d.timer.Stop()
+		d.timer = nil
+	}
+	d.cancelFn = cancel
+	d.mu.Unlock()
+	defer cancel()
+
+	// Cancel reading if the owning viewer block closes mid-transfer.
+	stopWatch := make(chan struct{})
+	defer close(stopWatch)
+	if d.closeCh != nil {
+		go func() {
+			select {
+			case <-d.closeCh:
+				cancel()
+			case <-stopWatch:
+			}
+		}()
+	}
+
 	var buf bytes.Buffer
-	if _, err := server.ReadAllBytes(stream, &buf); err != nil {
-		return err
+	var total int64
+	for {
+		if err := sctx.Err(); err != nil {
+			if d.onError != nil {
+				d.onError(err)
+			}
+			return err
+		}
+		chunk, eof, err := stream.ReadChunk()
+		if err != nil {
+			if d.onError != nil {
+				d.onError(err)
+			}
+			return err
+		}
+		if eof {
+			break
+		}
+		if total+int64(len(chunk)) > d.maxBytes {
+			limitErr := fmt.Errorf("dropped item exceeds %s limit", humanSize(d.maxBytes))
+			if d.onError != nil {
+				d.onError(limitErr)
+			}
+			return limitErr
+		}
+		buf.Write(chunk)
+		total += int64(len(chunk))
+		d.received.Store(total)
 	}
 	if d.onData != nil {
 		d.onData(buf.Bytes())
@@ -903,14 +1478,7 @@ func padRight(s string, w int) string {
 }
 
 func truncate(s string, w int) string {
-	r := []rune(s)
-	if len(r) <= w {
-		return s
-	}
-	if w <= 1 {
-		return string(r[:w])
-	}
-	return string(r[:w-1]) + "…"
+	return truncateEnd(s, w)
 }
 
 func humanSize(n int64) string {
@@ -920,10 +1488,8 @@ func humanSize(n int64) string {
 	case n >= 1<<20:
 		return fmt.Sprintf("%.1fM", float64(n)/(1<<20))
 	case n >= 1<<10:
-		return fmt.Sprintf("%.1fK", float64(n)/(1<<10))
+		return fmt.Sprintf("%.1fk", float64(n)/(1<<10))
 	default:
 		return fmt.Sprintf("%dB", n)
 	}
 }
-
-var _ = io.EOF

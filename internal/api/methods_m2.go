@@ -59,6 +59,15 @@ func (r *Router) callInfoFor(srv *server.Server, conn *server.Conn, sess *server
 			}
 			return t.String(), protocol.RetentionMS, nil
 		},
+		OpenItems: func(callCtx context.Context, req server.OpenItemsRequest) (server.OpenItemsResult, error) {
+			if req.Opener == "" {
+				req.Opener = blockID
+			}
+			if req.OwnerID == "" {
+				req.OwnerID = cid
+			}
+			return srv.OpenItems(callCtx, sess, req)
+		},
 	}
 }
 
@@ -68,11 +77,11 @@ func (r *Router) handleM2(ctx context.Context, srv *server.Server, conn *server.
 	case "session.new_layer":
 		res, err := withIdempotency(srv, conn, method, payload, func() (any, error) {
 			var req struct {
-				SessionID string     `json:"session_id"`
-				WindowID  string     `json:"window_id"`
-				Bounds    *[4]float64 `json:"bounds"`
+				SessionID string          `json:"session_id"`
+				WindowID  string          `json:"window_id"`
+				Bounds    *[4]float64     `json:"bounds"`
 				Layout    json.RawMessage `json:"layout"`
-				Focus     *bool      `json:"focus"`
+				Focus     *bool           `json:"focus"`
 			}
 			if err := json.Unmarshal(payload, &req); err != nil {
 				return nil, server.ErrBadRequest("input: decoding: " + err.Error())
