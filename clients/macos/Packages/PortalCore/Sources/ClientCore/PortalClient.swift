@@ -728,15 +728,9 @@ public actor PortalClient {
         method: String,
         args: Args
     ) async throws -> Result {
-        struct Req: Encodable {
-            let session_id: String
-            let block_id: String
-            let method: String
-            let args: Args
-        }
-        return try await call(
+        try await call(
             method: "block.method",
-            payload: Req(session_id: sessionID, block_id: blockID, method: method, args: args)
+            payload: BlockMethodRequest(session_id: sessionID, block_id: blockID, method: method, args: args)
         )
     }
 
@@ -808,6 +802,13 @@ public actor PortalClient {
         struct Req: Encodable { let name: String }
         try await callVoid(method: "server.plugin_restart", payload: Req(name: name))
     }
+}
+
+private struct BlockMethodRequest<Args: Encodable>: Encodable {
+    let session_id: String
+    let block_id: String
+    let method: String
+    let args: Args
 }
 
 // MARK: - Terminal Data Stream Actor (HELLO / WELCOME / RESUME)
