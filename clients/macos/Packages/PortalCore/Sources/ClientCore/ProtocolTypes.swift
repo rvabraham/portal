@@ -160,6 +160,12 @@ public struct ControlResponseError: Codable, Error, Equatable, Sendable {
     public let code: String
     public let message: String
     public let status: Int
+
+    public init(code: String, message: String, status: Int = 400) {
+        self.code = code
+        self.message = message
+        self.status = status
+    }
 }
 
 public struct ControlRequestEnvelope<Payload: Encodable>: Encodable {
