@@ -623,7 +623,7 @@ public final class AppController: PortalAutomationBridge {
            let selItems = selected.items, !selItems.isEmpty {
             let dragItems = selItems.map { item in
                 DragDropItem(
-                    kind: item.kind ?? "file",
+                    kind: item.kind,
                     name: item.name,
                     mime: item.mime,
                     size: item.size,

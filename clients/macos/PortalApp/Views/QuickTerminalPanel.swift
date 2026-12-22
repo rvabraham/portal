@@ -1,4 +1,5 @@
 import AppKit
+import ClientCore
 import Features
 import SwiftUI
 

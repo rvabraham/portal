@@ -129,7 +129,7 @@ private final class PromiseCallbackBox: @unchecked Sendable {
     init(_ handler: @escaping (Error?) -> Void) { self.handler = handler }
 }
 
-final class FSBrowserFilePromiseDelegate: NSObject, @preconcurrency NSFilePromiseProviderDelegate, @unchecked Sendable {
+final class FSBrowserFilePromiseDelegate: NSObject, NSFilePromiseProviderDelegate, @unchecked Sendable {
     let fileName: String
     let isDirectory: Bool
     let writer: @Sendable (URL) async throws -> Void
@@ -165,7 +165,7 @@ final class FSBrowserFilePromiseDelegate: NSObject, @preconcurrency NSFilePromis
 // MARK: - Per-Pane Interactive AppKit Host (`NSDraggingDestination` + `NSDraggingSource`)
 
 @MainActor
-final class PaneInteractiveHostNSView: NSView, @preconcurrency NSDraggingSource {
+final class PaneInteractiveHostNSView: NSView, NSDraggingSource {
     let paneID: String
     let isFSBrowser: Bool
     let surfaceView: TerminalSurfaceView
@@ -418,7 +418,7 @@ struct PaneHeaderDragHandle: NSViewRepresentable {
 }
 
 @MainActor
-final class PaneHeaderDragSourceNSView: NSView, @preconcurrency NSDraggingSource {
+final class PaneHeaderDragSourceNSView: NSView, NSDraggingSource {
     var paneID: String = ""
     var title: String = ""
     var isNonTerminal: Bool = false
