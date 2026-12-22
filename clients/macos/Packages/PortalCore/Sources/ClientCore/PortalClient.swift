@@ -710,6 +710,104 @@ public actor PortalClient {
         try await stream.connect(ticket: ticket)
         return stream
     }
+
+    // MARK: - API Rev 64: Block Creators, Open Items, Viewer, FS Selected, Drag-Drop & Plugins
+
+    public func listBlockCreators() async throws -> [BlockCreatorInfo] {
+        let resp: BlockCreatorListResponse = try await call(method: "block_creator.list", payload: EmptyObject())
+        return resp.creators
+    }
+
+    public func openItems(_ request: SessionOpenItemsRequest) async throws -> SessionOpenItemsResponse {
+        try await call(method: "session.open_items", payload: request)
+    }
+
+    public func callBlockMethod<Args: Encodable, Result: Decodable>(
+        sessionID: String,
+        blockID: String,
+        method: String,
+        args: Args
+    ) async throws -> Result {
+        struct Req: Encodable {
+            let session_id: String
+            let block_id: String
+            let method: String
+            let args: Args
+        }
+        return try await call(
+            method: "block.method",
+            payload: Req(session_id: sessionID, block_id: blockID, method: method, args: args)
+        )
+    }
+
+    public func fsSelected(sessionID: String, blockID: String) async throws -> FSSelectedResponse {
+        try await callBlockMethod(
+            sessionID: sessionID,
+            blockID: blockID,
+            method: "selected",
+            args: EmptyObject()
+        )
+    }
+
+    public func viewerOpen(
+        sessionID: String,
+        blockID: String,
+        items: [OpenItemInput],
+        index: Int = 0
+    ) async throws -> ViewerOpenResponse {
+        try await callBlockMethod(
+            sessionID: sessionID,
+            blockID: blockID,
+            method: "open",
+            args: ViewerOpenArgs(items: items, index: index)
+        )
+    }
+
+    public func viewerDrop(
+        sessionID: String,
+        blockID: String,
+        at: DropCell? = nil,
+        items: [DragDropItem]
+    ) async throws -> BlockDropResponse {
+        try await callBlockMethod(
+            sessionID: sessionID,
+            blockID: blockID,
+            method: "drop",
+            args: BlockDropArgs(at: at, items: items)
+        )
+    }
+
+    public func blockDrag(
+        sessionID: String,
+        blockID: String,
+        at: DropCell? = nil
+    ) async throws -> BlockDragResponse {
+        try await callBlockMethod(
+            sessionID: sessionID,
+            blockID: blockID,
+            method: "drag",
+            args: BlockDragArgs(at: at)
+        )
+    }
+
+    public func blockDrop(
+        sessionID: String,
+        blockID: String,
+        at: DropCell? = nil,
+        items: [DragDropItem]
+    ) async throws -> BlockDropResponse {
+        try await callBlockMethod(
+            sessionID: sessionID,
+            blockID: blockID,
+            method: "drop",
+            args: BlockDropArgs(at: at, items: items)
+        )
+    }
+
+    public func pluginRestart(name: String) async throws {
+        struct Req: Encodable { let name: String }
+        try await callVoid(method: "server.plugin_restart", payload: Req(name: name))
+    }
 }
 
 // MARK: - Terminal Data Stream Actor (HELLO / WELCOME / RESUME)

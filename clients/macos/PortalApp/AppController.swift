@@ -206,6 +206,16 @@ public final class AppController: PortalAutomationBridge {
             guard let self, let bid = self.store.activeWindow?.splitTree.focusedPaneID else { return [] }
             return self.previewLinesByBlock[bid] ?? []
         }
+        callbacks.onRestartPlugin = { [weak self] pluginName in
+            Task { @MainActor in
+                await self?.restartPlugin(name: pluginName)
+            }
+        }
+        callbacks.onOpenSelectedItem = { [weak self] blockID in
+            Task { @MainActor in
+                await self?.openSelectedItemInBrowser(blockID: blockID)
+            }
+        }
 
         self.actionRouter = PortalActionRouter(
             store: store,
@@ -274,8 +284,20 @@ public final class AppController: PortalAutomationBridge {
             }
         }
 
+        Task { [weak self] in
+            let events = await client.eventStream()
+            for await event in events {
+                await MainActor.run {
+                    self?.store.applyControlEvent(event)
+                }
+            }
+        }
+
         do {
             _ = try await client.connect()
+            if let creators = try? await client.listBlockCreators() {
+                store.applyBlockCreatorsChanged(creators)
+            }
             let sessions = try await client.attachAll(eventScope: "all")
             store.applySessionList(hostID: config.id, entries: sessions)
             if let first = sessions.first {
@@ -508,6 +530,51 @@ public final class AppController: PortalAutomationBridge {
         }
     }
 
+    // MARK: - API Rev 64: Custom Blocks, Open Items & Plugin Lifecycle
+
+    public func restartPlugin(name: String) async {
+        store.markPluginRestarting(name: name)
+        guard let hid = store.activeHostID, let client = clients[hid] else {
+            store.lastStatusMessage = "Restart requested for \(name) (offline)"
+            return
+        }
+        do {
+            try await client.pluginRestart(name: name)
+            store.markPluginHealthy(name: name)
+            if let creators = try? await client.listBlockCreators() {
+                store.applyBlockCreatorsChanged(creators)
+            }
+        } catch {
+            lastError = error.localizedDescription
+            store.lastStatusMessage = "Failed to restart \(name): \(error.localizedDescription)"
+        }
+    }
+
+    public func openSelectedItemInBrowser(blockID: String) async {
+        guard let hid = store.activeHostID,
+              let sid = store.activeSessionID,
+              let client = clients[hid] else {
+            store.lastStatusMessage = "Open selected requires an active connection"
+            return
+        }
+        let scheduler = BlockOpenScheduler(transport: ClientBlockOpenTransport(client: client))
+        do {
+            if let resp = try await scheduler.openSelectedFromFSBrowser(
+                sessionID: sid,
+                browserBlockID: blockID,
+                openerBlockID: blockID,
+                hostID: hid
+            ) {
+                store.lastStatusMessage = "Opened \(resp.mime) in \(resp.flavor)"
+            } else {
+                store.lastStatusMessage = "Nothing selected in file browser"
+            }
+        } catch {
+            lastError = error.localizedDescription
+            store.lastStatusMessage = error.localizedDescription
+        }
+    }
+
     // MARK: - File Drag-and-Drop Uploads (`rex.data.bytes.v1`)
 
     public func handleDroppedFiles(_ urls: [URL]) {
@@ -712,6 +779,22 @@ public final class AppController: PortalAutomationBridge {
             return dispatcher.dispatch(byTitle.id, source: .appleScript)
         }
         return .rejected("Action not found: \(idOrTitle)")
+    }
+}
+
+private struct ClientBlockOpenTransport: BlockOpenTransport {
+    let client: PortalClient
+
+    func listCreators() async throws -> [BlockCreatorInfo] {
+        try await client.listBlockCreators()
+    }
+
+    func openItems(_ request: SessionOpenItemsRequest) async throws -> SessionOpenItemsResponse {
+        try await client.openItems(request)
+    }
+
+    func fsSelected(sessionID: String, blockID: String) async throws -> FSSelectedResponse {
+        try await client.fsSelected(sessionID: sessionID, blockID: blockID)
     }
 }
 

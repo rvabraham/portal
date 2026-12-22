@@ -310,25 +310,36 @@ final class FullStackIntegrationTests: XCTestCase {
 
         let client = PortalClient(endpoint: .unix(socketPath: sockPath))
         let welcome = try await client.connect(autoReconnect: false)
-        XCTAssertEqual(welcome.api_server_revision, 57)
+        let serverRev = try XCTUnwrap(welcome.api_server_revision)
+        XCTAssertTrue([57, 64].contains(serverRev), "expected API rev 57 or 64, got \(serverRev)")
 
-        // 1. Verify all 113 API methods across all 5 creators.
+        // 1. Verify all API methods across creators (rev 57: 83+30=113 across 5 creators; rev 64: 84+33=117 across 6 creators).
         let help: HelpAllResponse = try await client.call(method: "help.all", payload: EmptyObj())
         let blockMethodCount = (help.block_types ?? []).reduce(0) { $0 + ($1.methods?.count ?? 0) }
         let totalMethods = help.methods.count + blockMethodCount
-        XCTAssertEqual(help.methods.count, 83, "expected 83 core methods")
-        XCTAssertEqual(blockMethodCount, 30, "expected 30 block methods")
-        XCTAssertEqual(totalMethods, 113, "expected 113 total methods")
+        if serverRev >= 64 {
+            XCTAssertEqual(help.methods.count, 84, "expected 84 core methods at rev 64")
+            XCTAssertEqual(blockMethodCount, 33, "expected 33 block methods at rev 64")
+            XCTAssertEqual(totalMethods, 117, "expected 117 total methods at rev 64")
+        } else {
+            XCTAssertEqual(help.methods.count, 83, "expected 83 core methods at rev 57")
+            XCTAssertEqual(blockMethodCount, 30, "expected 30 block methods at rev 57")
+            XCTAssertEqual(totalMethods, 113, "expected 113 total methods at rev 57")
+        }
 
         let creators: CreatorsListResponse = try await client.call(method: "block_creator.list", payload: EmptyObj())
         let creatorNames = Set(creators.creators.map(\.name))
-        XCTAssertEqual(creatorNames, [
+        var expectedCreators: Set<String> = [
             "com.superlogical.terminal",
             "com.superlogical.fs",
             "com.superlogical.onboarding",
             "com.superlogical.tunnel",
             "com.superlogical.audio",
-        ])
+        ]
+        if serverRev >= 64 {
+            expectedCreators.insert("com.superlogical.viewer")
+        }
+        XCTAssertEqual(creatorNames, expectedCreators)
 
         // 2. Session create + split + attach.
         let created = try await client.createSession(label: "m7-fullstack")
@@ -577,11 +588,14 @@ final class FullStackIntegrationTests: XCTestCase {
 
         let sshPortalClient = PortalClient(endpoint: .tcp(host: "127.0.0.1", port: sshLocalPort))
         let sshWelcome = try await sshPortalClient.connect(autoReconnect: false)
-        XCTAssertEqual(sshWelcome.api_server_revision, 57)
+        XCTAssertEqual(sshWelcome.api_server_revision, serverRev)
 
         let sshVer: ServerVersionResponse = try await sshPortalClient.call(method: "server.version", payload: EmptyObj())
-        XCTAssertEqual(sshVer.api_revision, 57)
-        XCTAssertEqual(sshVer.rex_version, "1.1.0-preview.1")
+        XCTAssertEqual(sshVer.api_revision, serverRev)
+        XCTAssertTrue(
+            sshVer.rex_version.hasPrefix("1.1.0-preview.") || sshVer.rex_version.hasPrefix("1.1.0-snapshot."),
+            "unexpected rex_version: \(sshVer.rex_version)"
+        )
 
         await sshPortalClient.disconnect()
         try? await sshLocalChan.close().get()

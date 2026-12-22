@@ -42,14 +42,24 @@ public struct BlockState: Identifiable, Equatable, Sendable {
     public var creatorName: String
     public var flavor: String
     public var owner: String?
+    public var ui: [String]?
+    public var drop: [String]?
+    public var pluginName: String?
 
-    public init(from wire: ViewBlock, existingTitle: String? = nil) {
+    public init(from wire: ViewBlock, existingTitle: String? = nil, pluginName: String? = nil) {
         self.id = wire.block_id
         self.label = wire.label
         self.title = existingTitle ?? (wire.label.isEmpty ? "shell" : wire.label)
         self.creatorName = wire.creator_name
         self.flavor = wire.flavor
         self.owner = wire.owner
+        self.ui = wire.ui
+        self.drop = wire.drop
+        self.pluginName = pluginName ?? BlockTracker.defaultPluginName(forCreator: wire.creator_name)
+    }
+
+    public var isTerminalShell: Bool {
+        flavor == PortalProtocol.flavorTerminalShell || creatorName == PortalProtocol.creatorTerminal
     }
 }
 
@@ -243,6 +253,7 @@ public final class PortalStore {
     public var clipboardPolicy = ClipboardPolicyController()
     public var updateConfig = UpdateFeedConfig()
     public var activeUploads: [FileUploadState] = []
+    public var blockTracker = BlockTracker()
 
     public init() {
         let local = HostState(
@@ -322,6 +333,7 @@ public final class PortalStore {
                         from: wireBlock,
                         existingTitle: existingBlocks[wireBlock.block_id]?.title
                     )
+                    blockTracker.registerBlock(blockID: wireBlock.block_id, creatorName: wireBlock.creator_name)
                 }
                 if layer.kind == "tiled", let layout = layer.layout {
                     rootNode = Self.convertViewNode(layout, fallbackID: layer.layer_id)
@@ -570,9 +582,71 @@ public final class PortalStore {
             scrollbackLines = max(100, Int(asDouble(10_000)))
         case "confirm.close":
             confirmClose = asBool()
+        case "app.version.update.channel":
+            if let ch = ReleaseChannel(rawValue: value.lowercased()) {
+                updateConfig.channel = ch
+            }
         default:
             break
         }
+    }
+
+    // MARK: - Plugin Lifecycle & Block Creator Events (API rev 64)
+
+    public func applyControlEvent(_ event: ControlEvent) {
+        let decoder = JSONDecoder()
+        switch event.type {
+        case "block_creators_changed":
+            if let payload = try? decoder.decode(BlockCreatorsChangedEvent.self, from: event.rawJSON),
+               let creators = payload.creators {
+                applyBlockCreatorsChanged(creators)
+            }
+        case "block_unavailable":
+            if let payload = try? decoder.decode(BlockUnavailableEvent.self, from: event.rawJSON) {
+                applyBlockUnavailable(payload)
+            }
+        case "plugin_crashed":
+            if let payload = try? decoder.decode(PluginCrashedEvent.self, from: event.rawJSON) {
+                applyPluginCrashed(payload)
+            }
+        case "plugin_failed":
+            if let payload = try? decoder.decode(PluginFailedEvent.self, from: event.rawJSON) {
+                applyPluginFailed(payload)
+            }
+        default:
+            break
+        }
+    }
+
+    public func applyBlockCreatorsChanged(_ creators: [BlockCreatorInfo]) {
+        blockTracker.applyCreatorsChanged(creators)
+        lastStatusMessage = "Updated block creators (\(creators.count))"
+    }
+
+    public func applyBlockUnavailable(_ event: BlockUnavailableEvent) {
+        blockTracker.applyBlockUnavailable(event)
+        lastStatusMessage = event.message ?? "Block \(event.block_id) unavailable"
+    }
+
+    public func applyPluginCrashed(_ event: PluginCrashedEvent) {
+        blockTracker.applyPluginCrashed(event)
+        let backoff = event.backoff_seconds ?? BlockTracker.defaultBackoffSeconds(forAttempt: event.attempt ?? 1)
+        lastStatusMessage = "Plugin \(event.plugin) crashed (retrying in \(backoff)s)"
+    }
+
+    public func applyPluginFailed(_ event: PluginFailedEvent) {
+        blockTracker.applyPluginFailed(event)
+        lastStatusMessage = "Plugin \(event.plugin) failed"
+    }
+
+    public func markPluginRestarting(name: String) {
+        blockTracker.markPluginRestarting(name: name)
+        lastStatusMessage = "Restarting plugin \(name)…"
+    }
+
+    public func markPluginHealthy(name: String) {
+        blockTracker.markPluginHealthy(name: name)
+        lastStatusMessage = "Plugin \(name) healthy"
     }
 
     // MARK: - Local Workspace Mutations (Tabs, Sessions, Splits, Navigation)

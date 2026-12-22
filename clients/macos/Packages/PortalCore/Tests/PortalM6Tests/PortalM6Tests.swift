@@ -17,8 +17,11 @@ final class PortalM6Tests: XCTestCase {
         XCTAssertEqual(ActionCatalog.all.count, 238, "Expected 238 dotted macOS action IDs")
         XCTAssertEqual(ActionCatalog.all.filter { !$0.isSetting }.count, 151)
         XCTAssertEqual(ActionCatalog.all.filter(\.isSetting).count, 87)
-        // Oracle actions.txt has 31 non-empty lines = 1 header row + 30 block methods (matching api-list-preview-table.txt 30/30).
-        XCTAssertEqual(BlockActionCatalog.all.count, 30, "Expected 30 block methods matching portal actions")
+        // Oracle actions.txt at API rev 64 has 34 non-empty lines = 1 header row + 33 block methods.
+        XCTAssertEqual(BlockActionCatalog.all.count, 33, "Expected 33 block methods matching portal actions (rev 64)")
+        XCTAssertNotNil(BlockActionCatalog.byID["com.superlogical.fs.selected"])
+        XCTAssertNotNil(BlockActionCatalog.byID["com.superlogical.viewer.open"])
+        XCTAssertNotNil(BlockActionCatalog.byID["com.superlogical.viewer.drop"])
         XCTAssertEqual(SettingsCatalog.all.count, 150, "Expected 150 macOS settings rows")
         XCTAssertEqual(Set(ActionCatalog.all.map(\.id)).count, 238)
         XCTAssertEqual(Set(SettingsCatalog.all.map(\.key)).count, 150)
@@ -386,7 +389,7 @@ final class PortalM6Tests: XCTestCase {
             XCTAssertFalse(res.message.hasPrefix("Unhandled action"), "Action \(def.id) fell through unhandled")
         }
 
-        // 2. Every single one of the 30 BlockActionCatalog server actions must be explicitly handled.
+        // 2. Every single one of the 33 BlockActionCatalog server actions must be explicitly handled.
         for blk in BlockActionCatalog.all {
             let res = dispatcher.dispatch(blk.id, source: .palette)
             XCTAssertTrue(res.handled, "Block action \(blk.id) was not handled: \(res.message)")

@@ -16,8 +16,16 @@ public enum PortalProtocol {
 
     public static let creatorTerminal = "com.superlogical.terminal"
     public static let flavorTerminalShell = "com.superlogical.terminal.shell"
+    public static let creatorFS = "com.superlogical.fs"
+    public static let flavorFSBrowser = "com.superlogical.fs.browser"
+    public static let flavorFS = "com.superlogical.fs.fs"
+    public static let creatorViewer = "com.superlogical.viewer"
+    public static let flavorViewerFile = "com.superlogical.viewer.file"
+    public static let creatorAudio = "com.superlogical.audio"
+    public static let creatorTunnel = "com.superlogical.tunnel"
+    public static let creatorOnboarding = "com.superlogical.onboarding"
 
-    public static let apiRevision = 57
+    public static let apiRevision = 64
     public static let apiMinRevision = 0
     public static let clientMinSupportedRevision = 0
     public static let maxMessageBytes = 1 << 20
@@ -61,6 +69,13 @@ public enum APIRevisionLog {
         APIRevisionEntry(revision: 39, summary: "Device policy feature flag advertised in welcome"),
         APIRevisionEntry(revision: 40, summary: "Audio blocks com.superlogical.audio and PCM data subprotocols"),
         APIRevisionEntry(revision: 57, summary: "Parity target rex 1.1.0-preview.1 (113 API methods)"),
+        APIRevisionEntry(revision: 58, summary: "Flavor open claims (types, rank, many) on block_creator.list"),
+        APIRevisionEntry(revision: 59, summary: "Item-opening dispatch via session.open_items"),
+        APIRevisionEntry(revision: 60, summary: "com.superlogical.viewer.file block creator and open method"),
+        APIRevisionEntry(revision: 61, summary: "Terminal UI working directory reporting"),
+        APIRevisionEntry(revision: 62, summary: "com.superlogical.fs.selected query method"),
+        APIRevisionEntry(revision: 63, summary: "Viewer multi-item open support"),
+        APIRevisionEntry(revision: 64, summary: "com.superlogical.viewer.drop and parity target rex 1.1.0-preview.2 (117 API methods)"),
     ]
 
     public static func isCompatible(serverMin: Int, serverMax: Int) -> Bool {
@@ -310,6 +325,395 @@ public struct ServerStatusResponse: Codable, Equatable, Sendable {
     public let api_min_revision: Int?
     public let server_impl: String?
     public let host_id: String?
+}
+
+// MARK: - API Rev 64: Block Creators, Open Claims, Open Items, Viewer & Drag-Drop
+
+public struct FlavorOpenClaim: Codable, Equatable, Sendable {
+    public let types: [String]?
+    public let rank: String?
+    public let many: Bool?
+
+    public init(types: [String]? = nil, rank: String? = nil, many: Bool? = nil) {
+        self.types = types
+        self.rank = rank
+        self.many = many
+    }
+
+    public var effectiveRank: String {
+        switch rank?.lowercased() {
+        case "fallback": return "fallback"
+        default: return "default"
+        }
+    }
+
+    public var acceptsMany: Bool { many ?? false }
+}
+
+public struct BlockCreatorFlavorInfo: Codable, Equatable, Sendable {
+    public let name: String
+    public let flavor: String
+    public let title: String?
+    public let description: String?
+    public let ui: [String]?
+    public let drag: Bool?
+    public let drop: [String]?
+    public let open: [FlavorOpenClaim]?
+
+    public init(
+        name: String,
+        flavor: String,
+        title: String? = nil,
+        description: String? = nil,
+        ui: [String]? = nil,
+        drag: Bool? = nil,
+        drop: [String]? = nil,
+        open: [FlavorOpenClaim]? = nil
+    ) {
+        self.name = name
+        self.flavor = flavor
+        self.title = title
+        self.description = description
+        self.ui = ui
+        self.drag = drag
+        self.drop = drop
+        self.open = open
+    }
+
+    public var supportsTerminalUI: Bool {
+        ui?.contains("terminal") ?? false
+    }
+
+    public var supportsDrag: Bool {
+        drag ?? false
+    }
+
+    public var dropTypes: [String] {
+        drop ?? []
+    }
+}
+
+public struct BlockCreatorInfo: Codable, Equatable, Sendable {
+    public let name: String
+    public let title: String?
+    public let description: String?
+    public let host_id: String?
+    public let flavors: [BlockCreatorFlavorInfo]
+
+    public init(
+        name: String,
+        title: String? = nil,
+        description: String? = nil,
+        host_id: String? = nil,
+        flavors: [BlockCreatorFlavorInfo]
+    ) {
+        self.name = name
+        self.title = title
+        self.description = description
+        self.host_id = host_id
+        self.flavors = flavors
+    }
+}
+
+public struct BlockCreatorListResponse: Codable, Equatable, Sendable {
+    public let creators: [BlockCreatorInfo]
+
+    public init(creators: [BlockCreatorInfo]) {
+        self.creators = creators
+    }
+}
+
+public struct OpenItemInput: Codable, Equatable, Sendable {
+    public let kind: String
+    public let name: String?
+    public let mime: String?
+    public let size: Int64?
+    public let path: String?
+    public let host_id: String?
+
+    public init(
+        kind: String,
+        name: String? = nil,
+        mime: String? = nil,
+        size: Int64? = nil,
+        path: String? = nil,
+        host_id: String? = nil
+    ) {
+        self.kind = kind
+        self.name = name
+        self.mime = mime
+        self.size = size
+        self.path = path
+        self.host_id = host_id
+    }
+}
+
+public struct SessionOpenItemsRequest: Codable, Equatable, Sendable {
+    public let session_id: String
+    public let items: [OpenItemInput]
+    public let index: Int?
+    public let opener: String?
+    public let with: String?
+    public let direction: String?
+    public let idempotency_key: String?
+
+    public init(
+        session_id: String,
+        items: [OpenItemInput],
+        index: Int? = 0,
+        opener: String? = nil,
+        with: String? = nil,
+        direction: String? = nil,
+        idempotency_key: String? = nil
+    ) {
+        self.session_id = session_id
+        self.items = items
+        self.index = index
+        self.opener = opener
+        self.with = with
+        self.direction = direction
+        self.idempotency_key = idempotency_key
+    }
+}
+
+public struct SessionOpenItemsResponse: Codable, Equatable, Sendable {
+    public let block_id: String?
+    public let flavor: String
+    public let mime: String
+    public let revision: UInt64
+
+    public init(block_id: String?, flavor: String, mime: String, revision: UInt64) {
+        self.block_id = block_id
+        self.flavor = flavor
+        self.mime = mime
+        self.revision = revision
+    }
+}
+
+public struct FSSelectedItem: Codable, Equatable, Sendable {
+    public let kind: String
+    public let name: String
+    public let path: String
+    public let mime: String?
+    public let size: Int64?
+    public let modified_at: String?
+
+    public init(
+        kind: String,
+        name: String,
+        path: String,
+        mime: String? = nil,
+        size: Int64? = nil,
+        modified_at: String? = nil
+    ) {
+        self.kind = kind
+        self.name = name
+        self.path = path
+        self.mime = mime
+        self.size = size
+        self.modified_at = modified_at
+    }
+
+    public func toOpenItemInput(hostID: String? = nil) -> OpenItemInput {
+        let openKind = (kind == "directory") ? "directory" : "file"
+        return OpenItemInput(
+            kind: openKind,
+            name: name,
+            mime: mime,
+            size: size,
+            path: path,
+            host_id: hostID
+        )
+    }
+}
+
+public struct FSSelectedResponse: Codable, Equatable, Sendable {
+    public let items: [FSSelectedItem]?
+
+    public init(items: [FSSelectedItem]? = nil) {
+        self.items = items
+    }
+}
+
+public struct ViewerOpenArgs: Codable, Equatable, Sendable {
+    public let items: [OpenItemInput]
+    public let index: Int
+
+    public init(items: [OpenItemInput], index: Int = 0) {
+        self.items = items
+        self.index = index
+    }
+}
+
+public struct ViewerOpenResponse: Codable, Equatable, Sendable {
+    public let declined: Bool?
+
+    public init(declined: Bool? = nil) {
+        self.declined = declined
+    }
+}
+
+public struct DropCell: Codable, Equatable, Sendable {
+    public let x: Int
+    public let y: Int
+
+    public init(x: Int, y: Int) {
+        self.x = x
+        self.y = y
+    }
+}
+
+public struct DragDropItem: Codable, Equatable, Sendable {
+    public let kind: String
+    public let name: String?
+    public let mime: String?
+    public let size: Int64?
+    public let path: String?
+    public let data: String?
+    public let ref: String?
+
+    public init(
+        kind: String,
+        name: String? = nil,
+        mime: String? = nil,
+        size: Int64? = nil,
+        path: String? = nil,
+        data: String? = nil,
+        ref: String? = nil
+    ) {
+        self.kind = kind
+        self.name = name
+        self.mime = mime
+        self.size = size
+        self.path = path
+        self.data = data
+        self.ref = ref
+    }
+}
+
+public struct BlockDragArgs: Codable, Equatable, Sendable {
+    public let at: DropCell?
+
+    public init(at: DropCell? = nil) {
+        self.at = at
+    }
+}
+
+public struct BlockDragResponse: Codable, Equatable, Sendable {
+    public let items: [DragDropItem]?
+
+    public init(items: [DragDropItem]? = nil) {
+        self.items = items
+    }
+}
+
+public struct BlockDropArgs: Codable, Equatable, Sendable {
+    public let at: DropCell?
+    public let items: [DragDropItem]?
+
+    public init(at: DropCell? = nil, items: [DragDropItem]? = nil) {
+        self.at = at
+        self.items = items
+    }
+}
+
+public struct BlockDropSendEntry: Codable, Equatable, Sendable {
+    public let item: Int
+    public let ref: String
+
+    public init(item: Int, ref: String) {
+        self.item = item
+        self.ref = ref
+    }
+}
+
+public struct BlockDropResponse: Codable, Equatable, Sendable {
+    public let send: [BlockDropSendEntry]?
+
+    public init(send: [BlockDropSendEntry]? = nil) {
+        self.send = send
+    }
+}
+
+// MARK: - Plugin Lifecycle Events
+
+public struct BlockCreatorsChangedEvent: Codable, Equatable, Sendable {
+    public let creators: [BlockCreatorInfo]?
+    public let host_id: String?
+
+    public init(creators: [BlockCreatorInfo]? = nil, host_id: String? = nil) {
+        self.creators = creators
+        self.host_id = host_id
+    }
+}
+
+public struct BlockUnavailableEvent: Codable, Equatable, Sendable {
+    public let block_id: String
+    public let session_id: String?
+    public let creator_name: String?
+    public let plugin: String?
+    public let reason: String?
+    public let message: String?
+
+    public init(
+        block_id: String,
+        session_id: String? = nil,
+        creator_name: String? = nil,
+        plugin: String? = nil,
+        reason: String? = nil,
+        message: String? = nil
+    ) {
+        self.block_id = block_id
+        self.session_id = session_id
+        self.creator_name = creator_name
+        self.plugin = plugin
+        self.reason = reason
+        self.message = message
+    }
+}
+
+public struct PluginCrashedEvent: Codable, Equatable, Sendable {
+    public let plugin: String
+    public let exit_code: Int?
+    public let error: String?
+    public let attempt: Int?
+    public let backoff_seconds: Int?
+    public let message: String?
+
+    public init(
+        plugin: String,
+        exit_code: Int? = nil,
+        error: String? = nil,
+        attempt: Int? = nil,
+        backoff_seconds: Int? = nil,
+        message: String? = nil
+    ) {
+        self.plugin = plugin
+        self.exit_code = exit_code
+        self.error = error
+        self.attempt = attempt
+        self.backoff_seconds = backoff_seconds
+        self.message = message
+    }
+}
+
+public struct PluginFailedEvent: Codable, Equatable, Sendable {
+    public let plugin: String
+    public let attempts: Int?
+    public let error: String?
+    public let message: String?
+
+    public init(
+        plugin: String,
+        attempts: Int? = nil,
+        error: String? = nil,
+        message: String? = nil
+    ) {
+        self.plugin = plugin
+        self.attempts = attempts
+        self.error = error
+        self.message = message
+    }
 }
 
 // MARK: - Ordered JSON Encoding Helper

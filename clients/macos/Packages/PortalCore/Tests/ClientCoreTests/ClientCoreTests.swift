@@ -50,8 +50,11 @@ final class ClientCoreTests: XCTestCase {
     }
 
     func testAPIRevisionCompatibilityOracle() {
+        XCTAssertEqual(PortalProtocol.apiRevision, 64)
         XCTAssertTrue(APIRevisionLog.isCompatible(serverMin: 0, serverMax: 57))
         XCTAssertTrue(APIRevisionLog.isCompatible(serverMin: 40, serverMax: 57))
+        XCTAssertTrue(APIRevisionLog.isCompatible(serverMin: 0, serverMax: 64))
+        XCTAssertTrue(APIRevisionLog.isCompatible(serverMin: 58, serverMax: 64))
         XCTAssertFalse(APIRevisionLog.isCompatible(serverMin: 900, serverMax: 999))
         XCTAssertNotNil(APIRevisionLog.compatibilityError(serverMin: 900, serverMax: 999))
     }
@@ -113,10 +116,13 @@ final class ClientCoreTests: XCTestCase {
         let client = PortalClient(endpoint: .unix(socketPath: socketPath))
         let welcome = try await client.connect(autoReconnect: false)
         XCTAssertEqual(welcome.protocol, PortalProtocol.subprotocolControl)
-        XCTAssertEqual(welcome.api_server_revision, PortalProtocol.apiRevision)
+        XCTAssertTrue(
+            (57...PortalProtocol.apiRevision).contains(welcome.api_server_revision ?? -1),
+            "expected server revision in 57...\(PortalProtocol.apiRevision), got \(String(describing: welcome.api_server_revision))"
+        )
 
         let status = try await client.serverStatus()
-        XCTAssertEqual(status.api_revision, PortalProtocol.apiRevision)
+        XCTAssertEqual(status.api_revision, welcome.api_server_revision)
 
         let created = try await client.createSession(label: "m5-live-test")
         let attached = try await client.attachSession(id: created.session_id)

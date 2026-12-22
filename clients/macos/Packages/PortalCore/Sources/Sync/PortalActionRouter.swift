@@ -37,14 +37,16 @@ public final class PortalActionCallbacks {
     public var onActiveLines: (() -> [String])?
     public var onCloseTab: ((_ windowID: String) -> Void)?
     public var onNewTab: ((_ label: String?) -> Void)?
+    public var onRestartPlugin: ((_ pluginName: String) -> Void)?
+    public var onOpenSelectedItem: ((_ blockID: String) -> Void)?
 
     public init() {}
 }
 
 /// Exhaustive router wiring all 238 macOS Portal client actions (151 non-setting + 87 setting)
-/// and all 30 server block actions (`com.superlogical.*`) to real behavior in `PortalStore`,
+/// and all 33 server block actions (`com.superlogical.*`, API rev 64) to real behavior in `PortalStore`,
 /// `SettingsStore`, `SplitTreeState`, `CopyModeState`, `FindBarState`, `FloatingPaneManager`,
-/// `ActivityTracker`, and `PortalActionCallbacks`.
+/// `ActivityTracker`, `BlockTracker`, and `PortalActionCallbacks`.
 @MainActor
 public final class PortalActionRouter {
     public let store: PortalStore
@@ -162,11 +164,13 @@ public final class PortalActionRouter {
             store.updateConfig.automation = lvl
             return .ok("Update automation set to \(lvl.rawValue)", data: ["level": lvl.rawValue])
         case "client.update.set_channel":
-            guard let raw = args["channel"], let ch = UpdateChannel(rawValue: raw) else {
+            guard let raw = args["channel"], let ch = ReleaseChannel(rawValue: raw.lowercased()) else {
                 return .rejected("Invalid update channel.")
             }
             store.updateConfig.channel = ch
-            return .ok("Update channel set to \(ch.rawValue)", data: ["channel": ch.rawValue])
+            settings.set(ch.rawValue, for: "app.version.update.channel")
+            store.lastStatusMessage = "Update channel set to \(ch.displayName)"
+            return .ok("Update channel set to \(ch.rawValue)", data: ["channel": ch.rawValue, "feed_url": ch.feedURL])
         case "client.notice.dismiss":
             let dismissed = store.activity.dismissTopNotice()
             return .ok(dismissed != nil ? "Notice dismissed" : "No active notice")
@@ -811,7 +815,7 @@ public final class PortalActionRouter {
             callbacks.onReloadConfig?()
             return .ok("Config reloaded")
 
-        // MARK: - Block Actions (30 `com.superlogical.*`)
+        // MARK: - Block Actions (33 `com.superlogical.*`, API rev 64)
         case "com.superlogical.terminal.clear":
             callbacks.onTerminalClear?()
             return .ok("Cleared terminal")
@@ -836,6 +840,19 @@ public final class PortalActionRouter {
             ])
         case "com.superlogical.tunnel.info":
             return .ok("Tunnel info", data: ["count": String(store.portForwards.rules.count)])
+        case "com.superlogical.fs.selected":
+            let targetID = args["block_id"] ?? store.activeWindow?.splitTree.focusedPaneID ?? ""
+            if !targetID.isEmpty, args["open"] == "true" {
+                callbacks.onOpenSelectedItem?(targetID)
+            }
+            store.lastStatusMessage = "Queried selected item in \(targetID)"
+            return .ok("Dispatched com.superlogical.fs.selected", data: ["block_id": targetID])
+        case "com.superlogical.viewer.open":
+            store.lastStatusMessage = "Dispatched block method com.superlogical.viewer.open"
+            return .ok("Dispatched com.superlogical.viewer.open")
+        case "com.superlogical.viewer.drop":
+            store.lastStatusMessage = "Dispatched block method com.superlogical.viewer.drop"
+            return .ok("Dispatched com.superlogical.viewer.drop")
         case "com.superlogical.fs.download_begin",
              "com.superlogical.fs.drag",
              "com.superlogical.fs.drop",

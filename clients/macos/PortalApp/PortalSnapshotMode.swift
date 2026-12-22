@@ -84,7 +84,19 @@ enum PortalSnapshotRunner {
             to: outURL.appendingPathComponent("m8-live-window-light-activity.png")
         )
 
+        // 5. M9 Dark theme: Zero-terminal custom-block workspace (fs.browser + viewer.file + crashed plugin)
+        let blocksController = makeNonTerminalBlocksController()
+        renderView(
+            MainWindowView(controller: blocksController)
+                .environment(\.colorScheme, .dark)
+                .preferredColorScheme(.dark),
+            size: NSSize(width: 1280, height: 800),
+            appearance: .darkAqua,
+            to: outURL.appendingPathComponent("m9-live-window-non-terminal-blocks.png")
+        )
+
         let summary: [String: Any] = [
+            "api_revision": PortalProtocol.apiRevision,
             "client_actions": ActionCatalog.all.count,
             "block_actions": BlockActionCatalog.all.count,
             "settings_count": SettingsCatalog.all.count,
@@ -95,6 +107,7 @@ enum PortalSnapshotRunner {
                 "m8-live-window-command-palette.png",
                 "m8-live-window-light-preferences.png",
                 "m8-live-window-light-activity.png",
+                "m9-live-window-non-terminal-blocks.png",
             ],
         ]
         if let json = try? JSONSerialization.data(withJSONObject: summary, options: [.prettyPrinted, .sortedKeys]),
@@ -186,7 +199,7 @@ enum PortalSnapshotRunner {
             "  into Portal.app with 1:1 Rex visual parity.",
             "",
             "● ActionCatalog audit",
-            "  └ Verified 238 client + 30 block actions (268 / 268)",
+            "  └ Verified 238 client + 33 block actions (271 / 271)",
             "",
             "● Update(PortalApp/Views/MainWindowView.swift)",
             "  + Rounded 12pt pane cards with active accent border",
@@ -249,6 +262,220 @@ enum PortalSnapshotRunner {
         // Keep the initial hero captures clear of transient toast overlays.
         _ = store.activity.dismissTopNotice()
 
+        return controller
+    }
+
+    private static func customBlock(
+        _ id: String,
+        title: String,
+        creator: String,
+        flavor: String,
+        drop: [String]? = nil
+    ) -> BlockState {
+        BlockState(
+            from: ViewBlock(
+                block_id: id,
+                label: title,
+                creator_name: creator,
+                flavor: flavor,
+                host_id: "studio-host",
+                ui: ["terminal"],
+                drop: drop
+            ),
+            existingTitle: title
+        )
+    }
+
+    private static func makeNonTerminalBlocksController() -> AppController {
+        let controller = AppController()
+        let store = controller.store
+
+        store.appearanceScheme = "dark"
+        store.activeThemeID = "portal-obsidian"
+        store.sidebarVisible = true
+        store.activitySidebarMode = false
+        store.toolbarLayout = "left"
+        store.updateConfig.channel = .preview
+
+        _ = store.removeHost(idOrName: "local")
+        store.upsertHost(HostState(id: "studio", name: "Studio", endpointDescription: "API rev 64 · Local Unix Socket", isLocal: true, status: .connected))
+        store.upsertHost(HostState(id: "prod-eu", name: "eu-west-1", endpointDescription: "tailscale://portal-eu", isLocal: false, status: .connected))
+
+        // Zero-terminal custom-block layout:
+        // Left: com.superlogical.fs.browser
+        // Top-right: com.superlogical.viewer.file (CSV/JSON preview)
+        // Bottom-right: com.acme.deploy.dashboard (custom Go/Lua plugin in plugin_crashed state)
+        var tree = SplitTreeState(root: .leaf(paneID: "blk-fs"), focusedPaneID: "blk-viewer")
+        tree.split(anchorID: "blk-fs", newPaneID: "blk-viewer", splitID: "sp-m9-1", direction: .horizontal, side: .after, ratio: 0.42)
+        tree.split(anchorID: "blk-viewer", newPaneID: "blk-plugin", splitID: "sp-m9-2", direction: .vertical, side: .after, ratio: 0.60)
+        tree.focusedPaneID = "blk-viewer"
+
+        let fsBlock = customBlock(
+            "blk-fs",
+            title: "~/code/portal/reports",
+            creator: PortalProtocol.creatorFS,
+            flavor: PortalProtocol.flavorFSBrowser,
+            drop: ["file", "directory"]
+        )
+        let viewerBlock = customBlock(
+            "blk-viewer",
+            title: "metrics.csv",
+            creator: PortalProtocol.creatorViewer,
+            flavor: PortalProtocol.flavorViewerFile,
+            drop: ["file", "directory", "text/plain"]
+        )
+        let pluginBlock = customBlock(
+            "blk-plugin",
+            title: "Deploy Dashboard",
+            creator: "com.acme.deploy",
+            flavor: "com.acme.deploy.dashboard"
+        )
+        let audioBlock = customBlock(
+            "blk-audio",
+            title: "Portal Microphone",
+            creator: PortalProtocol.creatorAudio,
+            flavor: "com.superlogical.audio.microphone"
+        )
+        let tunnelBlock = customBlock(
+            "blk-tunnel",
+            title: "db:5432 → staging",
+            creator: PortalProtocol.creatorTunnel,
+            flavor: "com.superlogical.tunnel.dial"
+        )
+
+        let blocksWin = WindowState(
+            id: "win-blocks-main",
+            label: "Files & Viewer",
+            splitTree: tree,
+            blocks: [
+                "blk-fs": fsBlock,
+                "blk-viewer": viewerBlock,
+                "blk-plugin": pluginBlock,
+            ]
+        )
+        let viewerWin = WindowState(
+            id: "win-viewer-solo",
+            label: "metrics.csv",
+            splitTree: SplitTreeState(root: .leaf(paneID: "blk-viewer-2"), focusedPaneID: "blk-viewer-2"),
+            blocks: ["blk-viewer-2": customBlock("blk-viewer-2", title: "metrics.csv", creator: PortalProtocol.creatorViewer, flavor: PortalProtocol.flavorViewerFile)]
+        )
+        let deployWin = WindowState(
+            id: "win-deploy-plugin",
+            label: "Deploy Dashboard",
+            splitTree: SplitTreeState(root: .leaf(paneID: "blk-plugin-2"), focusedPaneID: "blk-plugin-2"),
+            blocks: ["blk-plugin-2": customBlock("blk-plugin-2", title: "Deploy Dashboard", creator: "com.acme.deploy", flavor: "com.acme.deploy.dashboard")]
+        )
+        let audioWin = WindowState(
+            id: "win-audio",
+            label: "Portal Microphone",
+            splitTree: SplitTreeState(root: .leaf(paneID: "blk-audio"), focusedPaneID: "blk-audio"),
+            blocks: ["blk-audio": audioBlock]
+        )
+        let tunnelWin = WindowState(
+            id: "win-tunnel",
+            label: "db:5432 → staging",
+            splitTree: SplitTreeState(root: .leaf(paneID: "blk-tunnel"), focusedPaneID: "blk-tunnel"),
+            blocks: ["blk-tunnel": tunnelBlock]
+        )
+
+        store.sessions["blocks-ws"] = SessionState(
+            id: "blocks-ws",
+            hostID: "studio",
+            label: "workspace (0 terminals)",
+            activeWindowID: "win-blocks-main",
+            windows: [blocksWin, viewerWin, deployWin]
+        )
+        store.sessions["services"] = SessionState(
+            id: "services",
+            hostID: "prod-eu",
+            label: "services",
+            activeWindowID: "win-audio",
+            windows: [audioWin, tunnelWin]
+        )
+        store.activeHostID = "studio"
+        store.activeSessionID = "blocks-ws"
+
+        // Register creators with rev 64 open claims and simulate a crashed custom plugin.
+        store.applyBlockCreatorsChanged([
+            BlockCreatorInfo(
+                name: PortalProtocol.creatorFS,
+                title: "Files",
+                host_id: "studio-host",
+                flavors: [BlockCreatorFlavorInfo(name: "browser", flavor: PortalProtocol.flavorFSBrowser, title: "File browser", ui: ["terminal"], drag: true, drop: ["file", "directory"])]
+            ),
+            BlockCreatorInfo(
+                name: PortalProtocol.creatorViewer,
+                title: "Viewer",
+                host_id: "studio-host",
+                flavors: [BlockCreatorFlavorInfo(name: "file", flavor: PortalProtocol.flavorViewerFile, title: "Viewer", ui: ["terminal"], drop: ["file", "directory", "text/plain"], open: [FlavorOpenClaim(types: ["*/*"], rank: "fallback", many: true)])]
+            ),
+            BlockCreatorInfo(
+                name: "com.acme.deploy",
+                title: "Deploy",
+                host_id: "studio-host",
+                flavors: [BlockCreatorFlavorInfo(name: "dashboard", flavor: "com.acme.deploy.dashboard", title: "Deploy Dashboard", ui: ["terminal"])]
+            ),
+        ])
+        store.blockTracker.registerBlock(blockID: "blk-fs", creatorName: PortalProtocol.creatorFS)
+        store.blockTracker.registerBlock(blockID: "blk-viewer", creatorName: PortalProtocol.creatorViewer)
+        store.blockTracker.registerBlock(blockID: "blk-plugin", creatorName: "com.acme.deploy", pluginName: "com.acme.deploy")
+        store.applyPluginCrashed(PluginCrashedEvent(
+            plugin: "com.acme.deploy",
+            exit_code: 137,
+            error: "OOM killed while polling cluster events",
+            attempt: 2,
+            backoff_seconds: 4,
+            message: "Process exited (status 137). Restart to restore live metrics."
+        ))
+
+        controller.previewLinesByBlock["blk-fs"] = [
+            "com.superlogical.fs.browser  ui:[\"terminal\"]",
+            "──────────────────────────────────────────────",
+            "DIR   ./archives/                  —     12:04",
+            "DIR   ./fixtures/                  —     11:48",
+            "DIR   ./schemas/                   —     10:15",
+            "──────────────────────────────────────────────",
+            "▸ FILE metrics.csv               48.2 KB 12:19",
+            "  FILE api-rev64.json            19.6 KB 12:11",
+            "  FILE deploy-plugin.lua          4.1 KB 11:52",
+            "  FILE release-notes.md           6.8 KB 11:30",
+            "  FILE capture-arm64.tar.gz       1.4 MB 09:45",
+            "  FILE architecture.png         214.0 KB 09:12",
+            "──────────────────────────────────────────────",
+            "• Selected: metrics.csv (text/csv)",
+            "• Open via session.open_items → viewer.file",
+            "• Cross-block drag: path same-host · ref stripped",
+            "──────────────────────────────────────────────",
+            "Enter open · Drag forward · c copy path · r reload",
+        ]
+
+        controller.previewLinesByBlock["blk-viewer"] = [
+            "com.superlogical.viewer.file  ui:[\"terminal\"]",
+            "KEY: open claim: [*/*] rank=fallback many=true",
+            "────────────────────────────────────────────────────────────",
+            "  region     | p50_ms | p99_ms | req_s  | status",
+            "────────────────────────────────────────────────────────────",
+            "  us-east-1  |   1.12 |   2.84 |  4,820 | ✓ 200 OK",
+            "  us-west-2  |   1.38 |   3.19 |  3,640 | ✓ 200 OK",
+            "  eu-west-1  |   1.94 |   4.05 |  2,910 | ✓ 200 OK",
+            "  ap-south-1 |   2.61 |   4.88 |  1,750 | ✓ 200 OK",
+            "────────────────────────────────────────────────────────────",
+            "• Source: /code/portal/reports/metrics.csv (48,211 B)",
+            "• Rendered natively over Ghostty/Metal VT (0 WebKit)",
+            "• Views: text · hex · json · csv · archive · image · info",
+            "────────────────────────────────────────────────────────────",
+            "v mode (table) · / filter · [ ] prev/next item · q close",
+        ]
+
+        controller.previewLinesByBlock["blk-plugin"] = [
+            "com.acme.deploy.dashboard  ui:[\"terminal\"] (Go SDK plugin)",
+            "────────────────────────────────────────────────────────────",
+            "  env: prod-eu   rev: 82a42d0   replicas: 4/4",
+            "  last snapshot: 12:18:42 UTC (rex.data.terminal.v1)",
+            "  error: plugin_crashed exit_code=137 (backoff 4s)",
+        ]
+
+        _ = store.activity.dismissTopNotice()
         return controller
     }
 

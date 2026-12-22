@@ -261,19 +261,52 @@ struct PreferencesView: View {
     private var sparkleCard: some View {
         VStack(alignment: .leading, spacing: 7) {
             Text("SOFTWARE UPDATES").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.secondary).padding(.leading, 4)
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Feed URL: \(controller.store.updateConfig.activeFeedURL)")
-                        .font(.system(.caption, design: .monospaced))
-                    Text("Channel: \(controller.store.updateConfig.channel.rawValue) · Automation: \(controller.store.updateConfig.automation.rawValue) · Signed feeds required")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .center) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Release Channel")
+                            .font(.system(size: 13, weight: .medium))
+                        Text(controller.store.updateConfig.channel.summary)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Picker("Release Channel", selection: Binding(
+                        get: { controller.store.updateConfig.channel },
+                        set: { newChannel in
+                            _ = controller.dispatcher.dispatch(
+                                "client.update.set_channel",
+                                args: ["channel": newChannel.rawValue],
+                                source: .menu
+                            )
+                        }
+                    )) {
+                        ForEach(ReleaseChannel.allCases) { ch in
+                            Text(ch.displayName).tag(ch)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .frame(width: 240)
+                    .accessibilityIdentifier("portal.preferences.releaseChannel")
                 }
-                Spacer()
-                Button("Check Now") {
-                    _ = controller.dispatcher.dispatch("client.update.check", source: .menu)
+
+                Rectangle().fill(borderCol).frame(height: 1)
+
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Feed URL: \(controller.store.updateConfig.activeFeedURL)")
+                            .font(.system(.caption, design: .monospaced))
+                        Text("Channel: \(controller.store.updateConfig.channel.rawValue) · Automation: \(controller.store.updateConfig.automation.rawValue) · Signed feeds required")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Check Now") {
+                        _ = controller.dispatcher.dispatch("client.update.check", source: .menu)
+                    }
+                    .accessibilityIdentifier("portal.preferences.checkUpdates")
                 }
-                .accessibilityIdentifier("portal.preferences.checkUpdates")
             }
             .padding(14)
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(bgCard))

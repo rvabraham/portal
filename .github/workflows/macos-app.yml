@@ -189,9 +189,10 @@ jobs:
           echo "=== Portal.app bundle layout ==="
           find "$APP/Contents" -maxdepth 6 | sort
 
-          echo "=== Linked libraries check (zero Go runtime in Portal binary) ==="
+          echo "=== Linked libraries check (zero Go runtime & zero WebKit in Portal binary) ==="
           otool -L "$APP/Contents/MacOS/Portal"
           ! otool -L "$APP/Contents/MacOS/Portal" | grep -qi "libgo"
+          ! otool -L "$APP/Contents/MacOS/Portal" | grep -qi "WebKit"
 
           echo "=== Bundled Go server helpers smoke ==="
           for bin in portal portaldev portal-net-tailscale portal-net-pair; do
@@ -199,12 +200,12 @@ jobs:
           done
           "$APP/Contents/Helpers/Versions/Current/PortalServer.app/Contents/MacOS/portal" version
 
-          echo "=== Live Portal.app NSWindow/NSHostingView snapshot capture (4 views) ==="
+          echo "=== Live Portal.app NSWindow/NSHostingView snapshot capture (5 views incl. non-terminal blocks) ==="
           SNAP_DIR="$RUNNER_TEMP/m8-gui-screenshots"
           mkdir -p "$SNAP_DIR"
           "$APP/Contents/MacOS/Portal" --snapshot-dir "$SNAP_DIR"
           ls -lh "$SNAP_DIR"
-          for f in m8-live-window-dark-splits.png m8-live-window-command-palette.png m8-live-window-light-preferences.png m8-live-window-light-activity.png; do
+          for f in m8-live-window-dark-splits.png m8-live-window-command-palette.png m8-live-window-light-preferences.png m8-live-window-light-activity.png m9-live-window-non-terminal-blocks.png; do
             test -s "$SNAP_DIR/$f"
           done
 
