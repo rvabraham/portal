@@ -5,18 +5,23 @@
 // and lifecycle management driven by init.lua rex.plugin declarations.
 package blockplugin
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/rvabraham/portal/internal/server"
+)
 
 // FlavorDecl describes a block flavor advertised by a plugin in its register message.
 type FlavorDecl struct {
-	Name          string          `json:"name"`
-	Flavor        string          `json:"flavor"`
-	Title         string          `json:"title,omitempty"`
-	Description   string          `json:"description,omitempty"`
-	OptionsSchema json.RawMessage `json:"options_schema,omitempty"`
-	UI            []string        `json:"ui,omitempty"`
-	Drag          bool            `json:"drag,omitempty"`
-	Drop          []string        `json:"drop,omitempty"`
+	Name          string             `json:"name"`
+	Flavor        string             `json:"flavor"`
+	Title         string             `json:"title,omitempty"`
+	Description   string             `json:"description,omitempty"`
+	OptionsSchema json.RawMessage    `json:"options_schema,omitempty"`
+	UI            []string           `json:"ui,omitempty"`
+	Drag          bool               `json:"drag,omitempty"`
+	Drop          []string           `json:"drop,omitempty"`
+	Open          []server.OpenClaim `json:"open,omitempty"`
 }
 
 // MethodDecl describes a method advertised by a plugin in its register message.
@@ -54,9 +59,10 @@ type PluginMsg struct {
 	Events  map[string]json.RawMessage `json:"events,omitempty"`
 
 	// reply fields
-	OK     bool            `json:"ok,omitempty"`
-	Result json.RawMessage `json:"result,omitempty"`
-	Error  string          `json:"error,omitempty"`
+	OK        bool            `json:"ok,omitempty"`
+	Result    json.RawMessage `json:"result,omitempty"`
+	Error     string          `json:"error,omitempty"`
+	ErrorCode string          `json:"error_code,omitempty"`
 
 	// emit_event / terminal_output fields
 	BlockID string `json:"block_id,omitempty"`

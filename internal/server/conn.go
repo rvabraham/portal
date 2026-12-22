@@ -401,6 +401,11 @@ func sortStrings(s []string) {
 // orderedMethods run one at a time in arrival order; block methods run
 // unordered (spec §4.1 / oracle llms.txt Order of Requests).
 func isOrderedMethod(method string) bool {
+	if method == "session.open_items" {
+		// Candidate probing calls block open methods unordered and only enters
+		// RunOrdered to place the accepted block into the layout.
+		return false
+	}
 	switch method {
 	case "block.close", "block.event", "client.action", "client.key",
 		"client.undo_close", "focus_history.reverse":

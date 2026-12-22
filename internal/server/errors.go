@@ -58,6 +58,10 @@ func errRefused(msg string) error {
 	return &APIError{Status: http.StatusForbidden, Code: "refused", Message: msg}
 }
 
+func errNotSupported(msg string) error {
+	return &APIError{Status: http.StatusNotImplemented, Code: "not_supported", Message: msg}
+}
+
 func errInternal(err error) error {
 	return &APIError{Status: http.StatusInternalServerError, Code: "internal", Message: err.Error()}
 }

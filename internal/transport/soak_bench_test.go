@@ -224,7 +224,7 @@ func TestRealOSPTYChurnNoLeaks(t *testing.T) {
 }
 
 // TestControlRPCLatencyP99Under5ms measures 1,000 sequential local Unix socket
-// control RPC round-trips and asserts p99 < 5 ms.
+// control RPC round-trips and asserts p99 < 5 ms (15 ms under -race).
 func TestControlRPCLatencyP99Under5ms(t *testing.T) {
 	sock, _, _ := startM2Server(t)
 	c := dialControl(t, sock)
@@ -232,6 +232,9 @@ func TestControlRPCLatencyP99Under5ms(t *testing.T) {
 
 	const iters = 1000
 	ctx := context.Background()
+
+	// Collect garbage from prior tests so a leftover cycle does not skew p99.
+	runtime.GC()
 
 	// Warm up connection and JSON encoders.
 	for i := 0; i < 20; i++ {
@@ -257,10 +260,10 @@ func TestControlRPCLatencyP99Under5ms(t *testing.T) {
 	p99 := percentile(latencies, 0.99)
 	maxLat := latencies[len(latencies)-1]
 
-	t.Logf("1,000 Unix socket control RPCs (server.whoami): p50=%v p95=%v p99=%v max=%v",
-		p50, p95, p99, maxLat)
+	t.Logf("1,000 Unix socket control RPCs (server.whoami): p50=%v p95=%v p99=%v max=%v (gate=%v)",
+		p50, p95, p99, maxLat, controlRPCP99Gate)
 
-	if p99 >= 5*time.Millisecond {
-		t.Fatalf("control RPC p99=%v exceeds 5ms gate", p99)
+	if p99 >= controlRPCP99Gate {
+		t.Fatalf("control RPC p99=%v exceeds %v gate", p99, controlRPCP99Gate)
 	}
 }

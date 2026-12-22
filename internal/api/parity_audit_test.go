@@ -13,21 +13,21 @@ import (
 	"github.com/rvabraham/portal/internal/server"
 )
 
-func TestAll113OracleMethodsRegisteredAndRouted(t *testing.T) {
+func TestAll117OracleMethodsRegisteredAndRouted(t *testing.T) {
 	all, err := schema.AllMethodNames()
 	if err != nil {
 		t.Fatalf("AllMethodNames: %v", err)
 	}
-	if len(all) != 113 {
-		t.Fatalf("expected 113 methods, got %d", len(all))
+	if len(all) != 117 {
+		t.Fatalf("expected 117 methods, got %d", len(all))
 	}
 
 	core, err := schema.CoreMethodNames()
 	if err != nil {
 		t.Fatalf("CoreMethodNames: %v", err)
 	}
-	if len(core) != 83 {
-		t.Fatalf("expected 83 core methods, got %d", len(core))
+	if len(core) != 84 {
+		t.Fatalf("expected 84 core methods, got %d", len(core))
 	}
 
 	srv := server.New(server.Config{StateDir: t.TempDir()}, server.NewRegistry())

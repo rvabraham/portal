@@ -89,6 +89,10 @@ func (r *Router) Handle(ctx context.Context, srv *server.Server, conn *server.Co
 		return withIdempotency(srv, conn, method, payload, func() (any, error) {
 			return r.sessionNewBlock(srv, conn, payload)
 		})
+	case "session.open_items":
+		return withIdempotency(srv, conn, method, payload, func() (any, error) {
+			return r.sessionOpenItems(ctx, srv, conn, payload)
+		})
 	case "session.focus_block":
 		return r.sessionFocusBlock(srv, conn, payload)
 	case "session.focus_window":
@@ -569,6 +573,33 @@ func (r *Router) sessionNewBlock(srv *server.Server, conn *server.Conn, payload 
 		return nil, err
 	}
 	return map[string]any{"block_id": b.ID}, nil
+}
+
+func (r *Router) sessionOpenItems(ctx context.Context, srv *server.Server, conn *server.Conn, payload []byte) (any, error) {
+	var req struct {
+		SessionID string            `json:"session_id"`
+		Items     []server.OpenItem `json:"items"`
+		Index     int               `json:"index"`
+		Opener    string            `json:"opener"`
+		With      string            `json:"with"`
+		Direction string            `json:"direction"`
+	}
+	if err := json.Unmarshal(payload, &req); err != nil {
+		return nil, server.ErrBadRequest("input: decoding: " + err.Error())
+	}
+	sess, err := r.requireSessionAccess(srv, conn, req.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	return srv.OpenItems(ctx, sess, server.OpenItemsRequest{
+		Items:     req.Items,
+		Index:     req.Index,
+		Opener:    req.Opener,
+		With:      req.With,
+		Direction: req.Direction,
+		OwnerID:   conn.ClientID(),
+		Attached:  srv.IsAttached(conn, sess.ID),
+	})
 }
 
 func (r *Router) sessionFocusBlock(srv *server.Server, conn *server.Conn, payload []byte) (any, error) {

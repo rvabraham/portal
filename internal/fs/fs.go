@@ -15,11 +15,13 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/rvabraham/portal/internal/brand"
 	"github.com/rvabraham/portal/internal/fsbrowser"
 	"github.com/rvabraham/portal/internal/protocol/schema"
 	"github.com/rvabraham/portal/internal/server"
+	"github.com/rvabraham/portal/sdk/filetype"
 )
 
 type Creator struct{}
@@ -310,6 +312,21 @@ func (b *block) Method(ctx context.Context, name string, args json.RawMessage) (
 			"entries":       entries,
 			"size":          totalSize,
 		}, nil
+
+	case "selected":
+		b.mu.Lock()
+		br := b.browser
+		isBrowser := b.isBrowser
+		b.mu.Unlock()
+		if !isBrowser || br == nil {
+			return nil, server.ErrNotSupported("selected is only supported on browser flavor")
+		}
+		ent, ok := br.Selected()
+		if !ok {
+			return map[string]any{}, nil
+		}
+		item := selectedEntryItem(ent)
+		return map[string]any{"items": []map[string]any{item}}, nil
 
 	case "drag":
 		b.mu.Lock()
@@ -645,6 +662,66 @@ func writePathToTar(tw *tar.Writer, root string, recursive bool) error {
 		}
 		return nil
 	})
+}
+
+func selectedEntryItem(ent fsbrowser.Entry) map[string]any {
+	kind := "file"
+	switch {
+	case ent.IsLink:
+		kind = "link"
+	case ent.IsDir:
+		kind = "directory"
+	case ent.Mode&os.ModeType != 0:
+		kind = "other"
+	}
+	item := map[string]any{
+		"kind": kind,
+		"name": ent.Name,
+		"path": ent.Path,
+	}
+	if kind == "other" {
+		return item
+	}
+	// Resolve link target metadata without triggering cloud downloads.
+	targetPath := ent.Path
+	targetDir := ent.IsDir
+	targetSize := ent.Size
+	targetMod := ent.ModTime
+	if ent.IsLink {
+		if fi, err := os.Stat(ent.Path); err == nil {
+			targetDir = fi.IsDir()
+			targetSize = fi.Size()
+			targetMod = fi.ModTime()
+			if rp, rerr := filepath.EvalSymlinks(ent.Path); rerr == nil {
+				targetPath = rp
+			}
+		} else {
+			if mt := filetype.DetectFromName(ent.Name); mt != "" {
+				item["mime"] = mt
+			}
+			return item
+		}
+	}
+	if targetDir {
+		item["mime"] = filetype.DirectoryMIME
+	} else {
+		if mt := detectLocalOrNameMIME(targetPath, ent.Name); mt != "" {
+			item["mime"] = mt
+		}
+		item["size"] = targetSize
+	}
+	if !targetMod.IsZero() {
+		item["modified_at"] = targetMod.UTC().Format(time.RFC3339)
+	}
+	return item
+}
+
+func detectLocalOrNameMIME(path, name string) string {
+	// Always prefer name-only if the file cannot be read cleanly.
+	if mt, err := filetype.Detect(path); err == nil && mt != "" {
+		return mt
+	}
+	return filetype.DetectFromName(name)
 }
 
 func resolvePath(p, base string) string {

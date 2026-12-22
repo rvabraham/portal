@@ -96,12 +96,34 @@ type HostDecl struct {
 
 // PluginDecl holds a block plugin declared by rex.plugin.
 type PluginDecl struct {
-	Name    string
-	Command []string
-	Flavors []string
-	Env     map[string]string
-	Enabled bool
-	Source  string
+	Name       string
+	Command    []string
+	Flavors    []string
+	Env        map[string]string
+	Settings   map[string]any
+	Enabled    bool
+	AutoUpdate bool
+	Source     string
+}
+
+// ValidatePluginName enforces Rex's 64-byte lowercase plugin name rule.
+func ValidatePluginName(name string) bool {
+	if len(name) == 0 || len(name) > 64 {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		isLower := c >= 'a' && c <= 'z'
+		isDigit := c >= '0' && c <= '9'
+		isSep := c == '.' || c == '_' || c == '-'
+		if i == 0 && !(isLower || isDigit) {
+			return false
+		}
+		if !(isLower || isDigit || isSep) {
+			return false
+		}
+	}
+	return true
 }
 
 // SettingRecord holds one rex.set(key, value) call in order.
@@ -2128,7 +2150,25 @@ func (r *Runtime) registerHostsAndPlugins(rex *glua.LTable) {
 		return 0
 	}))
 
-	rex.RawSetString("plugin", L.NewFunction(func(L *glua.LState) int {
+	pluginTbl := L.NewTable()
+	pluginTbl.RawSetString("restart", L.NewFunction(func(L *glua.LState) int {
+		name := L.CheckString(1)
+		if !ValidatePluginName(name) {
+			L.RaiseError("rex.plugin.restart: invalid plugin name %q", name)
+			return 0
+		}
+		if r.host == nil {
+			L.RaiseError("rex.plugin.restart: server host unavailable")
+			return 0
+		}
+		if _, err := r.host.Call(context.Background(), "server.plugin_restart", map[string]any{"name": name}); err != nil {
+			L.RaiseError("rex.plugin.restart: %v", err)
+			return 0
+		}
+		return 0
+	}))
+	pluginMT := L.NewTable()
+	pluginMT.RawSetString("__call", L.NewFunction(func(L *glua.LState) int {
 		if r.mode == ModeScript {
 			return 0
 		}
@@ -2137,10 +2177,14 @@ func (r *Runtime) registerHostsAndPlugins(rex *glua.LTable) {
 			return 0
 		}
 		src := r.callerSource(L)
-		tbl := L.CheckTable(1)
+		tbl := L.CheckTable(2)
 		name, ok := tbl.RawGetString("name").(glua.LString)
 		if !ok || string(name) == "" {
 			r.addDiag("error", "rex.plugin: name is required", src)
+			return 0
+		}
+		if !ValidatePluginName(string(name)) {
+			r.addDiag("error", fmt.Sprintf("rex.plugin: name %q must be 1..64 lowercase bytes [a-z0-9._-]", string(name)), src)
 			return 0
 		}
 		cmdTbl, ok := tbl.RawGetString("command").(*glua.LTable)
@@ -2175,12 +2219,24 @@ func (r *Runtime) registerHostsAndPlugins(rex *glua.LTable) {
 				}
 			})
 		}
+		if setTbl, ok := tbl.RawGetString("settings").(*glua.LTable); ok {
+			if val, err := ToJSONValue(setTbl); err == nil {
+				if m, ok := val.(map[string]any); ok {
+					pd.Settings = m
+				}
+			}
+		}
 		if en, ok := tbl.RawGetString("enabled").(glua.LBool); ok {
 			pd.Enabled = bool(en)
+		}
+		if au, ok := tbl.RawGetString("auto_update").(glua.LBool); ok {
+			pd.AutoUpdate = bool(au)
 		}
 		r.Plugins = append(r.Plugins, pd)
 		return 0
 	}))
+	L.SetMetatable(pluginTbl, pluginMT)
+	rex.RawSetString("plugin", pluginTbl)
 }
 
 func (r *Runtime) registerSettingsAndMatchers(rex *glua.LTable) {

@@ -140,7 +140,7 @@
             "properties": {
               "device_id": {
                 "type": "string",
-                "description": "Identifies the device that asked, such as nodekey:2de6\u2026. Pass it to server.pairing.confirm or server.pairing.reject."
+                "description": "Identifies the device that asked, such as nodekey:2de6…. Pass it to server.pairing.confirm or server.pairing.reject."
               },
               "name": {
                 "type": "string",
@@ -173,7 +173,7 @@
               "properties": {
                 "id": {
                   "type": "string",
-                  "description": "Identifies the device, such as nodekey:7a10\u2026. Pass it to server.pairing.remove."
+                  "description": "Identifies the device, such as nodekey:7a10…. Pass it to server.pairing.remove."
                 },
                 "name": {
                   "type": "string",

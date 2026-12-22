@@ -84,6 +84,13 @@ type Creator interface {
 	API() CreatorAPI
 }
 
+// OpenClaim describes which media types a flavor can open via session.open_items.
+type OpenClaim struct {
+	Types []string `json:"types"`
+	Rank  string   `json:"rank,omitempty"`
+	Many  bool     `json:"many,omitempty"`
+}
+
 // FlavorInfo describes one flavor of a creator.
 type FlavorInfo struct {
 	Name          string // short name
@@ -94,6 +101,7 @@ type FlavorInfo struct {
 	UI            []string
 	Drag          bool
 	Drop          []string
+	Open          []OpenClaim
 }
 
 // CreatorAPI is the help metadata for a creator's blocks.
@@ -116,30 +124,67 @@ type Registry struct {
 	mu       sync.RWMutex
 	creators map[string]Creator
 	flavors  map[string]string // flavor full name -> creator name
+	onChange func()
 }
 
 func NewRegistry() *Registry {
 	return &Registry{creators: map[string]Creator{}, flavors: map[string]string{}}
 }
 
-func (r *Registry) Add(c Creator) {
+// SetOnChange registers a callback invoked after creators are added or removed.
+func (r *Registry) SetOnChange(fn func()) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.onChange = fn
+}
+
+func (r *Registry) Add(c Creator) {
+	r.mu.Lock()
 	r.creators[c.Name()] = c
 	for _, f := range c.Flavors() {
 		r.flavors[f.Flavor] = c.Name()
+	}
+	cb := r.onChange
+	r.mu.Unlock()
+	if cb != nil {
+		cb()
 	}
 }
 
 func (r *Registry) Remove(name string) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
+	_, existed := r.creators[name]
 	delete(r.creators, name)
 	for fl, cn := range r.flavors {
 		if cn == name {
 			delete(r.flavors, fl)
 		}
 	}
+	cb := r.onChange
+	r.mu.Unlock()
+	if existed && cb != nil {
+		cb()
+	}
+}
+
+// FlavorByName returns the Creator and FlavorInfo for a fully-qualified flavor.
+func (r *Registry) FlavorByName(flavor string) (Creator, FlavorInfo, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	name, ok := r.flavors[flavor]
+	if !ok {
+		return nil, FlavorInfo{}, false
+	}
+	c, ok := r.creators[name]
+	if !ok {
+		return nil, FlavorInfo{}, false
+	}
+	for _, fl := range c.Flavors() {
+		if fl.Flavor == flavor {
+			return c, fl, true
+		}
+	}
+	return nil, FlavorInfo{}, false
 }
 
 func (r *Registry) Creator(name string) (Creator, bool) {

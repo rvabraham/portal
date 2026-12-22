@@ -486,6 +486,7 @@ func ErrSessionNotFound(id string) error { return errSessionNotFound(id) }
 func ErrBlockNotFound(id string) error   { return errBlockNotFound(id) }
 func ErrConflict(msg string) error       { return errConflict(msg) }
 func ErrRefused(msg string) error        { return errRefused(msg) }
+func ErrNotSupported(msg string) error   { return errNotSupported(msg) }
 func ErrInternal(err error) error        { return errInternal(err) }
 
 // RemoveFailedSession removes a session whose initial windows failed during
