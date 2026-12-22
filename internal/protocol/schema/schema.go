@@ -1,5 +1,5 @@
-// Package schema embeds the verbatim JSON schemas for all 113 API methods
-// (83 core + 30 block) and the 5 block creator metadata definitions.
+// Package schema embeds the verbatim JSON schemas for all 117 API methods
+// (84 core + 33 block) and the 6 block creator metadata definitions.
 package schema
 
 import (
@@ -159,7 +159,7 @@ func load() (*catalog, error) {
 	return cat, loadErr
 }
 
-// CoreMethods returns raw JSON docs for all 83 core methods, sorted by name.
+// CoreMethods returns raw JSON docs for all 84 core methods, sorted by name.
 func CoreMethods() ([]json.RawMessage, error) {
 	c, err := load()
 	if err != nil {
@@ -168,7 +168,7 @@ func CoreMethods() ([]json.RawMessage, error) {
 	return c.coreMethods, nil
 }
 
-// CoreMethodNames returns all 83 core method names sorted.
+// CoreMethodNames returns all 84 core method names sorted.
 func CoreMethodNames() ([]string, error) {
 	c, err := load()
 	if err != nil {
@@ -179,7 +179,7 @@ func CoreMethodNames() ([]string, error) {
 	return out, nil
 }
 
-// AllMethodNames returns all 113 invocable method names sorted.
+// AllMethodNames returns all 117 invocable method names sorted.
 func AllMethodNames() ([]string, error) {
 	c, err := load()
 	if err != nil {
@@ -203,7 +203,7 @@ func LookupMethod(name string) (*MethodDoc, bool) {
 	return d, ok
 }
 
-// IsCoreMethod reports whether name is one of the 83 core methods.
+// IsCoreMethod reports whether name is one of the 84 core methods.
 func IsCoreMethod(name string) bool {
 	c, err := load()
 	if err != nil {
@@ -213,7 +213,7 @@ func IsCoreMethod(name string) bool {
 	return ok
 }
 
-// IsKnownMethod reports whether name is one of the 113 invocable methods.
+// IsKnownMethod reports whether name is one of the 117 invocable methods.
 func IsKnownMethod(name string) bool {
 	_, ok := LookupMethod(name)
 	return ok
@@ -515,7 +515,7 @@ func RenderLLMSTxt() string {
 	fmt.Fprintf(&b, "# Portal Server API Reference (API revision %d)\n\n", brand.APIRevision)
 	fmt.Fprintf(&b, "Portal is wire-compatible with %s (API revisions %d..%d).\n\n", brand.RexVersion, brand.APIMinRevision, brand.APIRevision)
 	b.WriteString("## HTTP & WebSocket Endpoints\n\n")
-	b.WriteString("- `GET /api/help` — full JSON API schema document (all 113 methods)\n")
+	b.WriteString("- `GET /api/help` — full JSON API schema document (all 117 methods)\n")
 	b.WriteString("- `GET /llms.txt` — this plain-text reference\n")
 	b.WriteString("- `GET /llms.html` — HTML version of this reference\n")
 	fmt.Fprintf(&b, "- `WS /api/control` — subprotocol `%s` (JSON control channel)\n", brand.SubprotocolControl)

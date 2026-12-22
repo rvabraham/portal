@@ -1,0 +1,141 @@
+{
+  "name": "session.open_items",
+  "description": "Open files or directories in a new block beside another. The server chooses the block by their type.",
+  "invoke": {
+    "method": "session.open_items"
+  },
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "session_id": {
+        "type": "string",
+        "description": "The session to act on."
+      },
+      "items": {
+        "type": [
+          "null",
+          "array"
+        ],
+        "items": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "description": "What the item is: file or directory."
+            },
+            "name": {
+              "type": "string",
+              "description": "The item's file name, such as report.csv, never a path. The server uses its extension to find the type. Defaults to the last part of path."
+            },
+            "mime": {
+              "type": "string",
+              "description": "The media type the caller believes the item has, such as text/csv. It is only a hint. The server finds the type itself."
+            },
+            "size": {
+              "type": [
+                "null",
+                "integer"
+              ],
+              "description": "The size in bytes. Leave it out if it is not known, as for a directory."
+            },
+            "path": {
+              "type": "string",
+              "description": "The item's absolute path on the machine that holds it. Required for the item at index."
+            },
+            "host_id": {
+              "type": "string",
+              "description": "The machine that holds the item, as a host_id from block_creator.list. Leave it out for an item on the server's own machine. The server can't open items on another machine yet."
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        "description": "The items to show, in order, from 1 to 4096 of them. A block that shows one item at a time gets only the one at index."
+      },
+      "index": {
+        "type": "integer",
+        "description": "The position in items of the item to show first, counting from 0. Defaults to 0. Its type decides which block opens the items."
+      },
+      "opener": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "The block whose pane is split to make room for the new block. It must be in a window. Defaults to the focused block in the active window. A block that makes the call is always the opener, so it leaves this out."
+      },
+      "with": {
+        "type": "string",
+        "description": "The flavor to open the items with, such as com.example.table.grid. Only this flavor is tried, even if it does not claim the type. It must list open in block_creator.list. Leave it out to let the server choose."
+      },
+      "direction": {
+        "type": [
+          "null",
+          "string"
+        ],
+        "description": "How to divide the opener's pane: 'horizontal' puts the new block on the right, and 'vertical' puts it below. Leave it out to divide the longer side of the pane, measured in pixels.",
+        "enum": [
+          "horizontal",
+          "vertical"
+        ]
+      },
+      "idempotency_key": {
+        "type": "string",
+        "description": "A key of up to 128 bytes, chosen by the caller, that makes the call safe to retry. A call that repeats the key of an earlier successful call to the same method by the same principal, a short time later, creates nothing and returns the earlier response."
+      }
+    },
+    "required": [
+      "session_id",
+      "items"
+    ],
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "block_id": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "The new block that shows the items."
+      },
+      "flavor": {
+        "type": "string",
+        "description": "The flavor of the new block, such as com.example.table.grid."
+      },
+      "mime": {
+        "type": "string",
+        "description": "The media type the server found for the item at index, such as text/csv, or inode/directory for a directory."
+      },
+      "revision": {
+        "type": "integer",
+        "description": "The session's revision after this call.",
+        "minimum": 0
+      }
+    },
+    "required": [
+      "block_id",
+      "flavor",
+      "mime",
+      "revision"
+    ],
+    "additionalProperties": false
+  },
+  "request_example": "{\n  \"session_id\": \"session:<uuid>\",\n  \"opener\": \"block:01234567-89ab-cdef-0123-456789abcde1\",\n  \"items\": [\n    {\"kind\": \"file\", \"name\": \"report.csv\", \"path\": \"/home/m/report.csv\", \"size\": 48211}\n  ],\n  \"index\": 0\n}",
+  "response_example": "{\n  \"block_id\": \"block:01234567-89ab-cdef-0123-456789abcde2\",\n  \"flavor\": \"com.example.table.grid\",\n  \"mime\": \"text/csv\",\n  \"revision\": 412\n}",
+  "validation_notes": [
+    "The server finds the type of the item at `index` from its name and content. It then tries the flavors whose `open` in block_creator.list matches that type, with the closest match first, until a block accepts the items.",
+    "The new block goes on the right of the opener if the opener's pane is wider than it is tall in pixels, and below it otherwise. Each block gets half of the pane, and the new block gets focus. Set `direction` to choose the side.",
+    "The server closes a block that doesn't accept the items. Until then, the block appears in session.list_blocks, but never in a window. Clients receive block_created and block_closed events for it.",
+    "The call can take several seconds, and later requests on the same connection don't wait for it. Wait for the response before you use the new block.",
+    "If the client disconnects before the new block is in a window, the server closes the block.",
+    "A block can call this method for its own session. It leaves out `session_id`, `opener`, and `host_id`. The block is always the opener, so naming another block fails with `bad_request`.",
+    "If the calling client is attached to the session, it owns the new block. If a block makes the call, the new block starts with the calling block's owner.",
+    "If the session doesn't exist, the call fails with `session_not_found`. If `items` is empty or too long, `index` is outside it, or the item at `index` isn't a file or directory with an absolute path, it fails with `bad_request`.",
+    "If the item at `index` doesn't exist, the opener isn't in any window, or no creator offers the flavor in `with`, it fails with `not_found`. If the item can't be read, or the session has no windows, it fails with `conflict`.",
+    "If nothing opens the item's type, the flavor in `with` opens nothing, or an item is on another machine, it fails with `not_supported`.",
+    "If no block accepts the items and at least one refuses them, the call fails with `refused` and the first refusal's message. If none refuses them but one fails or takes too long, the call fails with `conflict`."
+  ]
+}

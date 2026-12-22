@@ -152,7 +152,7 @@ func TestControlWireConformance(t *testing.T) {
 	if code := websocket.CloseStatus(rerr); code != websocket.StatusCode(protocol.ClosePolicyViolation) {
 		t.Fatalf("rev999 close = %v (%v), want 1008", code, rerr)
 	}
-	wantReason := "no common API revision: server speaks 0 to 57, client needs 900 to 999; update the server"
+	wantReason := fmt.Sprintf("no common API revision: server speaks 0 to %d, client needs 900 to 999; update the server", brand.APIRevision)
 	if !strings.Contains(rerr.Error(), wantReason) {
 		t.Fatalf("rev999 reason = %q, want substring %q", rerr.Error(), wantReason)
 	}
@@ -162,7 +162,7 @@ func TestControlWireConformance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = ws.Write(ctx, websocket.MessageText, []byte(`{"type":"hello","client":{"kind":"cli"},"api_revision":57}`))
+	_ = ws.Write(ctx, websocket.MessageText, []byte(fmt.Sprintf(`{"type":"hello","client":{"kind":"cli"},"api_revision":%d}`, brand.APIRevision)))
 	_, wdata, err := ws.Read(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -173,7 +173,7 @@ func TestControlWireConformance(t *testing.T) {
 	}
 	if welcome.Limits.MaxMessageBytes != 1048576 || len(welcome.Client.ReconnectToken) != 22 ||
 		len(welcome.Features) != 1 || welcome.Features[0] != "device_policy" ||
-		welcome.APIServerRevision != 57 {
+		welcome.APIServerRevision != brand.APIRevision {
 		t.Fatalf("unexpected welcome: %s", string(wdata))
 	}
 	_ = ws.Write(ctx, websocket.MessageText, []byte(`{"type":"request","id":42,"method":"session.list"}`))
@@ -449,6 +449,36 @@ func (p *syntheticProvider) TotalSent() uint64 {
 
 func (p *syntheticProvider) RingStart() uint64 { return 0 }
 
+func (p *syntheticProvider) waitAttached(t *testing.T, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		p.mu.Lock()
+		attached := p.sink != nil
+		p.mu.Unlock()
+		if attached {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("timed out after %v waiting for synthetic provider attach", timeout)
+}
+
+func (p *syntheticProvider) waitDetached(t *testing.T, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		p.mu.Lock()
+		detached := p.sink == nil
+		p.mu.Unlock()
+		if detached {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("timed out after %v waiting for synthetic provider detach", timeout)
+}
+
 func TestForcedDisconnectResumeZeroByteLoss(t *testing.T) {
 	synth := newSyntheticCreator()
 	sock, _, _ := startTestServer(t, synth)
@@ -509,6 +539,9 @@ func TestForcedDisconnectResumeZeroByteLoss(t *testing.T) {
 	}
 
 	prov := synth.streams[bid]
+	// The server sends WELCOME before calling provider.Attach; wait so Phase 1
+	// does not emit before the sink is wired up.
+	prov.waitAttached(t, 2*time.Second)
 	var expected bytes.Buffer
 	var received bytes.Buffer
 
@@ -527,7 +560,7 @@ func TestForcedDisconnectResumeZeroByteLoss(t *testing.T) {
 
 	// Forced abrupt disconnect.
 	_ = ws1.CloseNow()
-	time.Sleep(100 * time.Millisecond)
+	prov.waitDetached(t, 2*time.Second)
 
 	// Phase 2: emit 200 lines while disconnected.
 	for i := 100; i < 300; i++ {
@@ -578,6 +611,7 @@ func TestForcedDisconnectResumeZeroByteLoss(t *testing.T) {
 		}
 		received.Write(chunk)
 	}
+	prov.waitAttached(t, 2*time.Second)
 
 	// Phase 3: send 50 more live lines after resume.
 	for i := 300; i < 350; i++ {

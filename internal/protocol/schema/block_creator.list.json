@@ -85,6 +85,40 @@
                       "type": "string"
                     },
                     "description": "What this flavor's blocks accept when items are dropped on them, as in session.view: kinds of item such as file, and media types such as text/plain. Left out when they accept no drops, and by older servers."
+                  },
+                  "open": {
+                    "type": [
+                      "null",
+                      "array"
+                    ],
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "types": {
+                          "type": [
+                            "null",
+                            "array"
+                          ],
+                          "items": {
+                            "type": "string"
+                          },
+                          "description": "The media types the flavor's blocks open, in lower case. Each is a full type such as text/csv, a type with /* for all of its subtypes such as image/*, or */* for everything. A directory is inode/directory. Skip a type you can't read and keep the rest of the claim."
+                        },
+                        "rank": {
+                          "type": "string",
+                          "description": "Decides between claims that are equally specific: default goes before fallback. The more specific type always goes first, so a text/csv claim at fallback goes before a text/plain claim at default. Left out when it is default. Read a rank you don't know as default."
+                        },
+                        "many": {
+                          "type": "boolean",
+                          "description": "True if the flavor's blocks take several items of these types in one request. Left out when they take one at a time."
+                        }
+                      },
+                      "required": [
+                        "types"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "description": "The types of item this flavor's blocks can open. The session uses them to choose a flavor when it is asked to open an item without being told which block should show it. Left out when the blocks claim no types, and by older servers."
                   }
                 },
                 "required": [

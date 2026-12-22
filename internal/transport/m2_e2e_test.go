@@ -27,6 +27,7 @@ import (
 	"github.com/rvabraham/portal/internal/terminal"
 	"github.com/rvabraham/portal/internal/transport"
 	"github.com/rvabraham/portal/internal/tunnel"
+	"github.com/rvabraham/portal/internal/viewer"
 )
 
 func startM2Server(t *testing.T) (string, *server.Server, string) {
@@ -47,6 +48,7 @@ func startM2Server(t *testing.T) (string, *server.Server, string) {
 	reg.Add(onboarding.NewCreator())
 	reg.Add(tunnel.NewCreator())
 	reg.Add(audio.NewCreator())
+	reg.Add(viewer.NewCreator())
 
 	srv := server.New(server.Config{
 		Endpoint:  "unix://" + sock,
@@ -87,12 +89,12 @@ func dialControl(t *testing.T, sock string) *client.Client {
 	return c
 }
 
-func TestM2API113MethodsAndC17C18Live(t *testing.T) {
+func TestM2API117MethodsAndC17C18Live(t *testing.T) {
 	sock, _, _ := startM2Server(t)
 	c := dialControl(t, sock)
 	ctx := context.Background()
 
-	// help.all returns 83 core + 5 block_types (30 block methods) = 113.
+	// help.all returns 84 core + 6 block_types (33 block methods) = 117.
 	var ha struct {
 		Methods    []json.RawMessage `json:"methods"`
 		BlockTypes []struct {
@@ -107,11 +109,11 @@ func TestM2API113MethodsAndC17C18Live(t *testing.T) {
 	for _, bt := range ha.BlockTypes {
 		blockCount += len(bt.Methods)
 	}
-	if len(ha.Methods) != 83 || blockCount != 30 {
-		t.Fatalf("expected 83 core + 30 block methods, got %d + %d", len(ha.Methods), blockCount)
+	if len(ha.Methods) != 84 || blockCount != 33 {
+		t.Fatalf("expected 84 core + 33 block methods, got %d + %d", len(ha.Methods), blockCount)
 	}
 
-	// block_creator.list returns 5 creators.
+	// block_creator.list returns 6 creators.
 	var bcl struct {
 		Creators []struct {
 			Name string `json:"name"`
@@ -120,8 +122,8 @@ func TestM2API113MethodsAndC17C18Live(t *testing.T) {
 	if err := c.Call(ctx, "block_creator.list", nil, &bcl); err != nil {
 		t.Fatalf("block_creator.list: %v", err)
 	}
-	if len(bcl.Creators) != 5 {
-		t.Fatalf("expected 5 creators, got %d", len(bcl.Creators))
+	if len(bcl.Creators) != 6 {
+		t.Fatalf("expected 6 creators, got %d", len(bcl.Creators))
 	}
 
 	// C18: session.create accepts extra top-level property ("bogus") and honors idempotency_key.

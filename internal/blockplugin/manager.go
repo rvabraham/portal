@@ -19,6 +19,7 @@ import (
 	"github.com/rvabraham/portal/internal/lua"
 	"github.com/rvabraham/portal/internal/protocol"
 	"github.com/rvabraham/portal/internal/server"
+	sdkproto "github.com/rvabraham/portal/sdk/blockplugin/protocol"
 )
 
 const (
@@ -36,30 +37,54 @@ var (
 
 // Manager owns all block plugin processes declared by init.lua.
 type Manager struct {
-	mu         sync.Mutex
-	srv        *server.Server
-	logFn      func(level, plugin, msg string)
-	plugins    map[string]*managedPlugin
-	generation int
-	closed     bool
-	nextReqID  atomic.Uint64
+	mu              sync.Mutex
+	srv             *server.Server
+	logFn           func(level, plugin, msg string)
+	plugins         map[string]*managedPlugin
+	generation      int
+	closed          bool
+	nextReqID       atomic.Uint64
+	backoffSchedule []time.Duration
+}
+
+// SetBackoffSchedule overrides the crash restart backoff delays (primarily for tests).
+func (m *Manager) SetBackoffSchedule(d []time.Duration) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cp := make([]time.Duration, len(d))
+	copy(cp, d)
+	m.backoffSchedule = cp
+}
+
+func (m *Manager) getBackoff() []time.Duration {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.backoffSchedule) > 0 {
+		return m.backoffSchedule
+	}
+	return DefaultBackoffSchedule
 }
 
 type managedPlugin struct {
-	mu        sync.Mutex
-	decl      lua.PluginDecl
-	proc      *pluginProc
-	creator   *pluginCreator
-	restarts  int
-	lastError *server.StatusPluginError
-	crashed   bool
-	stopping  bool
-	blocks    map[string]*pluginBlock
+	mu         sync.Mutex
+	decl       lua.PluginDecl
+	proc       *pluginProc
+	creator    *pluginCreator
+	restarts   int
+	crashCount int
+	failed     bool
+	retryAt    time.Time
+	retryTimer *time.Timer
+	lastError  *server.StatusPluginError
+	crashed    bool
+	stopping   bool
+	blocks     map[string]*pluginBlock
 }
 
 type pluginProc struct {
 	cmd    *exec.Cmd
 	stdin  io.WriteCloser
+	framed atomic.Pointer[framedTransport]
 	wmu    sync.Mutex
 	reg    PluginMsg
 	pid    int
@@ -123,15 +148,30 @@ func (m *Manager) Statuses() ([]server.StatusPlugin, int) {
 				State:  "unavailable",
 				Reason: "plugin_disabled",
 			}
-		} else if mp.crashed {
+		} else if mp.failed {
 			msg := ""
 			if mp.lastError != nil {
 				msg = mp.lastError.Message
 			}
 			st.Availability = &server.StatusPluginAvailability{
 				State:   "unavailable",
+				Reason:  "plugin_failed",
+				Message: msg,
+			}
+		} else if mp.crashed {
+			msg := ""
+			if mp.lastError != nil {
+				msg = mp.lastError.Message
+			}
+			retryStr := ""
+			if !mp.retryAt.IsZero() {
+				retryStr = mp.retryAt.UTC().Format(time.RFC3339)
+			}
+			st.Availability = &server.StatusPluginAvailability{
+				State:   "unavailable",
 				Reason:  "plugin_crashed",
 				Message: msg,
+				RetryAt: retryStr,
 			}
 		} else if mp.proc != nil {
 			st.PID = mp.proc.pid
@@ -165,9 +205,14 @@ func (m *Manager) Sync(decls []lua.PluginDecl) {
 	}
 	want := make(map[string]lua.PluginDecl, len(decls))
 	for _, d := range decls {
-		if d.Name != "" {
-			want[d.Name] = d
+		if d.Name == "" {
+			continue
 		}
+		if !lua.ValidatePluginName(d.Name) {
+			m.log("error", d.Name, "invalid plugin name (must be 1..64 lowercase bytes [a-z0-9._-])")
+			continue
+		}
+		want[d.Name] = d
 	}
 
 	changed := false
@@ -243,6 +288,13 @@ func (m *Manager) Restart(name string) error {
 	}
 	m.stopPlugin(mp, false)
 	mp.mu.Lock()
+	if mp.retryTimer != nil {
+		mp.retryTimer.Stop()
+		mp.retryTimer = nil
+	}
+	mp.crashCount = 0
+	mp.failed = false
+	mp.retryAt = time.Time{}
 	mp.restarts++
 	mp.mu.Unlock()
 	err := m.startPlugin(mp)
@@ -271,6 +323,11 @@ func (m *Manager) Close() {
 func (m *Manager) stopPlugin(mp *managedPlugin, removeCreator bool) {
 	mp.mu.Lock()
 	mp.stopping = true
+	if mp.retryTimer != nil {
+		mp.retryTimer.Stop()
+		mp.retryTimer = nil
+	}
+	mp.retryAt = time.Time{}
 	proc := mp.proc
 	mp.proc = nil
 	creator := mp.creator
@@ -283,7 +340,13 @@ func (m *Manager) stopPlugin(mp *managedPlugin, removeCreator bool) {
 		m.srv.Registry().Remove(creator.name)
 	}
 	if proc != nil {
-		_ = proc.stdin.Close()
+		if ft := proc.framed.Load(); ft != nil {
+			_ = ft.w.WriteMessage(sdkproto.RequestHeader{}, sdkproto.TypeShutdown, sdkproto.Shutdown{Reason: "stop", DeadlineMS: 1500})
+			ft.close()
+		}
+		if proc.stdin != nil {
+			_ = proc.stdin.Close()
+		}
 		select {
 		case <-proc.done:
 		case <-time.After(2 * time.Second):
@@ -293,6 +356,99 @@ func (m *Manager) stopPlugin(mp *managedPlugin, removeCreator bool) {
 			<-proc.done
 		}
 	}
+}
+
+func (m *Manager) handleCrash(mp *managedPlugin, msg string) {
+	m.mu.Lock()
+	closed := m.closed
+	m.mu.Unlock()
+	if closed {
+		return
+	}
+	sched := m.getBackoff()
+
+	mp.mu.Lock()
+	if mp.stopping {
+		mp.mu.Unlock()
+		return
+	}
+	mp.crashCount++
+	attempt := mp.crashCount
+	mp.lastError = &server.StatusPluginError{
+		Message: msg,
+		At:      time.Now().UTC().Format(time.RFC3339),
+	}
+	blockIDs := make([]string, 0, len(mp.blocks))
+	for bid, blk := range mp.blocks {
+		blockIDs = append(blockIDs, bid)
+		blk.notifyExited(1, msg)
+	}
+	name := mp.decl.Name
+	if attempt > len(sched) {
+		mp.failed = true
+		mp.crashed = true
+		mp.retryAt = time.Time{}
+		mp.mu.Unlock()
+		if m.srv != nil {
+			m.srv.EmitControlEvent(map[string]any{"type": "plugin_failed", "name": name, "message": msg}, false)
+			for _, bid := range blockIDs {
+				m.srv.EmitControlEvent(map[string]any{"type": "block_unavailable", "block_id": bid, "plugin": name, "reason": "plugin_failed", "message": msg}, false)
+			}
+		}
+		m.emitPluginsChanged()
+		return
+	}
+
+	delay := sched[attempt-1]
+	mp.crashed = true
+	mp.failed = false
+	mp.retryAt = time.Now().Add(delay)
+	if mp.retryTimer != nil {
+		mp.retryTimer.Stop()
+	}
+	mp.retryTimer = time.AfterFunc(delay, func() {
+		m.mu.Lock()
+		isClosed := m.closed
+		m.mu.Unlock()
+		if isClosed {
+			return
+		}
+		mp.mu.Lock()
+		shouldStop := mp.stopping || !mp.decl.Enabled
+		mp.mu.Unlock()
+		if shouldStop {
+			return
+		}
+		mp.mu.Lock()
+		mp.restarts++
+		mp.mu.Unlock()
+		if err := m.startPlugin(mp); err != nil {
+			m.handleCrash(mp, err.Error())
+			return
+		}
+		m.emitPluginsChanged()
+	})
+	mp.mu.Unlock()
+
+	if m.srv != nil {
+		m.srv.EmitControlEvent(map[string]any{
+			"type":     "plugin_crashed",
+			"name":     name,
+			"message":  msg,
+			"retry_at": mp.retryAt.UTC().Format(time.RFC3339),
+			"attempt":  attempt,
+		}, false)
+		for _, bid := range blockIDs {
+			m.srv.EmitControlEvent(map[string]any{
+				"type":     "block_unavailable",
+				"block_id": bid,
+				"plugin":   name,
+				"reason":   "plugin_crashed",
+				"message":  msg,
+			}, false)
+		}
+	}
+	m.emitPluginsChanged()
 }
 
 func (m *Manager) startPlugin(mp *managedPlugin) error {
@@ -307,30 +463,61 @@ func (m *Manager) startPlugin(mp *managedPlugin) error {
 		return errors.New("plugin command is empty")
 	}
 	cmd := exec.Command(decl.Command[0], decl.Command[1:]...)
-	if len(decl.Env) > 0 {
-		env := os.Environ()
-		for k, v := range decl.Env {
-			env = append(env, k+"="+v)
-		}
-		cmd.Env = env
+
+	// Create bidirectional REX_PLUGIN_PIPES pair (plugin fd 3 = read, fd 4 = write).
+	p2hR, p2hW, err := os.Pipe()
+	if err != nil {
+		m.recordError(mp, err.Error())
+		return err
 	}
+	h2pR, h2pW, err := os.Pipe()
+	if err != nil {
+		_ = p2hR.Close()
+		_ = p2hW.Close()
+		m.recordError(mp, err.Error())
+		return err
+	}
+	cmd.ExtraFiles = []*os.File{h2pR, p2hW} // fd 3, fd 4 in child
+
+	env := os.Environ()
+	env = append(env, sdkproto.EnvPipes+"=3,4")
+	for k, v := range decl.Env {
+		env = append(env, k+"="+v)
+	}
+	cmd.Env = env
+
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
+		_ = p2hR.Close()
+		_ = p2hW.Close()
+		_ = h2pR.Close()
+		_ = h2pW.Close()
 		m.recordError(mp, err.Error())
 		return err
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		_ = stdin.Close()
+		_ = p2hR.Close()
+		_ = p2hW.Close()
+		_ = h2pR.Close()
+		_ = h2pW.Close()
 		m.recordError(mp, err.Error())
 		return err
 	}
 	stderr, _ := cmd.StderrPipe()
 	if err := cmd.Start(); err != nil {
 		_ = stdin.Close()
+		_ = p2hR.Close()
+		_ = p2hW.Close()
+		_ = h2pR.Close()
+		_ = h2pW.Close()
 		m.recordError(mp, err.Error())
 		return err
 	}
+	// Close child-side descriptors in parent immediately.
+	_ = h2pR.Close()
+	_ = p2hW.Close()
 
 	if stderr != nil {
 		go func() {
@@ -341,6 +528,12 @@ func (m *Manager) startPlugin(mp *managedPlugin) error {
 		}()
 	}
 
+	ft := &framedTransport{
+		r:      sdkproto.NewReader(p2hR),
+		w:      sdkproto.NewWriter(h2pW),
+		closer: []io.Closer{p2hR, h2pW},
+	}
+
 	proc := &pluginProc{
 		cmd:   cmd,
 		stdin: stdin,
@@ -349,38 +542,128 @@ func (m *Manager) startPlugin(mp *managedPlugin) error {
 		done:  make(chan struct{}),
 	}
 
-	sc := bufio.NewScanner(stdout)
-	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
-
-	regCh := make(chan PluginMsg, 1)
-	regErrCh := make(chan error, 1)
-	go func() {
-		if !sc.Scan() {
-			if err := sc.Err(); err != nil {
-				regErrCh <- err
-			} else {
-				regErrCh <- errors.New("plugin exited before sending register message")
+	type regOutcome struct {
+		msg    PluginMsg
+		framed bool
+		err    error
+	}
+	regCh := make(chan regOutcome, 2)
+	var finishOnce sync.Once
+	finishProc := func(waitErr error) {
+		finishOnce.Do(func() {
+			ft.close()
+			proc.pmu.Lock()
+			proc.err = waitErr
+			for id, ch := range proc.wait {
+				close(ch)
+				delete(proc.wait, id)
 			}
-			_ = cmd.Wait()
+			proc.pmu.Unlock()
 			close(proc.done)
+
+			mp.mu.Lock()
+			stopping := mp.stopping
+			isCur := mp.proc == proc
+			if !stopping && isCur {
+				mp.proc = nil
+			}
+			mp.mu.Unlock()
+			if !stopping && isCur {
+				emsg := "plugin exited unexpectedly"
+				if waitErr != nil {
+					emsg = waitErr.Error()
+				}
+				m.handleCrash(mp, emsg)
+			}
+		})
+	}
+
+	// Reader A: framed REX_PLUGIN_PIPES protocol (sdk/blockplugin).
+	go func() {
+		env, rerr := ft.r.ReadEnvelope()
+		if rerr != nil {
+			if !errors.Is(rerr, io.EOF) {
+				regCh <- regOutcome{err: rerr}
+			}
+			return
+		}
+		if env.Type != sdkproto.TypeHello {
+			regCh <- regOutcome{err: fmt.Errorf("expected hello envelope, got %q", env.Type)}
+			return
+		}
+		var hello sdkproto.Hello
+		if err := json.Unmarshal(env.Body, &hello); err != nil {
+			regCh <- regOutcome{err: fmt.Errorf("invalid hello body: %w", err)}
+			return
+		}
+		var settingsRaw json.RawMessage
+		if len(decl.Settings) > 0 {
+			settingsRaw, _ = json.Marshal(decl.Settings)
+		}
+		hostID := ""
+		instID := ""
+		if m.srv != nil {
+			hostID = m.srv.HostID()
+			instID = m.srv.InstanceID()
+		}
+		_ = ft.w.WriteMessage(sdkproto.RequestHeader{}, sdkproto.TypeWelcome, sdkproto.Welcome{
+			Version:    sdkproto.ProtocolVersion,
+			HostID:     hostID,
+			InstanceID: instID,
+			Settings:   settingsRaw,
+		})
+		proc.framed.Store(ft)
+		regCh <- regOutcome{msg: helloToPluginMsg(hello), framed: true}
+
+		for {
+			e2, err := ft.r.ReadEnvelope()
+			if err != nil {
+				break
+			}
+			m.handleFramedEnv(mp, proc, e2)
+		}
+		finishProc(cmd.Wait())
+	}()
+
+	// Reader B: legacy NDJSON stdin/stdout protocol fallback.
+	go func() {
+		sc := bufio.NewScanner(stdout)
+		sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
+		if !sc.Scan() {
+			if proc.framed.Load() == nil {
+				// Both closed without registering -> finishProc
+				if err := sc.Err(); err != nil {
+					regCh <- regOutcome{err: err}
+				} else {
+					regCh <- regOutcome{err: errors.New("plugin exited before registering")}
+				}
+				finishProc(cmd.Wait())
+			}
+			return
+		}
+		if proc.framed.Load() != nil {
+			// Framed plugin emitted debug text on stdout; log it.
+			m.log("info", decl.Name, sc.Text())
+			for sc.Scan() {
+				m.log("info", decl.Name, sc.Text())
+			}
 			return
 		}
 		var msg PluginMsg
 		if err := json.Unmarshal(sc.Bytes(), &msg); err != nil {
-			regErrCh <- fmt.Errorf("invalid register message: %w", err)
+			regCh <- regOutcome{err: fmt.Errorf("invalid register message: %w", err)}
 			_ = cmd.Process.Kill()
-			_ = cmd.Wait()
-			close(proc.done)
+			finishProc(cmd.Wait())
 			return
 		}
 		if msg.Type != "register" {
-			regErrCh <- fmt.Errorf("expected register message, got %q", msg.Type)
+			regCh <- regOutcome{err: fmt.Errorf("expected register message, got %q", msg.Type)}
 			_ = cmd.Process.Kill()
-			_ = cmd.Wait()
-			close(proc.done)
+			finishProc(cmd.Wait())
 			return
 		}
-		regCh <- msg
+		ft.close()
+		regCh <- regOutcome{msg: msg, framed: false}
 
 		for sc.Scan() {
 			var m2 PluginMsg
@@ -390,47 +673,21 @@ func (m *Manager) startPlugin(mp *managedPlugin) error {
 			}
 			m.handlePluginMsg(mp, proc, m2)
 		}
-		waitErr := cmd.Wait()
-		proc.pmu.Lock()
-		proc.err = waitErr
-		for id, ch := range proc.wait {
-			close(ch)
-			delete(proc.wait, id)
-		}
-		proc.pmu.Unlock()
-		close(proc.done)
-
-		mp.mu.Lock()
-		stopping := mp.stopping
-		if !stopping && mp.proc == proc {
-			mp.proc = nil
-			mp.crashed = true
-			msg := "plugin exited unexpectedly"
-			if waitErr != nil {
-				msg = waitErr.Error()
-			}
-			mp.lastError = &server.StatusPluginError{
-				Message: msg,
-				At:      time.Now().UTC().Format(time.RFC3339),
-			}
-			for _, blk := range mp.blocks {
-				blk.notifyExited(1, msg)
-			}
-		}
-		mp.mu.Unlock()
-		if !stopping {
-			m.emitPluginsChanged()
-		}
+		finishProc(cmd.Wait())
 	}()
 
 	select {
-	case reg := <-regCh:
-		proc.reg = reg
-	case err := <-regErrCh:
-		m.recordError(mp, err.Error())
-		return err
+	case out := <-regCh:
+		if out.err != nil {
+			_ = cmd.Process.Kill()
+			ft.close()
+			m.recordError(mp, out.err.Error())
+			return out.err
+		}
+		proc.reg = out.msg
 	case <-time.After(registerTimeout):
 		_ = cmd.Process.Kill()
+		ft.close()
 		err := errors.New("plugin register timeout")
 		m.recordError(mp, err.Error())
 		return err
@@ -451,6 +708,8 @@ func (m *Manager) startPlugin(mp *managedPlugin) error {
 	mp.proc = proc
 	mp.creator = creator
 	mp.crashed = false
+	mp.failed = false
+	mp.retryAt = time.Time{}
 	mp.lastError = nil
 	mp.mu.Unlock()
 
@@ -513,6 +772,9 @@ func (m *Manager) sendNotify(mp *managedPlugin, msg HostMsg) error {
 	if proc == nil {
 		return server.ErrConflict("plugin_crashed: plugin is not running")
 	}
+	if ft := proc.framed.Load(); ft != nil {
+		return m.sendFramed(ft, msg, 0)
+	}
 	line, err := json.Marshal(msg)
 	if err != nil {
 		return err
@@ -530,6 +792,35 @@ func (m *Manager) sendAndWait(mp *managedPlugin, msg HostMsg) (PluginMsg, error)
 	mp.mu.Unlock()
 	if proc == nil {
 		return PluginMsg{}, server.ErrConflict("plugin_crashed: plugin is not running")
+	}
+	if ft := proc.framed.Load(); ft != nil {
+		fid := ft.nextID.Add(1)
+		idStr := fmt.Sprintf("f%d", fid)
+		ch := make(chan PluginMsg, 1)
+		proc.pmu.Lock()
+		proc.wait[idStr] = ch
+		proc.pmu.Unlock()
+		if err := m.sendFramed(ft, msg, fid); err != nil {
+			proc.pmu.Lock()
+			delete(proc.wait, idStr)
+			proc.pmu.Unlock()
+			return PluginMsg{}, err
+		}
+		select {
+		case rep, ok := <-ch:
+			if !ok {
+				return PluginMsg{}, server.ErrConflict("plugin_crashed: plugin exited")
+			}
+			if !rep.OK && rep.Error != "" {
+				return rep, apiErrFromPlugin(rep.ErrorCode, rep.Error)
+			}
+			return rep, nil
+		case <-time.After(callTimeout):
+			proc.pmu.Lock()
+			delete(proc.wait, idStr)
+			proc.pmu.Unlock()
+			return PluginMsg{}, server.ErrInternal(errors.New("plugin call timeout"))
+		}
 	}
 	if msg.ID == "" {
 		msg.ID = fmt.Sprintf("r%d", m.nextReqID.Add(1))
@@ -563,7 +854,7 @@ func (m *Manager) sendAndWait(mp *managedPlugin, msg HostMsg) (PluginMsg, error)
 			return PluginMsg{}, server.ErrConflict("plugin_crashed: plugin exited")
 		}
 		if !rep.OK && rep.Error != "" {
-			return rep, errors.New(rep.Error)
+			return rep, apiErrFromPlugin(rep.ErrorCode, rep.Error)
 		}
 		return rep, nil
 	case <-time.After(callTimeout):
@@ -598,6 +889,7 @@ func (c *pluginCreator) Flavors() []server.FlavorInfo {
 			UI:            f.UI,
 			Drag:          f.Drag,
 			Drop:          f.Drop,
+			Open:          f.Open,
 		})
 	}
 	return out

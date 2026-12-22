@@ -113,7 +113,8 @@ func newAPICmd(gf *GlobalFlags) *cobra.Command {
 	listCmd.Flags().BoolVar(&listJSON, "json", false, "output full JSON schema document")
 	listCmd.Flags().BoolVarP(&listQuiet, "quiet", "q", false, "print one method name per line")
 	cmd.AddCommand(listCmd)
-	cmd.AddCommand(&cobra.Command{
+	var callSession string
+	callCmd := &cobra.Command{
 		Use:   "call METHOD [JSON]",
 		Short: "Call an API method directly",
 		Args:  cobra.RangeArgs(1, 2),
@@ -122,6 +123,9 @@ func newAPICmd(gf *GlobalFlags) *cobra.Command {
 			if len(args) == 2 {
 				payload = json.RawMessage(args[1])
 			}
+			var obj map[string]any
+			isObj := json.Unmarshal(payload, &obj) == nil && obj != nil
+
 			ctx, cancel := context.WithTimeout(cmd.Context(), gf.Timeout)
 			defer cancel()
 			c, err := gf.dial(ctx)
@@ -129,13 +133,43 @@ func newAPICmd(gf *GlobalFlags) *cobra.Command {
 				return err
 			}
 			defer c.Close()
+
+			if callSession != "" {
+				sid, err := resolveSessionID(ctx, c, callSession)
+				if err != nil {
+					return err
+				}
+				if isObj {
+					if existing, ok := obj["session_id"].(string); ok && existing != "" && existing != sid {
+						return fmt.Errorf("args session_id %q does not match --session %q", existing, sid)
+					}
+					if _, ok := obj["session_id"]; !ok {
+						obj["session_id"] = sid
+						if b, merr := json.Marshal(obj); merr == nil {
+							payload = b
+						}
+					}
+				}
+				if err := c.Call(ctx, "session.attach", map[string]any{"session_id": sid}, &map[string]any{}); err != nil {
+					return err
+				}
+			} else if isObj {
+				if sid, ok := obj["session_id"].(string); ok && sid != "" {
+					if err := c.Call(ctx, "session.attach", map[string]any{"session_id": sid}, &map[string]any{}); err != nil {
+						return err
+					}
+				}
+			}
+
 			var res any
 			if err := c.Call(ctx, args[0], payload, &res); err != nil {
 				return err
 			}
 			return printJSON(res)
 		},
-	})
+	}
+	callCmd.Flags().StringVarP(&callSession, "session", "s", "", "use session SESSION")
+	cmd.AddCommand(callCmd)
 	return cmd
 }
 

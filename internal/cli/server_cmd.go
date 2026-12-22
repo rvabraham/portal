@@ -29,6 +29,7 @@ import (
 	"github.com/rvabraham/portal/internal/terminal"
 	"github.com/rvabraham/portal/internal/transport"
 	"github.com/rvabraham/portal/internal/tunnel"
+	"github.com/rvabraham/portal/internal/viewer"
 )
 
 func newServerCmd(gf *GlobalFlags) *cobra.Command {
@@ -83,6 +84,7 @@ func newServerRunCmd(gf *GlobalFlags, name string) *cobra.Command {
 			reg.Add(onboarding.NewCreator())
 			reg.Add(tunnel.NewCreator())
 			reg.Add(audio.NewCreator())
+			reg.Add(viewer.NewCreator())
 
 			srv := server.New(server.Config{
 				Endpoint:    endpoint,

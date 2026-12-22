@@ -20,7 +20,7 @@ description: Use the portal CLI to manage terminal sessions, windows, split pane
 
 # Portal CLI Guide
 
-Portal is a terminal window server compatible with the Rex wire protocol (API revision 57).
+Portal is a terminal window server compatible with the Rex wire protocol (API revision 64).
 
 ## Common Commands
 
@@ -41,7 +41,7 @@ Portal is a terminal window server compatible with the Rex wire protocol (API re
 - ` + "`REX_BIN_DIR`" + `: directory containing portal
 - ` + "`REX_BLOCK`" + `: this terminal's ` + "`block:<uuid>`" + ` ID
 - ` + "`REX_SERVER`" + `: server endpoint (when launched by a portal command)
-- ` + "`TERM_PROGRAM=rex`" + `, ` + "`TERM_PROGRAM_VERSION=1.1.0-preview.1`" + `
+- ` + "`TERM_PROGRAM=rex`" + `, ` + "`TERM_PROGRAM_VERSION=1.1.0-preview.2`" + `
 - ` + "`OSC7577_TOKEN`" + `: per-PTY token for OSC 7577 resume reporting
 
 ## OSC 7501 Program Status

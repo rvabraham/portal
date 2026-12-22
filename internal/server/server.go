@@ -126,6 +126,11 @@ func New(cfg Config, registry *Registry) *Server {
 		s.hostID = loadOrCreateHostID(cfg.StateDir)
 		s.loadHosts()
 	}
+	if registry != nil {
+		registry.SetOnChange(func() {
+			s.emitControl(map[string]any{"type": "block_creators_changed"}, false)
+		})
+	}
 	go s.orderedLoop()
 	return s
 }

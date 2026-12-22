@@ -5,29 +5,29 @@ import (
 	"testing"
 )
 
-func TestCatalogCounts113Methods(t *testing.T) {
+func TestCatalogCounts117Methods(t *testing.T) {
 	core, err := CoreMethodNames()
 	if err != nil {
 		t.Fatalf("CoreMethodNames: %v", err)
 	}
-	if len(core) != 83 {
-		t.Fatalf("expected 83 core methods, got %d", len(core))
+	if len(core) != 84 {
+		t.Fatalf("expected 84 core methods, got %d", len(core))
 	}
 	all, err := AllMethodNames()
 	if err != nil {
 		t.Fatalf("AllMethodNames: %v", err)
 	}
-	if len(all) != 113 {
-		t.Fatalf("expected 113 total methods (83 core + 30 block), got %d", len(all))
+	if len(all) != 117 {
+		t.Fatalf("expected 117 total methods (84 core + 33 block), got %d", len(all))
 	}
 	crs, err := Creators()
 	if err != nil {
 		t.Fatalf("Creators: %v", err)
 	}
-	if len(crs) != 5 {
-		t.Fatalf("expected 5 creators, got %d", len(crs))
+	if len(crs) != 6 {
+		t.Fatalf("expected 6 creators, got %d", len(crs))
 	}
-	// Verify all 113 methods appear in /llms.txt and /llms.html.
+	// Verify all 117 methods appear in /llms.txt and /llms.html.
 	txt := RenderLLMSTxt()
 	html := RenderLLMSHTML()
 	for _, m := range all {

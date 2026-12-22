@@ -13,6 +13,7 @@ import (
 var forbiddenImportSubstrings = []string{
 	"internal/terminal",
 	"internal/ghostty",
+	"internal/viewer",
 	"go.mitchellh.com/libghostty",
 	"github.com/creack/pty",
 }

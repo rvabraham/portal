@@ -652,8 +652,10 @@ func (r *Router) schemaCreatorList(srv *server.Server) map[string]any {
 		return map[string]any{"creators": []any{}}
 	}
 	hostID := srv.HostID()
+	seen := map[string]bool{}
 	out := make([]map[string]any, 0, len(crs))
 	for _, c := range crs {
+		seen[c.Name] = true
 		out = append(out, map[string]any{
 			"name":        c.Name,
 			"title":       c.Title,
@@ -661,6 +663,70 @@ func (r *Router) schemaCreatorList(srv *server.Server) map[string]any {
 			"host_id":     hostID,
 			"flavors":     c.Flavors,
 			"api":         c.API,
+		})
+	}
+	// Include dynamically registered plugin and Lua creators with full open claims.
+	for _, cname := range srv.Registry().Names() {
+		if seen[cname] {
+			continue
+		}
+		cr, ok := srv.Registry().Creator(cname)
+		if !ok {
+			continue
+		}
+		flavors := make([]map[string]any, 0, len(cr.Flavors()))
+		for _, fl := range cr.Flavors() {
+			fm := map[string]any{
+				"name":        fl.Name,
+				"flavor":      fl.Flavor,
+				"title":       fl.Title,
+				"description": fl.Description,
+			}
+			if len(fl.OptionsSchema) > 0 {
+				fm["options_schema"] = fl.OptionsSchema
+			}
+			if len(fl.UI) > 0 {
+				fm["ui"] = fl.UI
+			}
+			if fl.Drag {
+				fm["drag"] = true
+			}
+			if len(fl.Drop) > 0 {
+				fm["drop"] = fl.Drop
+			}
+			if len(fl.Open) > 0 {
+				fm["open"] = fl.Open
+			}
+			flavors = append(flavors, fm)
+		}
+		capi := cr.API()
+		methods := map[string]any{}
+		for _, md := range capi.Methods {
+			mm := map[string]any{
+				"description": md.Description,
+			}
+			if len(md.ArgsSchema) > 0 {
+				mm["input_schema"] = md.ArgsSchema
+			}
+			if len(md.OutSchema) > 0 {
+				mm["output_schema"] = md.OutSchema
+			}
+			methods[md.Name] = mm
+		}
+		events := capi.Events
+		if events == nil {
+			events = map[string]json.RawMessage{}
+		}
+		out = append(out, map[string]any{
+			"name":        cr.Name(),
+			"title":       cr.Title(),
+			"description": cr.Description(),
+			"host_id":     hostID,
+			"flavors":     flavors,
+			"api": map[string]any{
+				"methods": methods,
+				"events":  events,
+			},
 		})
 	}
 	return map[string]any{"creators": out}

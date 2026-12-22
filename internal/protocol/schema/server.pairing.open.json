@@ -38,7 +38,7 @@
             "properties": {
               "device_id": {
                 "type": "string",
-                "description": "Identifies the device that asked, such as nodekey:2de6\u2026. Pass it to server.pairing.confirm or server.pairing.reject."
+                "description": "Identifies the device that asked, such as nodekey:2de6…. Pass it to server.pairing.confirm or server.pairing.reject."
               },
               "name": {
                 "type": "string",
@@ -71,7 +71,7 @@
               "properties": {
                 "id": {
                   "type": "string",
-                  "description": "Identifies the device, such as nodekey:7a10\u2026. Pass it to server.pairing.remove."
+                  "description": "Identifies the device, such as nodekey:7a10…. Pass it to server.pairing.remove."
                 },
                 "name": {
                   "type": "string",
@@ -102,7 +102,7 @@
       },
       "link": {
         "type": "string",
-        "description": "The pairing link, such as rex://pair?a=\u2026&n=Studio&t=\u2026. Show it as a QR code or copy it to the new device. Every call returns a new link, and a device can use it to ask to pair only until pairing.open_until. Don't log it."
+        "description": "The pairing link, such as rex://pair?a=…&n=Studio&t=…. Show it as a QR code or copy it to the new device. Every call returns a new link, and a device can use it to ask to pair only until pairing.open_until. Don't log it."
       }
     },
     "required": [
