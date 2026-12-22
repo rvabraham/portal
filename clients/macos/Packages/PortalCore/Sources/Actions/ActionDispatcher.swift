@@ -189,7 +189,7 @@ public final class ActionDispatcher {
         let targetID = resolved.id
         let targetArgs = resolved.args
 
-        // Validate against either the 238 client actions or the 30 block actions.
+        // Validate against either the 238 client actions or the 33 block actions.
         let isKnownClientAction = ActionCatalog.byID[targetID] != nil
         let isKnownBlockAction = BlockActionCatalog.byID[targetID] != nil
         guard isKnownClientAction || isKnownBlockAction else {

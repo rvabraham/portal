@@ -1,9 +1,27 @@
 import Foundation
 
-public enum UpdateChannel: String, CaseIterable, Codable, Sendable {
+public enum UpdateChannel: String, CaseIterable, Codable, Sendable, Identifiable {
     case stable
     case preview
     case snapshot
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .stable: return "Stable"
+        case .preview: return "Preview"
+        case .snapshot: return "Snapshot"
+        }
+    }
+
+    public var summary: String {
+        switch self {
+        case .stable: return "Releases verified for everyday use."
+        case .preview: return "Tagged preview builds for early testing."
+        case .snapshot: return "Latest CI builds tracking main."
+        }
+    }
 
     public var feedURL: String {
         switch self {
@@ -13,6 +31,9 @@ public enum UpdateChannel: String, CaseIterable, Codable, Sendable {
         }
     }
 }
+
+/// Alias matching Rex 1.0.2-2490 `RexReleaseChannel` / `RexServerUpdate.Channel`.
+public typealias ReleaseChannel = UpdateChannel
 
 public enum UpdateAutomationLevel: String, CaseIterable, Codable, Sendable {
     case notify

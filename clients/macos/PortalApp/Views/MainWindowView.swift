@@ -372,6 +372,50 @@ struct MainWindowView: View {
                 }
             }
 
+            let degraded = controller.store.blockTracker.degradedPlugins
+            if !degraded.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(degraded, id: \.name) { entry in
+                        HStack(spacing: 6) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 10))
+                                .foregroundStyle(Color.orange)
+                            VStack(alignment: .leading, spacing: 0.5) {
+                                Text(entry.name)
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(textPrimary)
+                                    .lineLimit(1)
+                                Text(entry.state.statusLabel)
+                                    .font(.system(size: 9.5))
+                                    .foregroundStyle(Color.orange)
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                            Button("Restart") {
+                                Task { await controller.restartPlugin(name: entry.name) }
+                            }
+                            .buttonStyle(.borderless)
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(accentBlue)
+                            .accessibilityIdentifier("portal.sidebar.plugin.restart.\(entry.name)")
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(Color.orange.opacity(isDark ? 0.14 : 0.10))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .stroke(Color.orange.opacity(0.35), lineWidth: 1)
+                        )
+                        .accessibilityIdentifier("portal.plugin.status.\(entry.name)")
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.bottom, 6)
+            }
+
             Rectangle().fill(borderSubtle).frame(height: 1)
 
             // Bottom Footer Toolbar
@@ -484,7 +528,7 @@ struct MainWindowView: View {
                                     }
                                 } label: {
                                     HStack(spacing: 8) {
-                                        programBadge(title: rowTitle, state: cap?.state)
+                                        programBadge(title: rowTitle, state: cap?.state, block: firstBlock)
                                         VStack(alignment: .leading, spacing: 0.5) {
                                             HStack(spacing: 4) {
                                                 Text(rowTitle)
@@ -801,6 +845,7 @@ struct MainWindowView: View {
                         paneCardView(
                             paneID: rect.paneID,
                             title: block?.title ?? "Terminal",
+                            block: block,
                             isFocused: isFocused
                         )
                         .frame(width: max(1, rect.width - gap), height: max(1, rect.height - gap))
@@ -861,26 +906,66 @@ struct MainWindowView: View {
         }
     }
 
-    private func paneCardView(paneID: String, title: String, isFocused: Bool) -> some View {
+    private func paneCardView(paneID: String, title: String, block: BlockState?, isFocused: Bool) -> some View {
         let previewLines = controller.previewLinesByBlock[paneID]
-        let cardBorderColor = isFocused && controller.store.activePaneBorderEnabled
-            ? borderActive.opacity(isDark ? 0.72 : 0.65)
-            : borderSubtle
-        let cardBorderWidth: CGFloat = isFocused && controller.store.activePaneBorderEnabled ? 1.25 : 1.0
+        let runtimeStatus = controller.store.blockTracker.status(for: paneID)
+        let iconConfig = block.map { BlockIconResolver.resolve(creatorName: $0.creatorName, flavor: $0.flavor) }
+        let isNonTerminal = (block?.isTerminalShell == false)
+        let cardBorderColor: Color = {
+            if runtimeStatus.isDegraded {
+                return Color.orange.opacity(isDark ? 0.72 : 0.65)
+            }
+            if isFocused && controller.store.activePaneBorderEnabled {
+                return borderActive.opacity(isDark ? 0.72 : 0.65)
+            }
+            return borderSubtle
+        }()
+        let cardBorderWidth: CGFloat = (isFocused && controller.store.activePaneBorderEnabled) || runtimeStatus.isDegraded ? 1.25 : 1.0
 
         return VStack(spacing: 0) {
-            // Minimal per-pane header bar matching Rex screenshot
+            // Minimal per-pane header bar matching Rex screenshot + custom block badges
             HStack(spacing: 7) {
-                programGlyph(for: title)
+                paneHeaderGlyph(title: title, iconConfig: iconConfig)
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(isFocused ? textPrimary.opacity(0.9) : textMuted)
+                    .foregroundStyle(
+                        runtimeStatus.isDegraded
+                            ? Color.orange
+                            : (isNonTerminal
+                                ? colorFromHex(iconConfig?.accentHex ?? "#3b82f6")
+                                : (isFocused ? textPrimary.opacity(0.9) : textMuted))
+                    )
 
                 Text(title)
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(isFocused ? textPrimary : textPrimary.opacity(0.75))
                     .lineLimit(1)
 
+                if isNonTerminal, let iconConfig {
+                    Text(iconConfig.badgeLabel)
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(colorFromHex(iconConfig.accentHex))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(
+                            Capsule()
+                                .fill(colorFromHex(iconConfig.accentHex).opacity(isDark ? 0.16 : 0.12))
+                        )
+                        .accessibilityIdentifier("portal.pane.badge.\(paneID)")
+                }
+
+                if runtimeStatus.isDegraded {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 10))
+                        .foregroundStyle(Color.orange)
+                }
+
                 Spacer()
+
+                if block?.flavor == PortalProtocol.flavorFSBrowser {
+                    paneHeaderButton(icon: "arrow.up.right.square", help: "Open Selected Item", id: "portal.pane.openSelected.\(paneID)") {
+                        Task { await controller.openSelectedItemInBrowser(blockID: paneID) }
+                    }
+                }
 
                 if isFocused {
                     paneHeaderButton(icon: "rectangle.split.2x1", help: "Split Right (⌘D)", id: "portal.pane.splitRight.\(paneID)") {
@@ -903,7 +988,7 @@ struct MainWindowView: View {
 
             Rectangle().fill(borderSubtle.opacity(0.7)).frame(height: 1)
 
-            // Terminal content area
+            // Terminal / VT-hosted block content area (zero WebKit)
             ZStack(alignment: .topLeading) {
                 if let lines = previewLines {
                     ScrollView {
@@ -917,7 +1002,7 @@ struct MainWindowView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .background(bgCard)
-                    .opacity(isFocused ? 1.0 : controller.store.inactivePaneContentOpacity)
+                    .opacity(runtimeStatus.isDegraded ? 0.35 : (isFocused ? 1.0 : controller.store.inactivePaneContentOpacity))
                 } else {
                     TerminalPaneRepresentable(
                         surface: controller.surface(for: paneID),
@@ -931,6 +1016,11 @@ struct MainWindowView: View {
                         inactiveContentOpacity: CGFloat(controller.store.inactivePaneContentOpacity),
                         onKeyEvent: { controller.handleKeyEvent($0) }
                     )
+                    .opacity(runtimeStatus.isDegraded ? 0.35 : 1.0)
+                }
+
+                if runtimeStatus.isDegraded {
+                    pluginLifecycleBanner(paneID: paneID, status: runtimeStatus, fallbackPlugin: block?.pluginName)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -949,6 +1039,73 @@ struct MainWindowView: View {
         .accessibilityIdentifier("portal.pane.card.\(paneID)")
     }
 
+    @ViewBuilder
+    private func pluginLifecycleBanner(paneID: String, status: BlockRuntimeStatus, fallbackPlugin: String?) -> some View {
+        let plugin = status.pluginName ?? fallbackPlugin
+        let (headline, detail, accent): (String, String, Color) = {
+            switch status {
+            case .healthy:
+                return ("Healthy", "", .green)
+            case .unavailable(_, let reason, let message):
+                return ("Block Unavailable", reason.map { "\($0) · \(message)" } ?? message, .orange)
+            case .pluginCrashed(_, let attempt, let backoff, let message):
+                return ("Plugin Crashed (attempt \(attempt)/5 · retry in \(backoff)s)", message, .orange)
+            case .pluginFailed(_, let attempts, let message):
+                return ("Plugin Failed after \(attempts) attempts", message, .red)
+            }
+        }()
+
+        VStack {
+            Spacer()
+            HStack(spacing: 12) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(accent)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(headline)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(textPrimary)
+                    if !detail.isEmpty {
+                        Text(detail)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(textMuted)
+                            .lineLimit(2)
+                    }
+                    if let plugin {
+                        Text("Plugin: \(plugin)")
+                            .font(.system(size: 9.5, design: .monospaced))
+                            .foregroundStyle(textMuted.opacity(0.85))
+                    }
+                }
+                Spacer()
+                if let plugin {
+                    Button {
+                        Task { await controller.restartPlugin(name: plugin) }
+                    } label: {
+                        Label("Restart Plugin", systemImage: "arrow.clockwise")
+                            .font(.system(size: 11, weight: .semibold))
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(accent)
+                    .controlSize(.small)
+                    .accessibilityIdentifier("portal.plugin.restart.\(plugin)")
+                }
+            }
+            .padding(12)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(isDark ? Color(red: 0.11, green: 0.10, blue: 0.12).opacity(0.95) : Color.white.opacity(0.96))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(accent.opacity(0.5), lineWidth: 1)
+            )
+            .shadow(color: Color.black.opacity(isDark ? 0.45 : 0.12), radius: 10, y: 3)
+            .padding(12)
+        }
+        .accessibilityIdentifier("portal.plugin.banner.\(paneID)")
+    }
+
     private func paneHeaderButton(icon: String, help: String, id: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon)
@@ -963,14 +1120,18 @@ struct MainWindowView: View {
 
     private func coloredPreviewLine(_ line: String) -> some View {
         let color: Color
-        if line.hasPrefix("$ ") || line.hasPrefix("❯ ") || line.hasPrefix("> ") {
+        if line.hasPrefix("$ ") || line.hasPrefix("❯ ") || line.hasPrefix("> ") || line.hasPrefix("▸ ") {
             color = accentBlue
-        } else if line.contains("✓") || line.contains("PASS") || line.contains("ready") || line.hasPrefix("+ ") {
+        } else if line.contains("✓") || line.contains("PASS") || line.contains("ready") || line.hasPrefix("+ ") || line.contains("200 OK") {
             color = isDark ? Color(red: 0.35, green: 0.85, blue: 0.50) : Color(red: 0.08, green: 0.54, blue: 0.25)
-        } else if line.hasPrefix("- ") || line.contains("FAIL") || line.contains("error") {
+        } else if line.hasPrefix("- ") || line.contains("FAIL") || line.contains("error") || line.contains("plugin_crashed") {
             color = isDark ? Color(red: 0.96, green: 0.42, blue: 0.44) : Color(red: 0.78, green: 0.16, blue: 0.18)
-        } else if line.hasPrefix("● ") || line.hasPrefix("• ") {
+        } else if line.hasPrefix("● ") || line.hasPrefix("• ") || line.hasPrefix("DIR ") || line.hasPrefix("FILE") {
             color = textPrimary
+        } else if line.hasPrefix("─") || line.hasPrefix("┌") || line.hasPrefix("└") || line.hasPrefix("│") {
+            color = textMuted
+        } else if line.hasPrefix("KEY:") || line.contains("open:") || line.contains("claim:") {
+            color = isDark ? Color(red: 0.65, green: 0.55, blue: 0.98) : Color(red: 0.40, green: 0.26, blue: 0.78)
         } else {
             color = textPrimary.opacity(0.84)
         }
@@ -982,8 +1143,12 @@ struct MainWindowView: View {
 
     // MARK: - Helpers & Styled Badges
 
-    private func programBadge(title: String, state: ProgramStatusState?) -> some View {
+    private func programBadge(title: String, state: ProgramStatusState?, block: BlockState? = nil) -> some View {
         let (icon, bg): (String, Color) = {
+            if let block, !block.isTerminalShell {
+                let resolved = BlockIconResolver.resolve(creatorName: block.creatorName, flavor: block.flavor)
+                return (resolved.systemName, colorFromHex(resolved.accentHex))
+            }
             let lower = title.lowercased()
             if lower.contains("claude") { return ("sparkle", Color(red: 0.85, green: 0.45, blue: 0.28)) }
             if lower.contains("vite") || lower.contains("dev") { return ("bolt.fill", Color(red: 0.42, green: 0.35, blue: 0.92)) }
@@ -1002,6 +1167,23 @@ struct MainWindowView: View {
                     .font(.system(size: 9.5, weight: .bold))
                     .foregroundStyle(.white)
             )
+    }
+
+    private func paneHeaderGlyph(title: String, iconConfig: BlockIconConfiguration?) -> Image {
+        if let iconConfig, !iconConfig.isTerminalShell {
+            return Image(systemName: iconConfig.systemName)
+        }
+        return programGlyph(for: title)
+    }
+
+    private func colorFromHex(_ hex: String) -> Color {
+        let cleaned = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+        guard cleaned.count == 6, let val = UInt64(cleaned, radix: 16) else { return accentBlue }
+        return Color(
+            red: Double((val >> 16) & 0xFF) / 255.0,
+            green: Double((val >> 8) & 0xFF) / 255.0,
+            blue: Double(val & 0xFF) / 255.0
+        )
     }
 
     private func programGlyph(for title: String) -> Image {

@@ -82,6 +82,7 @@ public final class SettingsStore {
         values["interface.quick_terminal_window.width"] = "100"
         values["interface.quick_terminal_window.height"] = "45"
         values["interface.quick_terminal_window.hide_during_screen_sharing"] = "false"
+        values["app.version.update.channel"] = "stable"
 
         if loadFromDisk {
             load()
