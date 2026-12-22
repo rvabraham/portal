@@ -560,11 +560,28 @@ enum PortalSnapshotRunner {
     }
 
     private static func renderKittyFractalViaMetal() -> CGImage? {
-        guard let pngData = makeJuliaPNGData(),
-              let device = MTLCreateSystemDefaultDevice(),
-              let renderer = try? MetalTerminalRenderer(device: device, theme: .portalObsidian, fontFamily: "Menlo", fontSize: 13.0, scale: 2.0),
-              let term = try? Terminal(cols: 42, rows: 14),
-              let rs = try? RenderState() else {
+        guard let pngData = makeJuliaPNGData() else {
+            fputs("ERROR: makeJuliaPNGData() returned nil\n", stderr)
+            return nil
+        }
+        guard let device = MTLCreateSystemDefaultDevice() else {
+            fputs("ERROR: MTLCreateSystemDefaultDevice() returned nil\n", stderr)
+            return nil
+        }
+        let renderer: MetalTerminalRenderer
+        do {
+            renderer = try MetalTerminalRenderer(device: device, theme: .portalObsidian, fontFamily: "Menlo", fontSize: 13.0, scale: 2.0)
+        } catch {
+            fputs("ERROR: MetalTerminalRenderer init failed: \(error)\n", stderr)
+            return nil
+        }
+        let term: Terminal
+        let rs: RenderState
+        do {
+            term = try Terminal(cols: 42, rows: 14)
+            rs = try RenderState()
+        } catch {
+            fputs("ERROR: Terminal/RenderState init failed: \(error)\n", stderr)
             return nil
         }
         term.setDefaultColors(
@@ -593,21 +610,26 @@ enum PortalSnapshotRunner {
                 )
             }
         }
-        guard let frame = try? rs.captureFrame(from: term) else { return nil }
-        let imgW = max(1, Int(ceil(Float(42) * renderer.shaper.cellWidth)))
-        let imgH = max(1, Int(ceil(Float(14) * renderer.shaper.cellHeight)))
-        return try? renderer.renderOffscreen(
-            panes: [PaneSurfaceDescriptor(
-                frame: frame,
-                bounds: CGRect(x: 0, y: 0, width: imgW, height: imgH),
-                paddingX: 0,
-                paddingY: 0,
-                kittyGraphics: parser.snapshot()
-            )],
-            width: imgW,
-            height: imgH,
-            clearColor: PortalTheme.portalObsidian.background
-        )
+        do {
+            let frame = try rs.captureFrame(from: term)
+            let imgW = max(1, Int(ceil(Float(42) * renderer.shaper.cellWidth)))
+            let imgH = max(1, Int(ceil(Float(14) * renderer.shaper.cellHeight)))
+            return try renderer.renderOffscreen(
+                panes: [PaneSurfaceDescriptor(
+                    frame: frame,
+                    bounds: CGRect(x: 0, y: 0, width: imgW, height: imgH),
+                    paddingX: 0,
+                    paddingY: 0,
+                    kittyGraphics: parser.snapshot()
+                )],
+                width: imgW,
+                height: imgH,
+                clearColor: PortalTheme.portalObsidian.background
+            )
+        } catch {
+            fputs("ERROR: renderKittyFractalViaMetal renderOffscreen failed: \(error)\n", stderr)
+            return nil
+        }
     }
 
     private static func makeDemoParityController() -> AppController {
@@ -688,7 +710,7 @@ enum PortalSnapshotRunner {
         store.activePaneDragID = "blk-fs"
         store.activePaneDragTitle = "dunes.jpg"
         store.activePaneDragZone = PaneDropZone(targetPaneID: "blk-fs", position: .right)
-        store.activePaneDragPreviewLocation = CGPoint(x: 945, y: 185)
+        store.activePaneDragPreviewLocation = CGPoint(x: 1095, y: 195)
 
         controller.previewLinesByBlock["blk-term"] = [
             "~/demo ❯ portal block new com.superlogical.fs.browser '{\"working_dir\":\"~/demo/files\"}'",

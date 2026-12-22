@@ -140,11 +140,16 @@ public final class MetalTerminalRenderer {
         self.shaper = TextShaper(familyName: fontFamily, fontSize: fontSize, scale: scale)
         self.atlas = try GlyphAtlasTextures(device: dev)
 
-        guard let shaderURL = Bundle.module.url(forResource: "PortalShaders", withExtension: "metal") else {
-            throw NSError(domain: "PortalRender", code: 12, userInfo: [NSLocalizedDescriptionKey: "Missing bundled PortalShaders.metal"])
+        let library: MTLLibrary
+        if let compiled = try? dev.makeDefaultLibrary(bundle: Bundle.module) {
+            // Xcode compiles PortalShaders.metal into default.metallib in the resource bundle.
+            library = compiled
+        } else if let shaderURL = Bundle.module.url(forResource: "PortalShaders", withExtension: "metal") {
+            let source = try String(contentsOf: shaderURL, encoding: .utf8)
+            library = try dev.makeLibrary(source: source, options: nil)
+        } else {
+            throw NSError(domain: "PortalRender", code: 12, userInfo: [NSLocalizedDescriptionKey: "Missing bundled Metal library or PortalShaders.metal"])
         }
-        let source = try String(contentsOf: shaderURL, encoding: .utf8)
-        let library = try dev.makeLibrary(source: source, options: nil)
 
         func makeAlphaPipeline(vertex: String, fragment: String) throws -> MTLRenderPipelineState {
             let desc = MTLRenderPipelineDescriptor()
