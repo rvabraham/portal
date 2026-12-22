@@ -71,6 +71,7 @@ public struct PaneSurfaceDescriptor {
     public let isActive: Bool
     public let cursorEffect: CursorEffectState?
     public let preedit: PreeditPlan?
+    public let kittyGraphics: KittyGraphicsSnapshot?
 
     public init(
         frame: VTRenderFrame,
@@ -80,7 +81,8 @@ public struct PaneSurfaceDescriptor {
         title: String? = nil,
         isActive: Bool = true,
         cursorEffect: CursorEffectState? = nil,
-        preedit: PreeditPlan? = nil
+        preedit: PreeditPlan? = nil,
+        kittyGraphics: KittyGraphicsSnapshot? = nil
     ) {
         self.frame = frame
         self.bounds = bounds
@@ -90,7 +92,15 @@ public struct PaneSurfaceDescriptor {
         self.isActive = isActive
         self.cursorEffect = cursorEffect
         self.preedit = preedit
+        self.kittyGraphics = kittyGraphics
     }
+}
+
+private struct KittyDrawQuad {
+    let texture: MTLTexture
+    let rect: SIMD4<Float>
+    let uvRect: SIMD4<Float>
+    let zIndex: Int
 }
 
 public final class MetalTerminalRenderer {
@@ -104,8 +114,11 @@ public final class MetalTerminalRenderer {
     private let rectPipeline: MTLRenderPipelineState
     private let textPipeline: MTLRenderPipelineState
     private let cursorEffectPipeline: MTLRenderPipelineState
+    private let imagePipeline: MTLRenderPipelineState
     private let sampler: MTLSamplerState
     private let pixelFormat: MTLPixelFormat = .bgra8Unorm
+    private var kittyTextureCache: [UInt64: MTLTexture] = [:]
+    private var kittyTextureOrder: [UInt64] = []
 
     public init(
         device: MTLDevice? = nil,
@@ -127,11 +140,16 @@ public final class MetalTerminalRenderer {
         self.shaper = TextShaper(familyName: fontFamily, fontSize: fontSize, scale: scale)
         self.atlas = try GlyphAtlasTextures(device: dev)
 
-        guard let shaderURL = Bundle.module.url(forResource: "PortalShaders", withExtension: "metal") else {
-            throw NSError(domain: "PortalRender", code: 12, userInfo: [NSLocalizedDescriptionKey: "Missing bundled PortalShaders.metal"])
+        let library: MTLLibrary
+        if let compiled = try? dev.makeDefaultLibrary(bundle: Bundle.module) {
+            // Xcode compiles PortalShaders.metal into default.metallib in the resource bundle.
+            library = compiled
+        } else if let shaderURL = Bundle.module.url(forResource: "PortalShaders", withExtension: "metal") {
+            let source = try String(contentsOf: shaderURL, encoding: .utf8)
+            library = try dev.makeLibrary(source: source, options: nil)
+        } else {
+            throw NSError(domain: "PortalRender", code: 12, userInfo: [NSLocalizedDescriptionKey: "Missing bundled Metal library or PortalShaders.metal"])
         }
-        let source = try String(contentsOf: shaderURL, encoding: .utf8)
-        let library = try dev.makeLibrary(source: source, options: nil)
 
         func makeAlphaPipeline(vertex: String, fragment: String) throws -> MTLRenderPipelineState {
             let desc = MTLRenderPipelineDescriptor()
@@ -151,6 +169,7 @@ public final class MetalTerminalRenderer {
         self.rectPipeline = try makeAlphaPipeline(vertex: "portal_rect_vertex", fragment: "portal_rect_fragment")
         self.textPipeline = try makeAlphaPipeline(vertex: "portal_text_vertex", fragment: "portal_text_fragment")
         self.cursorEffectPipeline = try makeAlphaPipeline(vertex: "portal_cursor_effect_vertex", fragment: "portal_cursor_effect_fragment")
+        self.imagePipeline = try makeAlphaPipeline(vertex: "portal_image_vertex", fragment: "portal_image_fragment")
 
         let sampDesc = MTLSamplerDescriptor()
         sampDesc.minFilter = .linear
@@ -172,7 +191,8 @@ public final class MetalTerminalRenderer {
         preedit: PreeditPlan? = nil,
         paneTitle: String? = nil,
         isActive: Bool = true,
-        clearColor: VTColorRGB? = nil
+        clearColor: VTColorRGB? = nil,
+        kittyGraphics: KittyGraphicsSnapshot? = nil
     ) throws {
         let desc = PaneSurfaceDescriptor(
             frame: frame,
@@ -182,7 +202,8 @@ public final class MetalTerminalRenderer {
             title: paneTitle,
             isActive: isActive,
             cursorEffect: cursorEffect,
-            preedit: preedit
+            preedit: preedit,
+            kittyGraphics: kittyGraphics
         )
         try renderPanes([desc], to: texture, clearColor: clearColor ?? theme.background)
     }
@@ -199,6 +220,8 @@ public final class MetalTerminalRenderer {
         var glyphs: [GlyphInstance] = []
         var overlayRects: [ColorRectInstance] = []
         var trails: [CursorTrailUniforms] = []
+        var kittyBackQuads: [KittyDrawQuad] = []
+        var kittyFrontQuads: [KittyDrawQuad] = []
 
         for pane in panes {
             let px = Float(pane.bounds.origin.x)
@@ -377,7 +400,34 @@ public final class MetalTerminalRenderer {
                     strokeWidth: borderWidth
                 ))
             }
+
+            if let kitty = pane.kittyGraphics, !kitty.placements.isEmpty {
+                for placement in kitty.placements {
+                    guard let asset = kitty.assets[placement.imageID],
+                          let tex = kittyTexture(for: asset) else {
+                        continue
+                    }
+                    let qx = originX + Float(placement.col) * cw + Float(placement.xOffsetPx)
+                    let qy = originY + Float(placement.row) * ch + Float(placement.yOffsetPx)
+                    let qw = max(1.0, Float(placement.columns) * cw)
+                    let qh = max(1.0, Float(placement.rows) * ch)
+                    let quad = KittyDrawQuad(
+                        texture: tex,
+                        rect: SIMD4<Float>(qx, qy, qw, qh),
+                        uvRect: SIMD4<Float>(placement.uvOriginX, placement.uvOriginY, placement.uvEndX, placement.uvEndY),
+                        zIndex: placement.zIndex
+                    )
+                    if placement.zIndex < 0 {
+                        kittyBackQuads.append(quad)
+                    } else {
+                        kittyFrontQuads.append(quad)
+                    }
+                }
+            }
         }
+
+        kittyBackQuads.sort { $0.zIndex < $1.zIndex }
+        kittyFrontQuads.sort { $0.zIndex < $1.zIndex }
 
         let rpd = MTLRenderPassDescriptor()
         rpd.colorAttachments[0].texture = texture
@@ -406,6 +456,10 @@ public final class MetalTerminalRenderer {
             }
         }
 
+        if !kittyBackQuads.isEmpty {
+            encodeKittyQuads(kittyBackQuads, encoder: enc)
+        }
+
         if !trails.isEmpty {
             enc.setRenderPipelineState(cursorEffectPipeline)
             for var trail in trails {
@@ -425,6 +479,10 @@ public final class MetalTerminalRenderer {
             }
         }
 
+        if !kittyFrontQuads.isEmpty {
+            encodeKittyQuads(kittyFrontQuads, encoder: enc)
+        }
+
         if !overlayRects.isEmpty {
             enc.setRenderPipelineState(rectPipeline)
             if let buf = device.makeBuffer(bytes: overlayRects, length: MemoryLayout<ColorRectInstance>.stride * overlayRects.count, options: .storageModeShared) {
@@ -439,6 +497,52 @@ public final class MetalTerminalRenderer {
         if let err = cmd.error {
             throw err
         }
+    }
+
+    private func encodeKittyQuads(_ quads: [KittyDrawQuad], encoder: MTLRenderCommandEncoder) {
+        encoder.setRenderPipelineState(imagePipeline)
+        encoder.setFragmentSamplerState(sampler, index: 0)
+        for quad in quads {
+            var rect = quad.rect
+            var uvRect = quad.uvRect
+            encoder.setVertexBytes(&rect, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
+            encoder.setVertexBytes(&uvRect, length: MemoryLayout<SIMD4<Float>>.stride, index: 2)
+            encoder.setFragmentTexture(quad.texture, index: 0)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
+        }
+    }
+
+    private func kittyTexture(for asset: KittyImageAsset) -> MTLTexture? {
+        let key = asset.cacheKey
+        if let cached = kittyTextureCache[key] {
+            return cached
+        }
+        let desc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .bgra8Unorm,
+            width: asset.width,
+            height: asset.height,
+            mipmapped: false
+        )
+        desc.usage = [.shaderRead]
+        desc.storageMode = .shared
+        guard let tex = device.makeTexture(descriptor: desc) else { return nil }
+        let bytesPerRow = asset.width * 4
+        asset.bgraPixels.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            tex.replace(
+                region: MTLRegionMake2D(0, 0, asset.width, asset.height),
+                mipmapLevel: 0,
+                withBytes: base,
+                bytesPerRow: bytesPerRow
+            )
+        }
+        kittyTextureCache[key] = tex
+        kittyTextureOrder.append(key)
+        while kittyTextureOrder.count > 64 {
+            let evicted = kittyTextureOrder.removeFirst()
+            kittyTextureCache.removeValue(forKey: evicted)
+        }
+        return tex
     }
 
     public func renderOffscreen(

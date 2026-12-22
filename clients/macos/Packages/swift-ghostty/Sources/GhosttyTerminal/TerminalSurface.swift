@@ -27,6 +27,9 @@ public final class TerminalSurface: @unchecked Sendable {
 
     public var preedit: PreeditPlan?
     public var cursorTimeline = CursorEffectTimeline(style: .comet)
+    public let kittyGraphics = KittyGraphicsParser()
+    private var lastCellWidthPx: Int = 16
+    private var lastCellHeightPx: Int = 32
     public var onFrameReady: ((VTRenderFrame) -> Void)?
     public var onTitleChanged: ((String) -> Void)?
     public var onInputBytes: ((Data) -> Void)?
@@ -40,22 +43,57 @@ public final class TerminalSurface: @unchecked Sendable {
         self.vtQueue = DispatchQueue(label: "dev.portal.vt.\(blockID)", qos: .userInteractive)
     }
 
+    public func currentKittySnapshot() -> KittyGraphicsSnapshot {
+        kittyGraphics.snapshot()
+    }
+
     public func feedRaw(_ data: Data) {
         vtQueue.async { [weak self] in
-            guard let self else { return }
-            self.lock.lock()
-            let prevTitle = self.terminal.title
-            self.terminal.write(data)
-            let newTitle = self.terminal.title
-            let frame = try? self.renderState.captureFrame(from: self.terminal)
-            self.lock.unlock()
+            self?.processRawData(data)
+        }
+    }
 
-            if newTitle != prevTitle {
-                self.onTitleChanged?(newTitle)
+    public func feedRawSync(_ data: Data) {
+        processRawData(data)
+    }
+
+    private func processRawData(_ data: Data) {
+        let segments = kittyGraphics.parseSegments(data)
+        var pendingResponses: [Data] = []
+        lock.lock()
+        let prevTitle = terminal.title
+        for segment in segments {
+            switch segment {
+            case .vtBytes(let bytes):
+                terminal.write(bytes)
+            case .kittyCommand(let control, let payload):
+                let result = kittyGraphics.applyCommand(
+                    control: control,
+                    payload: payload,
+                    cursorCol: Int(terminal.cursorX),
+                    cursorRow: Int(terminal.cursorY),
+                    gridCols: Int(terminal.cols),
+                    gridRows: Int(terminal.rows),
+                    cellWidthPx: lastCellWidthPx,
+                    cellHeightPx: lastCellHeightPx
+                )
+                if let resp = result.response {
+                    pendingResponses.append(resp)
+                }
             }
-            if let frame {
-                self.onFrameReady?(frame)
-            }
+        }
+        let newTitle = terminal.title
+        let frame = try? renderState.captureFrame(from: terminal)
+        lock.unlock()
+
+        for resp in pendingResponses {
+            onInputBytes?(resp)
+        }
+        if newTitle != prevTitle {
+            onTitleChanged?(newTitle)
+        }
+        if let frame {
+            onFrameReady?(frame)
         }
     }
 
@@ -72,6 +110,8 @@ public final class TerminalSurface: @unchecked Sendable {
 
     public func resize(cols: UInt16, rows: UInt16, cellWidthPx: UInt32, cellHeightPx: UInt32) {
         lock.lock()
+        lastCellWidthPx = max(1, Int(cellWidthPx))
+        lastCellHeightPx = max(1, Int(cellHeightPx))
         try? terminal.resize(cols: cols, rows: rows, cellWidthPx: cellWidthPx, cellHeightPx: cellHeightPx)
         let frame = try? renderState.captureFrame(from: terminal)
         lock.unlock()

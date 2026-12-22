@@ -8,8 +8,27 @@ import SwiftUI
 import Sync
 import UniformTypeIdentifiers
 
+private final class DroppedURLCollector: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [URL] = []
+
+    func append(_ url: URL) {
+        lock.lock()
+        items.append(url)
+        lock.unlock()
+    }
+
+    func snapshot() -> [URL] {
+        lock.lock()
+        defer { lock.unlock() }
+        return items
+    }
+}
+
 struct MainWindowView: View {
     @Bindable var controller: AppController
+    @State private var hoveredTabID: String?
+    @State private var hoveredPaneID: String?
 
     private var isDark: Bool { controller.store.isDarkAppearance }
     private var bgCanvas: Color {
@@ -78,18 +97,6 @@ struct MainWindowView: View {
                     workspaceView
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(bgCanvas)
-                        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
-                            for provider in providers {
-                                _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                                    if let url {
-                                        Task { @MainActor in
-                                            controller.handleDroppedFiles([url])
-                                        }
-                                    }
-                                }
-                            }
-                            return true
-                        }
                 }
             }
             .background(bgCanvas)
@@ -385,7 +392,7 @@ struct MainWindowView: View {
                                     .font(.system(size: 10.5, weight: .semibold))
                                     .foregroundStyle(textPrimary)
                                     .lineLimit(1)
-                                Text(entry.state.statusLabel)
+                                Text(Self.compactPluginStatus(entry.state))
                                     .font(.system(size: 9.5))
                                     .foregroundStyle(Color.orange)
                                     .lineLimit(1)
@@ -715,26 +722,63 @@ struct MainWindowView: View {
             if let session = controller.store.activeSession {
                 ForEach(session.windows) { win in
                     let active = (win.id == controller.store.activeWindow?.id)
-                    Button {
-                        controller.store.sessions[session.id]?.activeWindowID = win.id
-                    } label: {
-                        HStack(spacing: 6) {
-                            Circle()
-                                .fill(active ? accentBlue : textMuted.opacity(0.4))
-                                .frame(width: 6, height: 6)
-                            Text(win.label)
-                                .font(.system(size: 11.5, weight: active ? .semibold : .medium))
-                                .foregroundStyle(active ? textPrimary : textMuted)
+                    let hovered = (hoveredTabID == win.id)
+                    HStack(spacing: 5) {
+                        Button {
+                            controller.store.sessions[session.id]?.activeWindowID = win.id
+                        } label: {
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(active ? accentBlue : textMuted.opacity(0.4))
+                                    .frame(width: 6, height: 6)
+                                Text(win.displayTitle)
+                                    .font(.system(size: 11.5, weight: active ? .semibold : .medium))
+                                    .foregroundStyle(active ? textPrimary : textMuted)
+                                    .lineLimit(1)
+                            }
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(
-                            Capsule()
-                                .fill(active ? (isDark ? Color.white.opacity(0.11) : Color.white) : Color.clear)
-                        )
-                        .overlay(Capsule().stroke(active ? borderSubtle : Color.clear, lineWidth: 1))
+                        .buttonStyle(.plain)
+
+                        if hovered || (active && session.windows.count > 1) {
+                            Menu {
+                                Button("Duplicate Tab") { controller.performAction("session.tab.duplicate") }
+                                Button("Close Other Tabs") { controller.store.closeOtherTabsInActiveSession() }
+                                Divider()
+                                Button("Close Tab", role: .destructive) { controller.performAction("session.tab.close") }
+                            } label: {
+                                Image(systemName: "ellipsis")
+                                    .font(.system(size: 9))
+                                    .foregroundStyle(textMuted)
+                                    .frame(width: 14, height: 14)
+                            }
+                            .menuStyle(.borderlessButton)
+                            .menuIndicator(.hidden)
+                            .fixedSize()
+                            .accessibilityIdentifier("portal.topbar.tabMenu.\(win.id)")
+
+                            Button {
+                                controller.store.sessions[session.id]?.activeWindowID = win.id
+                                controller.performAction("session.tab.close")
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 8.5, weight: .semibold))
+                                    .foregroundStyle(textMuted)
+                                    .frame(width: 14, height: 14)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("portal.topbar.tabClose.\(win.id)")
+                        }
                     }
-                    .buttonStyle(.plain)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(
+                        Capsule()
+                            .fill(active ? (isDark ? Color.white.opacity(0.11) : Color.white) : (hovered ? (isDark ? Color.white.opacity(0.06) : Color.black.opacity(0.04)) : Color.clear))
+                    )
+                    .overlay(Capsule().stroke(active ? borderSubtle : Color.clear, lineWidth: 1))
+                    .onHover { isOver in
+                        hoveredTabID = isOver ? win.id : (hoveredTabID == win.id ? nil : hoveredTabID)
+                    }
                     .accessibilityIdentifier("portal.topbar.tab.\(win.id)")
                 }
             }
@@ -855,6 +899,63 @@ struct MainWindowView: View {
                         }
                     }
 
+                    // Translucent blue drop-target rectangle for pane drags (top/bottom/left/right/center).
+                    if let dropZone = controller.store.activePaneDragZone,
+                       let targetRect = rects.first(where: { $0.paneID == dropZone.targetPaneID }) {
+                        let zoneRect = Self.dropZoneCGRect(for: targetRect, position: dropZone.position, gap: gap)
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(accentBlue.opacity(0.20))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .stroke(accentBlue.opacity(0.88), lineWidth: 2.0)
+                            )
+                            .frame(width: max(1, zoneRect.width), height: max(1, zoneRect.height))
+                            .offset(x: zoneRect.origin.x, y: zoneRect.origin.y)
+                            .allowsHitTesting(false)
+                            .accessibilityIdentifier("portal.dropZone.overlay.\(dropZone.targetPaneID)")
+                    } else if let hoveredDropID = controller.store.activeDropTargetPaneID,
+                              let targetRect = rects.first(where: { $0.paneID == hoveredDropID }) {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(accentBlue.opacity(0.16))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .stroke(accentBlue.opacity(0.80), lineWidth: 2.0)
+                            )
+                            .frame(width: max(1, targetRect.width - gap), height: max(1, targetRect.height - gap))
+                            .offset(x: targetRect.x + gap, y: targetRect.y + gap)
+                            .allowsHitTesting(false)
+                            .accessibilityIdentifier("portal.dropTarget.overlay.\(hoveredDropID)")
+                    }
+
+                    // Floating dark grab pill preview (live drag preview uses NSDraggingItem; snapshot uses explicit location).
+                    if let dragTitle = controller.store.activePaneDragTitle,
+                       let loc = controller.store.activePaneDragPreviewLocation {
+                        let dragBlock = controller.store.activePaneDragID.flatMap { win.blocks[$0] }
+                        HStack(spacing: 6) {
+                            Image(systemName: dragBlock?.isTerminalShell == false ? "dot.square" : "terminal")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(Color.white.opacity(0.85))
+                            Text(dragTitle)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(Color.white)
+                                .lineLimit(1)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .fill(Color(red: 0.10, green: 0.12, blue: 0.17).opacity(0.95))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .stroke(accentBlue.opacity(0.75), lineWidth: 1.25)
+                        )
+                        .shadow(color: Color.black.opacity(0.45), radius: 12, y: 4)
+                        .position(x: loc.x, y: loc.y)
+                        .allowsHitTesting(false)
+                        .accessibilityIdentifier("portal.paneDrag.grabPill")
+                    }
+
                     // Parked floating pane capsules
                     let parked = controller.store.floatingPanes.parkedPanes(in: win.id)
                     if !parked.isEmpty {
@@ -908,9 +1009,15 @@ struct MainWindowView: View {
 
     private func paneCardView(paneID: String, title: String, block: BlockState?, isFocused: Bool) -> some View {
         let previewLines = controller.previewLinesByBlock[paneID]
+        let viewerPreview = controller.viewerPreviewByBlock[paneID]
         let runtimeStatus = controller.store.blockTracker.status(for: paneID)
-        let iconConfig = block.map { BlockIconResolver.resolve(creatorName: $0.creatorName, flavor: $0.flavor) }
         let isNonTerminal = (block?.isTerminalShell == false)
+        let hasActiveXfers = controller.store.hasActiveTransfers(forPaneID: paneID)
+        let isPopoverOpen = Binding<Bool>(
+            get: { controller.store.transferPopoverPaneID == paneID },
+            set: { open in controller.store.transferPopoverPaneID = open ? paneID : nil }
+        )
+        let showActions = isFocused || hoveredPaneID == paneID
         let cardBorderColor: Color = {
             if runtimeStatus.isDegraded {
                 return Color.orange.opacity(isDark ? 0.72 : 0.65)
@@ -923,56 +1030,69 @@ struct MainWindowView: View {
         let cardBorderWidth: CGFloat = (isFocused && controller.store.activePaneBorderEnabled) || runtimeStatus.isDegraded ? 1.25 : 1.0
 
         return VStack(spacing: 0) {
-            // Minimal per-pane header bar matching Rex screenshot + custom block badges
-            HStack(spacing: 7) {
-                paneHeaderGlyph(title: title, iconConfig: iconConfig)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(
-                        runtimeStatus.isDegraded
-                            ? Color.orange
-                            : (isNonTerminal
-                                ? colorFromHex(iconConfig?.accentHex ?? "#3b82f6")
-                                : (isFocused ? textPrimary.opacity(0.9) : textMuted))
+            // Minimal per-pane header bar matching Rex demo: icon + title on left; ↑↓ + split-H/V/float/zoom/close on right.
+            HStack(spacing: 6) {
+                ZStack(alignment: .leading) {
+                    HStack(spacing: 6) {
+                        Image(systemName: isNonTerminal ? "dot.square" : "terminal")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(
+                                runtimeStatus.isDegraded
+                                    ? Color.orange
+                                    : (isFocused ? textPrimary.opacity(0.85) : textMuted)
+                            )
+
+                        Text(title)
+                            .font(.system(size: 11.5, weight: isFocused ? .semibold : .medium))
+                            .foregroundStyle(isFocused ? textPrimary : textPrimary.opacity(0.75))
+                            .lineLimit(1)
+
+                        if runtimeStatus.isDegraded {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 10))
+                                .foregroundStyle(Color.orange)
+                        }
+
+                        Spacer(minLength: 4)
+                    }
+
+                    // Transparent AppKit drag handle for pane-header dragging (closed-hand cursor + grab pill preview).
+                    PaneHeaderDragHandle(
+                        paneID: paneID,
+                        title: title,
+                        isNonTerminal: isNonTerminal,
+                        controller: controller
                     )
-
-                Text(title)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(isFocused ? textPrimary : textPrimary.opacity(0.75))
-                    .lineLimit(1)
-
-                if isNonTerminal, let iconConfig {
-                    Text(iconConfig.badgeLabel)
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(colorFromHex(iconConfig.accentHex))
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1.5)
-                        .background(
-                            Capsule()
-                                .fill(colorFromHex(iconConfig.accentHex).opacity(isDark ? 0.16 : 0.12))
-                        )
-                        .accessibilityIdentifier("portal.pane.badge.\(paneID)")
+                    .accessibilityIdentifier("portal.pane.dragHandle.\(paneID)")
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                if runtimeStatus.isDegraded {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 10))
-                        .foregroundStyle(Color.orange)
-                }
-
-                Spacer()
-
-                if block?.flavor == PortalProtocol.flavorFSBrowser {
-                    paneHeaderButton(icon: "arrow.up.right.square", help: "Open Selected Item", id: "portal.pane.openSelected.\(paneID)") {
-                        Task { await controller.openSelectedItemInBrowser(blockID: paneID) }
+                if hasActiveXfers || controller.store.transferPopoverPaneID == paneID {
+                    Button {
+                        controller.store.transferPopoverPaneID = (controller.store.transferPopoverPaneID == paneID) ? nil : paneID
+                    } label: {
+                        Image(systemName: "arrow.up.arrow.down")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(accentBlue)
+                            .frame(width: 20, height: 20)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Active Transfers")
+                    .accessibilityIdentifier("portal.pane.transfers.\(paneID)")
+                    .popover(isPresented: isPopoverOpen, arrowEdge: .bottom) {
+                        transferPopoverView(forPaneID: paneID)
                     }
                 }
 
-                if isFocused {
+                if showActions {
                     paneHeaderButton(icon: "rectangle.split.2x1", help: "Split Right (⌘D)", id: "portal.pane.splitRight.\(paneID)") {
                         controller.performAction("pane.split.right")
                     }
                     paneHeaderButton(icon: "rectangle.split.1x2", help: "Split Down (⌘⇧D)", id: "portal.pane.splitDown.\(paneID)") {
                         controller.performAction("pane.split.down")
+                    }
+                    paneHeaderButton(icon: "square.on.square", help: "Float Pane (⌥⌘↩)", id: "portal.pane.float.\(paneID)") {
+                        controller.performAction("pane.float")
                     }
                     paneHeaderButton(icon: "arrow.up.left.and.arrow.down.right", help: "Zoom Pane (⌘⇧↩)", id: "portal.pane.zoom.\(paneID)") {
                         controller.performAction("pane.zoom")
@@ -983,14 +1103,18 @@ struct MainWindowView: View {
                 }
             }
             .padding(.horizontal, 12)
-            .frame(height: 32)
+            .frame(height: 30)
             .background(bgCardHeader)
 
             Rectangle().fill(borderSubtle.opacity(0.7)).frame(height: 1)
 
             // Terminal / VT-hosted block content area (zero WebKit)
             ZStack(alignment: .topLeading) {
-                if let lines = previewLines {
+                if let vp = viewerPreview {
+                    viewerPreviewContent(vp)
+                        .background(bgCard)
+                        .opacity(runtimeStatus.isDegraded ? 0.35 : 1.0)
+                } else if let lines = previewLines {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 2.5) {
                             ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
@@ -1005,6 +1129,9 @@ struct MainWindowView: View {
                     .opacity(runtimeStatus.isDegraded ? 0.35 : (isFocused ? 1.0 : controller.store.inactivePaneContentOpacity))
                 } else {
                     TerminalPaneRepresentable(
+                        paneID: paneID,
+                        isFSBrowser: block?.flavor == PortalProtocol.flavorFSBrowser,
+                        controller: controller,
                         surface: controller.surface(for: paneID),
                         isActive: isFocused,
                         theme: controller.activeThemeDocument().toPortalTheme(),
@@ -1036,7 +1163,225 @@ struct MainWindowView: View {
             radius: isDark ? 8 : 4,
             y: 2
         )
+        .onHover { isOver in
+            hoveredPaneID = isOver ? paneID : (hoveredPaneID == paneID ? nil : hoveredPaneID)
+        }
+        .onDrop(of: [.fileURL, .data], isTargeted: Binding(
+            get: { controller.store.activeDropTargetPaneID == paneID },
+            set: { targeted in
+                if targeted {
+                    controller.store.activeDropTargetPaneID = paneID
+                } else if controller.store.activeDropTargetPaneID == paneID {
+                    controller.store.activeDropTargetPaneID = nil
+                }
+            }
+        )) { providers in
+            handleSwiftUIPaneDrop(providers: providers, onto: paneID)
+        }
         .accessibilityIdentifier("portal.pane.card.\(paneID)")
+    }
+
+    private func handleSwiftUIPaneDrop(providers: [NSItemProvider], onto paneID: String) -> Bool {
+        var handled = false
+        let collector = DroppedURLCollector()
+        let group = DispatchGroup()
+
+        for provider in providers {
+            if provider.hasItemConformingToTypeIdentifier(PortalDragPasteboardIdentifiers.paneDrag) {
+                handled = true
+                provider.loadDataRepresentation(forTypeIdentifier: PortalDragPasteboardIdentifiers.paneDrag) { data, _ in
+                    guard let data, let payload = try? JSONDecoder().decode(PortalPaneDragPayload.self, from: data) else { return }
+                    Task { @MainActor in
+                        _ = controller.store.movePane(sourceID: payload.paneID, targetID: paneID, position: .center)
+                    }
+                }
+            } else if provider.hasItemConformingToTypeIdentifier(PortalDragPasteboardIdentifiers.dragItems) {
+                handled = true
+                provider.loadDataRepresentation(forTypeIdentifier: PortalDragPasteboardIdentifiers.dragItems) { data, _ in
+                    guard let data, let payload = try? JSONDecoder().decode(PortalDragPayload.self, from: data) else { return }
+                    Task { @MainActor in
+                        controller.handlePortalBlockDrop(payload, onto: paneID, at: nil)
+                    }
+                }
+            } else if provider.canLoadObject(ofClass: URL.self) {
+                handled = true
+                group.enter()
+                _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                    if let url {
+                        collector.append(url)
+                    }
+                    group.leave()
+                }
+            }
+        }
+        group.notify(queue: .main) {
+            let urls = collector.snapshot()
+            if !urls.isEmpty {
+                Task { @MainActor in
+                    controller.handleDroppedFiles(urls, onto: paneID, at: nil)
+                }
+            }
+        }
+        return handled
+    }
+
+    private func viewerPreviewContent(_ vp: ViewerPreviewSnapshot) -> some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text(vp.headerLeft)
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(textPrimary)
+                Spacer()
+                Text(vp.headerRight)
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(textMuted)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+
+            HStack(alignment: .top, spacing: 0) {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(Array(vp.siblings.enumerated()), id: \.offset) { idx, item in
+                        let selected = idx == vp.selectedIndex
+                        HStack(spacing: 4) {
+                            Text(selected ? "❯" : " ")
+                                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                .foregroundStyle(accentBlue)
+                            Text(item)
+                                .font(.system(size: 10.5, weight: selected ? .semibold : .regular, design: .monospaced))
+                                .foregroundStyle(selected ? textPrimary : textMuted)
+                                .lineLimit(1)
+                        }
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .frame(width: 146, alignment: .leading)
+
+                Rectangle()
+                    .fill(borderSubtle.opacity(0.9))
+                    .frame(width: 1)
+
+                Image(decorative: vp.image, scale: 2.0, orientation: .up)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(10)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            HStack {
+                Text(vp.footerHint)
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(textMuted)
+                    .lineLimit(1)
+                Spacer()
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5)
+        }
+    }
+
+    private func transferPopoverView(forPaneID paneID: String) -> some View {
+        let items = controller.store.transfers(forPaneID: paneID)
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Image(systemName: "arrow.up.arrow.down")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(accentBlue)
+                Text("Transfers")
+                    .font(.system(size: 12, weight: .semibold))
+                Spacer()
+                Text("\(items.filter(\.isActive).count) active")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+            }
+
+            if items.isEmpty {
+                Text("No active or recent transfers.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(items) { xfer in
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(xfer.fileName)
+                                .font(.system(size: 11.5, weight: .medium))
+                                .lineLimit(1)
+                            Spacer()
+                            if xfer.isActive {
+                                Button("Cancel") {
+                                    controller.cancelTransfer(id: xfer.id)
+                                }
+                                .buttonStyle(.borderless)
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(.red)
+                            }
+                        }
+                        if case .uploading(let sent, let total) = xfer.phase {
+                            ProgressView(value: min(1.0, Double(sent) / Double(max(1, total))))
+                                .progressViewStyle(.linear)
+                            Text("\(sent) / \(total) bytes · rex.data.bytes.v1")
+                                .font(.system(size: 9.5, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                        } else if case .completed = xfer.phase {
+                            Text("Completed")
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(.green)
+                        } else if case .cancelled = xfer.phase {
+                            Text("Cancelled")
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(.secondary)
+                        } else if case .failed(let msg) = xfer.phase {
+                            Text(msg)
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(.red)
+                                .lineLimit(2)
+                        } else {
+                            Text("Queued…")
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+        }
+        .padding(12)
+        .frame(width: 280)
+        .accessibilityIdentifier("portal.transferPopover.\(paneID)")
+    }
+
+    private static func dropZoneCGRect(for rect: PaneRect, position: DropZonePosition, gap: Double) -> CGRect {
+        let x = rect.x + gap
+        let y = rect.y + gap
+        let w = max(1, rect.width - gap)
+        let h = max(1, rect.height - gap)
+        switch position {
+        case .center:
+            return CGRect(x: x, y: y, width: w, height: h)
+        case .left:
+            return CGRect(x: x, y: y, width: w * 0.5, height: h)
+        case .right:
+            return CGRect(x: x + w * 0.5, y: y, width: w * 0.5, height: h)
+        case .top:
+            return CGRect(x: x, y: y, width: w, height: h * 0.5)
+        case .bottom:
+            return CGRect(x: x, y: y + h * 0.5, width: w, height: h * 0.5)
+        }
+    }
+
+    private static func compactPluginStatus(_ state: PluginLifecycleState) -> String {
+        switch state {
+        case .healthy: return "Healthy"
+        case .restarting: return "Restarting…"
+        case .crashed(_, let attempt, let backoff, _):
+            return "Crashed #\(attempt) · retry \(backoff)s"
+        case .failed(let attempts, _):
+            return "Failed (\(attempts)x)"
+        }
     }
 
     @ViewBuilder

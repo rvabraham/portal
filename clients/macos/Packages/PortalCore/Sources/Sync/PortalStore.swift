@@ -1,4 +1,5 @@
 import ClientCore
+import CoreGraphics
 import Features
 import Foundation
 import Observation
@@ -74,6 +75,17 @@ public struct WindowState: Identifiable, Equatable, Sendable {
         self.label = label
         self.splitTree = splitTree
         self.blocks = blocks
+    }
+
+    /// Live tab pill title: follows the focused block's title and falls back to `label` only when empty.
+    public var displayTitle: String {
+        if let focusedID = splitTree.focusedPaneID, let block = blocks[focusedID] {
+            let trimmed = block.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                return trimmed
+            }
+        }
+        return label
     }
 }
 
@@ -254,6 +266,26 @@ public final class PortalStore {
     public var updateConfig = UpdateFeedConfig()
     public var activeUploads: [FileUploadState] = []
     public var blockTracker = BlockTracker()
+    public var activePaneDragID: String?
+    public var activePaneDragTitle: String?
+    public var activePaneDragZone: PaneDropZone?
+    public var activePaneDragPreviewLocation: CGPoint?
+    public var activeDropTargetPaneID: String?
+    public var transferPopoverPaneID: String?
+
+    public func transfers(forPaneID paneID: String) -> [FileUploadState] {
+        activeUploads.filter { upload in
+            upload.sourceBlockID == paneID || upload.targetBlockID == paneID || (upload.sourceBlockID == nil && upload.targetBlockID == nil)
+        }
+    }
+
+    public func hasActiveTransfers(forPaneID paneID: String) -> Bool {
+        transfers(forPaneID: paneID).contains(where: \.isActive)
+    }
+
+    public var activeTransferCount: Int {
+        activeUploads.filter(\.isActive).count
+    }
 
     public init() {
         let local = HostState(
@@ -794,6 +826,36 @@ public final class PortalStore {
         case .split(let id, let dir, let ratio, let before, let after):
             return .split(id: id, direction: dir, ratio: ratio, before: swapLeaves(in: before, a: a, b: b), after: swapLeaves(in: after, a: a, b: b))
         }
+    }
+
+    /// Rearranges panes in the active window when a pane header is dropped onto a target drop zone.
+    @discardableResult
+    public func movePane(sourceID: String, targetID: String, position: DropZonePosition) -> Bool {
+        guard sourceID != targetID else { return false }
+        var moved = false
+        updateActiveWindowSplitTree { tree in
+            guard let root = tree.root, root.contains(paneID: sourceID), root.contains(paneID: targetID) else { return }
+            if position == .center {
+                tree.root = Self.swapLeaves(in: root, a: sourceID, b: targetID)
+                tree.focusedPaneID = sourceID
+                moved = true
+                return
+            }
+            let dir: SplitDirection = (position == .left || position == .right) ? .horizontal : .vertical
+            let side: SplitSide = (position == .left || position == .top) ? .before : .after
+            tree.remove(paneID: sourceID)
+            tree.split(
+                anchorID: targetID,
+                newPaneID: sourceID,
+                splitID: "sp-\(UUID().uuidString.prefix(6).lowercased())",
+                direction: dir,
+                side: side,
+                ratio: 0.5,
+                focus: true
+            )
+            moved = true
+        }
+        return moved
     }
 
     public func closeOtherPanesInActiveWindow() {

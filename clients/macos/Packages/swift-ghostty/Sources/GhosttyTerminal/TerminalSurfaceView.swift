@@ -158,7 +158,8 @@ public final class TerminalSurfaceView: NSView, @preconcurrency NSTextInputClien
             paddingY: Float(panePaddingY),
             cursorEffect: fx,
             preedit: surface.preedit,
-            isActive: isActivePane
+            isActive: isActivePane,
+            kittyGraphics: surface.currentKittySnapshot()
         )
         drawable.present()
     }

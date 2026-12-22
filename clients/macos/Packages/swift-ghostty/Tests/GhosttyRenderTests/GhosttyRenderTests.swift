@@ -1,6 +1,8 @@
 import XCTest
 import Metal
 import CoreGraphics
+import ImageIO
+import UniformTypeIdentifiers
 @testable import GhosttyVT
 @testable import GhosttyRender
 
@@ -188,5 +190,176 @@ final class GhosttyRenderTests: XCTestCase {
             XCTAssertGreaterThan(stats.distinct, 20)
             XCTAssertTrue(stats.hasBright)
         }
+    }
+
+    private func makeQuadrantPNGData(width: Int = 64, height: Int = 48) throws -> Data {
+        let space = CGColorSpaceCreateDeviceRGB()
+        let info = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        guard let ctx = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: space,
+            bitmapInfo: info
+        ) else {
+            throw NSError(domain: "KittyTest", code: 1)
+        }
+        // Quartz origin is bottom-left:
+        // Top-left = Red, Top-right = Green, Bottom-left = Blue, Bottom-right = Yellow.
+        let hw = CGFloat(width) / 2
+        let hh = CGFloat(height) / 2
+        ctx.setFillColor(red: 1.0, green: 0.1, blue: 0.1, alpha: 1.0)
+        ctx.fill(CGRect(x: 0, y: hh, width: hw, height: hh))
+        ctx.setFillColor(red: 0.1, green: 0.95, blue: 0.2, alpha: 1.0)
+        ctx.fill(CGRect(x: hw, y: hh, width: hw, height: hh))
+        ctx.setFillColor(red: 0.1, green: 0.35, blue: 1.0, alpha: 1.0)
+        ctx.fill(CGRect(x: 0, y: 0, width: hw, height: hh))
+        ctx.setFillColor(red: 1.0, green: 0.9, blue: 0.1, alpha: 1.0)
+        ctx.fill(CGRect(x: hw, y: 0, width: hw, height: hh))
+
+        guard let img = ctx.makeImage() else {
+            throw NSError(domain: "KittyTest", code: 2)
+        }
+        let mutable = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(mutable, UTType.png.identifier as CFString, 1, nil) else {
+            throw NSError(domain: "KittyTest", code: 3)
+        }
+        CGImageDestinationAddImage(dest, img, nil)
+        guard CGImageDestinationFinalize(dest) else {
+            throw NSError(domain: "KittyTest", code: 4)
+        }
+        return mutable as Data
+    }
+
+    private func samplePixelRGBA(_ image: CGImage, x: Int, y: Int) -> (r: UInt8, g: UInt8, b: UInt8, a: UInt8) {
+        let w = image.width
+        let h = image.height
+        let cx = max(0, min(w - 1, x))
+        let cy = max(0, min(h - 1, y))
+        var buf = [UInt8](repeating: 0, count: w * h * 4)
+        let space = CGColorSpaceCreateDeviceRGB()
+        let info = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+        let ctx = CGContext(data: &buf, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: space, bitmapInfo: info)!
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let off = (cy * w + cx) * 4
+        return (buf[off + 2], buf[off + 1], buf[off], buf[off + 3])
+    }
+
+    func testKittyGraphicsPNGOffscreenRender() throws {
+        guard let device = MTLCreateSystemDefaultDevice() else {
+            throw XCTSkip("No Metal device available")
+        }
+        let renderer = try MetalTerminalRenderer(device: device, theme: .portalObsidian, fontFamily: "Menlo", fontSize: 13.0, scale: 2.0)
+        let rs = try RenderState()
+        let term = try Terminal(cols: 48, rows: 16)
+        term.setDefaultColors(foreground: PortalTheme.portalObsidian.foreground, background: PortalTheme.portalObsidian.background, cursor: PortalTheme.portalObsidian.cursor)
+
+        let pngData = try makeQuadrantPNGData(width: 64, height: 48)
+        let b64 = pngData.base64EncodedString()
+        let splitIdx = b64.index(b64.startIndex, offsetBy: b64.count / 2)
+        let chunk1 = String(b64[..<splitIdx])
+        let chunk2 = String(b64[splitIdx...])
+
+        // Header text + cursor positioned at row 3, col 4 (1-based: 4;5) + chunked Kitty f=100 PNG transmit & display.
+        var stream = "\u{1B}[1;36mjulia-ember.jpg · Kitty Graphics (f=100 PNG)\u{1B}[0m\r\n"
+        stream += "  Native MTLTexture quad · 0 WebKit\r\n"
+        stream += "\u{1B}[4;5H"
+        stream += "\u{1B}_Ga=T,f=100,t=d,i=42,c=20,r=10,q=2,m=1;\(chunk1)\u{1B}\\"
+        stream += "\u{1B}_Gm=0;\(chunk2)\u{1B}\\"
+
+        let parser = KittyGraphicsParser()
+        let cw = Int(renderer.shaper.cellWidth)
+        let ch = Int(renderer.shaper.cellHeight)
+        for seg in parser.parseSegments(Data(stream.utf8)) {
+            switch seg {
+            case .vtBytes(let bytes):
+                term.write(bytes)
+            case .kittyCommand(let control, let payload):
+                _ = parser.applyCommand(
+                    control: control,
+                    payload: payload,
+                    cursorCol: Int(term.cursorX),
+                    cursorRow: Int(term.cursorY),
+                    gridCols: Int(term.cols),
+                    gridRows: Int(term.rows),
+                    cellWidthPx: cw,
+                    cellHeightPx: ch
+                )
+            }
+        }
+
+        let snap = parser.snapshot()
+        XCTAssertEqual(snap.placements.count, 1, "Expected 1 Kitty placement after chunked f=100 PNG")
+        XCTAssertEqual(snap.placements[0].imageID, 42)
+        XCTAssertEqual(snap.placements[0].col, 4)
+        XCTAssertEqual(snap.placements[0].row, 3)
+
+        let frame = try rs.captureFrame(from: term)
+        let padX: Float = 20
+        let padY: Float = 16
+        let imgW = Int(ceil(Float(frame.cols) * renderer.shaper.cellWidth + padX * 2))
+        let imgH = Int(ceil(Float(frame.rows) * renderer.shaper.cellHeight + padY * 2))
+
+        let rendered = try renderer.renderOffscreen(
+            panes: [PaneSurfaceDescriptor(
+                frame: frame,
+                bounds: CGRect(x: 0, y: 0, width: imgW, height: imgH),
+                paddingX: padX,
+                paddingY: padY,
+                kittyGraphics: snap
+            )],
+            width: imgW,
+            height: imgH
+        )
+        try MetalTerminalRenderer.writePNG(rendered, to: outputDir().appendingPathComponent("metal-kitty-graphics.png"))
+
+        // Sample the center of each quadrant of the placed 20x10-cell image.
+        let qx0 = Double(padX) + 4.0 * Double(renderer.shaper.cellWidth)
+        let qy0 = Double(padY) + 3.0 * Double(renderer.shaper.cellHeight)
+        let qw = 20.0 * Double(renderer.shaper.cellWidth)
+        let qh = 10.0 * Double(renderer.shaper.cellHeight)
+
+        let topLeft = samplePixelRGBA(rendered, x: Int(qx0 + qw * 0.25), y: Int(qy0 + qh * 0.25))
+        let topRight = samplePixelRGBA(rendered, x: Int(qx0 + qw * 0.75), y: Int(qy0 + qh * 0.25))
+        let botLeft = samplePixelRGBA(rendered, x: Int(qx0 + qw * 0.25), y: Int(qy0 + qh * 0.75))
+        let botRight = samplePixelRGBA(rendered, x: Int(qx0 + qw * 0.75), y: Int(qy0 + qh * 0.75))
+
+        XCTAssertGreaterThan(topLeft.r, 200, "Top-left should be red, got \(topLeft)")
+        XCTAssertLessThan(topLeft.g, 80, "Top-left should be red, got \(topLeft)")
+        XCTAssertGreaterThan(topRight.g, 200, "Top-right should be green, got \(topRight)")
+        XCTAssertLessThan(topRight.r, 80, "Top-right should be green, got \(topRight)")
+        XCTAssertGreaterThan(botLeft.b, 200, "Bottom-left should be blue, got \(botLeft)")
+        XCTAssertLessThan(botLeft.r, 80, "Bottom-left should be blue, got \(botLeft)")
+        XCTAssertGreaterThan(botRight.r, 200, "Bottom-right should be yellow, got \(botRight)")
+        XCTAssertGreaterThan(botRight.g, 200, "Bottom-right should be yellow, got \(botRight)")
+
+        // Exercise a=t (transmit only), a=p (put), f=32 RGBA, and a=d (delete by id & all).
+        let rgba: [UInt8] = [0, 255, 255, 255, 255, 0, 255, 255, 255, 255, 0, 255, 0, 0, 255, 255]
+        let rgbaB64 = Data(rgba).base64EncodedString()
+        let extra = "\u{1B}_Ga=t,f=32,s=2,v=2,i=99,q=2;\(rgbaB64)\u{1B}\\\u{1B}_Ga=p,i=99,c=4,r=2,q=2;\u{1B}\\"
+        for seg in parser.parseSegments(Data(extra.utf8)) {
+            if case .kittyCommand(let control, let payload) = seg {
+                _ = parser.applyCommand(control: control, payload: payload, cursorCol: 0, cursorRow: 0, gridCols: 48, gridRows: 16, cellWidthPx: cw, cellHeightPx: ch)
+            }
+        }
+        XCTAssertEqual(parser.snapshot().placements.count, 2)
+
+        for seg in parser.parseSegments(Data("\u{1B}_Ga=d,d=I,i=42,q=2;\u{1B}\\".utf8)) {
+            if case .kittyCommand(let control, let payload) = seg {
+                _ = parser.applyCommand(control: control, payload: payload, cursorCol: 0, cursorRow: 0, gridCols: 48, gridRows: 16, cellWidthPx: cw, cellHeightPx: ch)
+            }
+        }
+        XCTAssertEqual(parser.snapshot().placements.count, 1)
+        XCTAssertEqual(parser.snapshot().placements[0].imageID, 99)
+
+        for seg in parser.parseSegments(Data("\u{1B}_Ga=d,d=A,q=2;\u{1B}\\".utf8)) {
+            if case .kittyCommand(let control, let payload) = seg {
+                _ = parser.applyCommand(control: control, payload: payload, cursorCol: 0, cursorRow: 0, gridCols: 48, gridRows: 16, cellWidthPx: cw, cellHeightPx: ch)
+            }
+        }
+        XCTAssertTrue(parser.snapshot().placements.isEmpty)
+        XCTAssertTrue(parser.snapshot().assets.isEmpty)
     }
 }

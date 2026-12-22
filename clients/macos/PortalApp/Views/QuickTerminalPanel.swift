@@ -1,4 +1,5 @@
 import AppKit
+import ClientCore
 import Features
 import SwiftUI
 
@@ -88,6 +89,9 @@ struct QuickTerminalContentView: View {
             VStack(alignment: .leading, spacing: 6) {
                 if let win = controller.store.activeWindow, let pid = win.splitTree.focusedPaneID {
                     TerminalPaneRepresentable(
+                        paneID: pid,
+                        isFSBrowser: win.blocks[pid]?.flavor == PortalProtocol.flavorFSBrowser,
+                        controller: controller,
                         surface: controller.surface(for: pid),
                         isActive: true,
                         theme: controller.activeThemeDocument().toPortalTheme(),
