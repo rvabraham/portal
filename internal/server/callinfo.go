@@ -9,6 +9,7 @@ type CallInfo struct {
 	ClientID  string
 	PeerUID   *int
 	Ticket    func(dataRefID, subprotocol string) (ticket string, expiresInMS uint32, err error)
+	OpenItems func(ctx context.Context, req OpenItemsRequest) (OpenItemsResult, error)
 }
 
 type ctxKeyCallInfo struct{}

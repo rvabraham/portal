@@ -291,6 +291,25 @@ func (s *Server) CallBlockMethod(ctx context.Context, sess *Session, blockID, sh
 	if !ok {
 		return nil, errBlockNotFound(blockID)
 	}
+	info, _ := CallInfoFromContext(ctx)
+	if info.OpenItems == nil {
+		if info.SessionID == "" {
+			info.SessionID = sess.ID
+		}
+		if info.BlockID == "" {
+			info.BlockID = blockID
+		}
+		info.OpenItems = func(callCtx context.Context, req OpenItemsRequest) (OpenItemsResult, error) {
+			if req.Opener == "" {
+				req.Opener = blockID
+			}
+			if req.OwnerID == "" {
+				req.OwnerID = info.ClientID
+			}
+			return s.OpenItems(callCtx, sess, req)
+		}
+		ctx = WithCallInfo(ctx, info)
+	}
 	res, err := b.Impl.Method(ctx, shortMethod, args)
 	if err != nil {
 		if err.Error() == "method not found" {

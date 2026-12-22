@@ -20,7 +20,7 @@ import (
 
 const (
 	vtRingCap = 1 << 20 // 1 MiB
-	listRowY0 = 2       // header (row 0) + divider (row 1)
+	listRowY0 = 1       // row 0 = minimal header, row 1 = first entry
 )
 
 // DragItem matches the com.superlogical.fs.drag/drop item wire schema.
@@ -41,13 +41,15 @@ type DropSendSpec struct {
 
 // Options configures a Browser instance.
 type Options struct {
-	Dir        string
-	Cols       uint16
-	Rows       uint16
-	ColumnView bool
-	ShowHidden bool
-	OpenFn     func(path string) error
-	EmitFn     func(name string, payload any)
+	Dir         string
+	Cols        uint16
+	Rows        uint16
+	ColumnView  bool
+	ShowHidden  bool
+	OpenFn      func(path string) error
+	OpenItemsFn func(items []Entry, index int) error
+	EmitFn      func(name string, payload any)
+	CloseFn     func()
 }
 
 // Browser is a server-side lipgloss v2 filesystem browser TUI backed by a
@@ -55,16 +57,23 @@ type Options struct {
 type Browser struct {
 	mu sync.Mutex
 
-	dir        string
-	entries    []Entry
-	parent     []Entry
-	cursor     int
-	scroll     int
-	cols       int
-	rows       int
-	showHidden bool
-	columnView bool
-	showHelp   bool
+	dir         string
+	allEntries  []Entry
+	entries     []Entry // filtered view of allEntries
+	parent      []Entry
+	hiddenCount int
+	cursor      int
+	scroll      int
+	cols        int
+	rows        int
+	showHidden  bool
+	columnView  bool
+	showHelp    bool
+	lastTitle   string
+
+	// live filter state ('/')
+	filterMode  bool
+	filterQuery string
 
 	// inline rename state
 	renaming    bool
@@ -78,8 +87,10 @@ type Browser struct {
 	curColX0 int
 	curColX1 int
 
-	openFn func(path string) error
-	emitFn func(name string, payload any)
+	openFn      func(path string) error
+	openItemsFn func(items []Entry, index int) error
+	emitFn      func(name string, payload any)
+	closeFn     func()
 
 	vt        *ghostty.Terminal
 	ring      []byte
@@ -93,6 +104,12 @@ type consumer struct {
 	ch     chan []byte
 	stopCh chan struct{}
 	once   sync.Once
+}
+
+type openRequest struct {
+	entry Entry
+	items []Entry
+	index int
 }
 
 // New creates and renders a new Browser rooted at opts.Dir.
@@ -126,20 +143,26 @@ func New(opts Options) (*Browser, error) {
 		return nil, err
 	}
 	b := &Browser{
-		dir:        abs,
-		cols:       cols,
-		rows:       rows,
-		showHidden: opts.ShowHidden,
-		columnView: opts.ColumnView,
-		openFn:     openFn,
-		emitFn:     opts.EmitFn,
-		vt:         vt,
-		consumers:  map[*consumer]bool{},
+		dir:         abs,
+		cols:        cols,
+		rows:        rows,
+		showHidden:  opts.ShowHidden,
+		columnView:  opts.ColumnView,
+		openFn:      openFn,
+		openItemsFn: opts.OpenItemsFn,
+		emitFn:      opts.EmitFn,
+		closeFn:     opts.CloseFn,
+		vt:          vt,
+		consumers:   map[*consumer]bool{},
 	}
 	// Enable SGR mouse reporting + hide cursor in rendered frame.
 	b.writeFrameLocked([]byte("\x1b[?1000h\x1b[?1006h\x1b[?25l"))
 	b.reloadLocked()
-	b.renderLocked()
+	title := b.renderLocked()
+	emit := b.emitFn
+	if title != "" && emit != nil {
+		emit("title_changed", map[string]any{"title": title})
+	}
 	return b, nil
 }
 
@@ -148,6 +171,13 @@ func (b *Browser) SetEmitter(fn func(name string, payload any)) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.emitFn = fn
+}
+
+// SetCloseFn attaches the block exit callback invoked by 'q'.
+func (b *Browser) SetCloseFn(fn func()) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.closeFn = fn
 }
 
 // Dir returns the directory currently displayed by the browser.
@@ -199,9 +229,13 @@ func (b *Browser) Resize(cols, rows uint16) error {
 // Refresh reloads the active directory and re-renders.
 func (b *Browser) Refresh() {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	b.reloadLocked()
-	b.renderLocked()
+	title := b.renderLocked()
+	emit := b.emitFn
+	b.mu.Unlock()
+	if title != "" && emit != nil {
+		emit("title_changed", map[string]any{"title": title})
+	}
 }
 
 // Capture formats the VT replica as text, vt, or html.
@@ -216,29 +250,60 @@ func (b *Browser) Capture(format string, unwrap, trim bool) ([]byte, error) {
 
 // HandleKey processes a named key (e.g. "down", "enter", "escape", "backspace", "r").
 func (b *Browser) HandleKey(key string) {
+	b.HandleKeyWithOpen(key, nil)
+}
+
+// HandleKeyWithOpen processes a named key using openItemsFn (if non-nil) to
+// dispatch file opens without holding Browser.mu.
+func (b *Browser) HandleKeyWithOpen(key string, openItemsFn func(items []Entry, index int) error) {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	if b.closed {
+		b.mu.Unlock()
 		return
 	}
-	b.handleKeyLocked(key)
-	b.renderLocked()
+	req, wantClose := b.handleKeyLocked(key)
+	title := b.renderLocked()
+	emit := b.emitFn
+	closeFn := b.closeFn
+	fallbackItems := b.openItemsFn
+	fallbackOne := b.openFn
+	b.mu.Unlock()
+
+	if title != "" && emit != nil {
+		emit("title_changed", map[string]any{"title": title})
+	}
+	if req != nil {
+		b.dispatchOpen(req, openItemsFn, fallbackItems, fallbackOne)
+	}
+	if wantClose && closeFn != nil {
+		go closeFn()
+	}
 }
 
 // HandleInput processes raw terminal input bytes (keyboard characters, escape sequences, SGR mouse).
 func (b *Browser) HandleInput(data string) {
+	b.HandleInputWithOpen(data, nil)
+}
+
+// HandleInputWithOpen processes raw terminal input bytes using openItemsFn (if
+// non-nil) to dispatch file opens without holding Browser.mu.
+func (b *Browser) HandleInputWithOpen(data string, openItemsFn func(items []Entry, index int) error) {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	if b.closed {
+		b.mu.Unlock()
 		return
 	}
+	var reqs []*openRequest
+	wantClose := false
 	i := 0
 	for i < len(data) {
 		rest := data[i:]
 		// SGR mouse sequence
 		if strings.HasPrefix(rest, "\x1b[<") {
 			if ev, n, ok := parseSGRMouse(rest); ok {
-				b.handleMouseLocked(ev)
+				if req := b.handleMouseLocked(ev); req != nil {
+					reqs = append(reqs, req)
+				}
 				i += n
 				continue
 			}
@@ -246,41 +311,148 @@ func (b *Browser) HandleInput(data string) {
 		// Common CSI arrow / nav sequences
 		switch {
 		case strings.HasPrefix(rest, "\x1b[A"):
-			b.handleKeyLocked("up")
+			r, cl := b.handleKeyLocked("up")
+			if r != nil {
+				reqs = append(reqs, r)
+			}
+			wantClose = wantClose || cl
 			i += 3
 		case strings.HasPrefix(rest, "\x1b[B"):
-			b.handleKeyLocked("down")
+			r, cl := b.handleKeyLocked("down")
+			if r != nil {
+				reqs = append(reqs, r)
+			}
+			wantClose = wantClose || cl
 			i += 3
 		case strings.HasPrefix(rest, "\x1b[C"):
-			b.handleKeyLocked("right")
+			r, cl := b.handleKeyLocked("right")
+			if r != nil {
+				reqs = append(reqs, r)
+			}
+			wantClose = wantClose || cl
 			i += 3
 		case strings.HasPrefix(rest, "\x1b[D"):
-			b.handleKeyLocked("left")
+			r, cl := b.handleKeyLocked("left")
+			if r != nil {
+				reqs = append(reqs, r)
+			}
+			wantClose = wantClose || cl
 			i += 3
 		case strings.HasPrefix(rest, "\x1bOQ"):
-			b.handleKeyLocked("f2")
+			r, cl := b.handleKeyLocked("f2")
+			if r != nil {
+				reqs = append(reqs, r)
+			}
+			wantClose = wantClose || cl
 			i += 3
 		case strings.HasPrefix(rest, "\x1b[1;2Q"):
-			b.handleKeyLocked("f2")
+			r, cl := b.handleKeyLocked("f2")
+			if r != nil {
+				reqs = append(reqs, r)
+			}
+			wantClose = wantClose || cl
 			i += 6
 		case rest[0] == '\x1b':
-			b.handleKeyLocked("escape")
+			r, cl := b.handleKeyLocked("escape")
+			if r != nil {
+				reqs = append(reqs, r)
+			}
+			wantClose = wantClose || cl
 			i++
 		case rest[0] == '\r' || rest[0] == '\n':
-			b.handleKeyLocked("enter")
+			r, cl := b.handleKeyLocked("enter")
+			if r != nil {
+				reqs = append(reqs, r)
+			}
+			wantClose = wantClose || cl
 			i++
 		case rest[0] == 0x7f || rest[0] == '\b':
-			b.handleKeyLocked("backspace")
+			r, cl := b.handleKeyLocked("backspace")
+			if r != nil {
+				reqs = append(reqs, r)
+			}
+			wantClose = wantClose || cl
 			i++
 		default:
-			b.handleKeyLocked(string(rest[0]))
+			r, cl := b.handleKeyLocked(string(rest[0]))
+			if r != nil {
+				reqs = append(reqs, r)
+			}
+			wantClose = wantClose || cl
 			i++
 		}
 	}
-	b.renderLocked()
+	title := b.renderLocked()
+	emit := b.emitFn
+	closeFn := b.closeFn
+	fallbackItems := b.openItemsFn
+	fallbackOne := b.openFn
+	b.mu.Unlock()
+
+	if title != "" && emit != nil {
+		emit("title_changed", map[string]any{"title": title})
+	}
+	for _, req := range reqs {
+		b.dispatchOpen(req, openItemsFn, fallbackItems, fallbackOne)
+	}
+	if wantClose && closeFn != nil {
+		go closeFn()
+	}
 }
 
-func (b *Browser) handleKeyLocked(key string) {
+func (b *Browser) dispatchOpen(
+	req *openRequest,
+	callItemsFn func(items []Entry, index int) error,
+	optItemsFn func(items []Entry, index int) error,
+	singleFn func(path string) error,
+) {
+	var err error
+	switch {
+	case callItemsFn != nil:
+		err = callItemsFn(req.items, req.index)
+	case optItemsFn != nil:
+		err = optItemsFn(req.items, req.index)
+	case singleFn != nil:
+		err = singleFn(req.entry.Path)
+	}
+	b.mu.Lock()
+	if !b.closed {
+		if err != nil {
+			b.statusMsg = "open failed: " + err.Error()
+		} else {
+			b.statusMsg = "opened " + req.entry.Name
+		}
+		b.renderLocked()
+	}
+	b.mu.Unlock()
+}
+
+func (b *Browser) handleKeyLocked(key string) (*openRequest, bool) {
+	if b.filterMode {
+		switch key {
+		case "escape":
+			b.filterMode = false
+			b.filterQuery = ""
+			b.applyFilterLocked()
+			b.statusMsg = ""
+		case "enter":
+			b.filterMode = false
+			b.statusMsg = ""
+		case "backspace":
+			if len(b.filterQuery) > 0 {
+				r := []rune(b.filterQuery)
+				b.filterQuery = string(r[:len(r)-1])
+				b.applyFilterLocked()
+			}
+		default:
+			if len([]rune(key)) == 1 && key[0] >= 0x20 && key[0] != 0x7f {
+				b.filterQuery += key
+				b.applyFilterLocked()
+			}
+		}
+		return nil, false
+	}
+
 	if b.renaming {
 		switch key {
 		case "escape":
@@ -299,14 +471,14 @@ func (b *Browser) handleKeyLocked(key string) {
 				b.renameBuf += key
 			}
 		}
-		return
+		return nil, false
 	}
 
 	if b.showHelp {
 		if key == "?" || key == "escape" || key == "q" {
 			b.showHelp = false
 		}
-		return
+		return nil, false
 	}
 
 	switch key {
@@ -314,32 +486,41 @@ func (b *Browser) handleKeyLocked(key string) {
 		if b.cursor < len(b.entries)-1 {
 			b.cursor++
 		}
+		b.statusMsg = ""
 		b.ensureVisibleLocked()
 	case "k", "up":
 		if b.cursor > 0 {
 			b.cursor--
 		}
+		b.statusMsg = ""
 		b.ensureVisibleLocked()
 	case "g", "home":
 		b.cursor = 0
 		b.scroll = 0
+		b.statusMsg = ""
 	case "G", "end":
 		if len(b.entries) > 0 {
 			b.cursor = len(b.entries) - 1
 		}
+		b.statusMsg = ""
 		b.ensureVisibleLocked()
 	case "l", "right", "enter":
-		b.activateSelectedLocked()
+		return b.activateSelectedLocked(), false
 	case "h", "left", "backspace", "-":
 		b.goParentLocked()
+	case "/":
+		b.filterMode = true
+		b.statusMsg = ""
+	case "escape":
+		if b.filterQuery != "" {
+			b.filterQuery = ""
+			b.applyFilterLocked()
+			b.statusMsg = ""
+		}
 	case ".":
 		b.showHidden = !b.showHidden
 		b.reloadLocked()
-		if b.showHidden {
-			b.statusMsg = "showing hidden files"
-		} else {
-			b.statusMsg = "hiding dotfiles"
-		}
+		b.statusMsg = ""
 	case "v":
 		b.columnView = !b.columnView
 		if b.columnView {
@@ -370,12 +551,15 @@ func (b *Browser) handleKeyLocked(key string) {
 	case "R":
 		b.reloadLocked()
 		b.statusMsg = "refreshed"
+	case "q":
+		return nil, true
 	}
+	return nil, false
 }
 
-func (b *Browser) handleMouseLocked(ev MouseEvent) {
-	if ev.Release || b.renaming || b.showHelp {
-		return
+func (b *Browser) handleMouseLocked(ev MouseEvent) *openRequest {
+	if ev.Release || b.renaming || b.showHelp || b.filterMode {
+		return nil
 	}
 	switch ev.Button {
 	case 64: // wheel up
@@ -383,29 +567,29 @@ func (b *Browser) handleMouseLocked(ev MouseEvent) {
 			b.cursor--
 		}
 		b.ensureVisibleLocked()
-		return
+		return nil
 	case 65: // wheel down
 		if b.cursor < len(b.entries)-1 {
 			b.cursor++
 		}
 		b.ensureVisibleLocked()
-		return
+		return nil
 	case 0: // left click
 		idx := b.entryIndexAtLocked(ev.Col, ev.Row)
 		if idx < 0 || idx >= len(b.entries) {
-			return
+			return nil
 		}
 		now := time.Now()
 		if idx == b.lastClickIX && now.Sub(b.lastClickAt) < 400*time.Millisecond {
 			b.cursor = idx
-			b.activateSelectedLocked()
 			b.lastClickAt = time.Time{}
-			return
+			return b.activateSelectedLocked()
 		}
 		b.cursor = idx
 		b.lastClickIX = idx
 		b.lastClickAt = now
 	}
+	return nil
 }
 
 func (b *Browser) entryIndexAtLocked(col, row int) int {
@@ -422,24 +606,38 @@ func (b *Browser) entryIndexAtLocked(col, row int) int {
 	return idx
 }
 
-func (b *Browser) activateSelectedLocked() {
+func (b *Browser) activateSelectedLocked() *openRequest {
 	if b.cursor < 0 || b.cursor >= len(b.entries) {
-		return
+		return nil
 	}
 	e := b.entries[b.cursor]
 	if e.IsDir {
 		b.dir = e.Path
 		b.cursor = 0
 		b.scroll = 0
+		b.filterQuery = ""
+		b.filterMode = false
 		b.reloadLocked()
 		b.statusMsg = ""
-		return
+		return nil
 	}
-	if err := b.openFn(e.Path); err != nil {
-		b.statusMsg = "open failed: " + err.Error()
-	} else {
-		b.statusMsg = "opened " + e.Name
+	// Collect sibling non-directory entries so viewer.file gets the full sibling list.
+	var items []Entry
+	selIdx := 0
+	for _, ent := range b.entries {
+		if ent.IsDir {
+			continue
+		}
+		if ent.Path == e.Path {
+			selIdx = len(items)
+		}
+		items = append(items, ent)
 	}
+	if len(items) == 0 {
+		items = []Entry{e}
+		selIdx = 0
+	}
+	return &openRequest{entry: e, items: items, index: selIdx}
 }
 
 func (b *Browser) goParentLocked() {
@@ -450,6 +648,8 @@ func (b *Browser) goParentLocked() {
 	prevName := filepath.Base(b.dir)
 	b.dir = parent
 	b.scroll = 0
+	b.filterQuery = ""
+	b.filterMode = false
 	b.reloadLocked()
 	for i, e := range b.entries {
 		if e.Name == prevName {
@@ -458,6 +658,7 @@ func (b *Browser) goParentLocked() {
 			break
 		}
 	}
+	b.statusMsg = ""
 }
 
 func (b *Browser) commitRenameLocked() {
@@ -489,21 +690,18 @@ func (b *Browser) commitRenameLocked() {
 }
 
 func (b *Browser) reloadLocked() {
-	entries, err := ReadDir(b.dir, b.showHidden)
+	entries, hiddenCount, err := ReadDirWithHiddenCount(b.dir, b.showHidden)
 	if err != nil {
 		b.statusMsg = "error: " + err.Error()
+		b.allEntries = nil
 		b.entries = nil
+		b.hiddenCount = 0
 		b.cursor = 0
 		return
 	}
-	b.entries = entries
-	if b.cursor >= len(b.entries) {
-		if len(b.entries) == 0 {
-			b.cursor = 0
-		} else {
-			b.cursor = len(b.entries) - 1
-		}
-	}
+	b.allEntries = entries
+	b.hiddenCount = hiddenCount
+	b.applyFilterLocked()
 	parentDir := filepath.Dir(b.dir)
 	if parentDir != b.dir {
 		b.parent, _ = ReadDir(parentDir, b.showHidden)
@@ -513,8 +711,31 @@ func (b *Browser) reloadLocked() {
 	b.ensureVisibleLocked()
 }
 
+func (b *Browser) applyFilterLocked() {
+	if b.filterQuery == "" {
+		b.entries = b.allEntries
+	} else {
+		q := strings.ToLower(b.filterQuery)
+		filtered := make([]Entry, 0, len(b.allEntries))
+		for _, e := range b.allEntries {
+			if strings.Contains(strings.ToLower(e.Name), q) {
+				filtered = append(filtered, e)
+			}
+		}
+		b.entries = filtered
+	}
+	if b.cursor >= len(b.entries) {
+		if len(b.entries) == 0 {
+			b.cursor = 0
+		} else {
+			b.cursor = len(b.entries) - 1
+		}
+	}
+	b.ensureVisibleLocked()
+}
+
 func (b *Browser) visibleRowsLocked() int {
-	h := b.rows - 3 // header + divider + status bar
+	h := b.rows - 2 // row 0 minimal header + bottom footer
 	if h < 1 {
 		h = 1
 	}
@@ -540,7 +761,6 @@ func (b *Browser) Drag(x, y int) []DragItem {
 	defer b.mu.Unlock()
 	idx := b.entryIndexAtLocked(x, y)
 	if idx < 0 {
-		// Fall back to selected item only when no explicit cell hits a row? No, spec says empty means nothing there.
 		return nil
 	}
 	e := b.entries[idx]
@@ -637,45 +857,135 @@ func copyEntry(src, dst string) error {
 	return err
 }
 
-// --- lipgloss v2 rendering ---
+// --- lipgloss v2 minimal Rex-style rendering ---
 
-func (b *Browser) renderLocked() {
-	hdrStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#ffffff")).Background(lipgloss.Color("#2f4f6f")).Width(b.cols)
-	selStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#1e222a")).Background(lipgloss.Color("#61afef"))
-	dirStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#61afef"))
+func displayPath(p string) string {
+	if h, err := os.UserHomeDir(); err == nil && h != "" {
+		if p == h {
+			return "~"
+		}
+		if strings.HasPrefix(p, h+string(filepath.Separator)) {
+			return "~" + p[len(h):]
+		}
+	}
+	return p
+}
+
+func stylePerms(mode os.FileMode) string {
+	perm := mode.Perm().String()
+	// Strip leading file-type char ('d', 'l', '-') so we show 9 chars: rwxr-xr-x.
+	if len(perm) == 10 {
+		perm = perm[1:]
+	}
+	rStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#e0af68"))
+	wStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#f7768e"))
+	xStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#9ece6a"))
+	dStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#565f89"))
+	var sb strings.Builder
+	for i := 0; i < len(perm); i++ {
+		c := perm[i]
+		switch c {
+		case 'r':
+			sb.WriteString(rStyle.Render("r"))
+		case 'w':
+			sb.WriteString(wStyle.Render("w"))
+		case 'x', 's', 't':
+			sb.WriteString(xStyle.Render(string(c)))
+		default:
+			sb.WriteString(dStyle.Render(string(c)))
+		}
+	}
+	return sb.String()
+}
+
+func styleForKind(k FileKind) lipgloss.Style {
+	switch k {
+	case KindDir:
+		return lipgloss.NewStyle().Foreground(lipgloss.Color("#6ea8fe"))
+	case KindImage:
+		return lipgloss.NewStyle().Foreground(lipgloss.Color("#c084fc"))
+	case KindArchive:
+		return lipgloss.NewStyle().Foreground(lipgloss.Color("#fb7185"))
+	case KindDoc:
+		return lipgloss.NewStyle().Foreground(lipgloss.Color("#4ade80"))
+	case KindLink:
+		return lipgloss.NewStyle().Foreground(lipgloss.Color("#22d3ee"))
+	case KindBrokenLink:
+		return lipgloss.NewStyle().Foreground(lipgloss.Color("#f7768e"))
+	case KindExec:
+		return lipgloss.NewStyle().Foreground(lipgloss.Color("#86efac"))
+	default:
+		return lipgloss.NewStyle().Foreground(lipgloss.Color("#d8dee9"))
+	}
+}
+
+func (b *Browser) renderLocked() string {
+	selStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#1a1b26")).Background(lipgloss.Color("#d8cee8"))
 	dimStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#7f848e"))
-	statusStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#abb2bf")).Background(lipgloss.Color("#21252b")).Width(b.cols)
+	pathBold := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#c0caf5"))
+	keyStyle := lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#c0caf5"))
+	errStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#f7768e"))
+	divStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#414868"))
 
 	var sb strings.Builder
 	sb.WriteString("\x1b[H\x1b[2J")
 
-	// Row 0: header bar — preserve the item count and view mode tag even for long paths.
-	modeTag := "list"
-	if b.columnView {
-		modeTag = "columns"
+	// Emit OSC 2 live title on directory change.
+	dispDir := sanitizeName(displayPath(b.dir))
+	changedTitle := ""
+	if dispDir != b.lastTitle {
+		b.lastTitle = dispDir
+		changedTitle = dispDir
+		oscSafe := strings.ReplaceAll(dispDir, ";", ":")
+		sb.WriteString("\x1b]2;" + oscSafe + "\x07")
 	}
-	suffix := fmt.Sprintf("  [%d items | %s]", len(b.entries), modeTag)
-	hdr := " " + b.dir + suffix
-	if len([]rune(hdr)) > b.cols {
-		avail := b.cols - 1 - len([]rune(suffix))
-		dirRunes := []rune(b.dir)
-		if avail >= 4 && len(dirRunes) > avail {
-			hdr = " …" + string(dirRunes[len(dirRunes)-(avail-1):]) + suffix
-		} else if avail > 0 && len(dirRunes) > avail {
-			hdr = " " + string(dirRunes[len(dirRunes)-avail:]) + suffix
-		} else if len([]rune(suffix)) <= b.cols {
-			hdr = suffix
-		} else {
-			r := []rune(hdr)
-			hdr = string(r[:b.cols])
+
+	// Row 0: minimal header ("~/demo/files" left, "1/6 · 1 hidden" right).
+	posStr := "0/0"
+	if len(b.entries) > 0 {
+		posStr = fmt.Sprintf("%d/%d", b.cursor+1, len(b.entries))
+	}
+	rightParts := []string{posStr}
+	if !b.showHidden && b.hiddenCount > 0 {
+		rightParts = append(rightParts, fmt.Sprintf("%d hidden", b.hiddenCount))
+	}
+	if b.filterQuery != "" {
+		rightParts = append(rightParts, "filter:"+sanitizeName(b.filterQuery))
+	}
+	if b.columnView {
+		rightParts = append(rightParts, "columns")
+	}
+	rightPlain := strings.Join(rightParts, " · ")
+
+	var leftPlain, leftStyled string
+	if dispDir == "~" || dispDir == "/" {
+		leftPlain = dispDir
+		leftStyled = pathBold.Render(dispDir)
+	} else {
+		parentPart := filepath.Dir(dispDir)
+		basePart := filepath.Base(dispDir)
+		if !strings.HasSuffix(parentPart, "/") {
+			parentPart += "/"
+		}
+		leftPlain = parentPart + basePart
+		leftStyled = dimStyle.Render(parentPart) + pathBold.Render(basePart)
+	}
+	leftLen := len([]rune(leftPlain))
+	rightLen := len([]rune(rightPlain))
+	gap := b.cols - leftLen - rightLen
+	if gap < 1 {
+		avail := b.cols - rightLen - 1
+		if avail >= 4 && leftLen > avail {
+			r := []rune(leftPlain)
+			short := "…" + string(r[len(r)-(avail-1):])
+			leftStyled = pathBold.Render(short)
+			gap = b.cols - len([]rune(short)) - rightLen
+		}
+		if gap < 1 {
+			gap = 1
 		}
 	}
-	sb.WriteString(hdrStyle.Render(hdr))
-	sb.WriteString("\r\n")
-
-	// Row 1: divider
-	sb.WriteString(dimStyle.Render(strings.Repeat("─", b.cols)))
-	sb.WriteString("\r\n")
+	sb.WriteString(leftStyled + strings.Repeat(" ", gap) + dimStyle.Render(rightPlain) + "\r\n")
 
 	vis := b.visibleRowsLocked()
 
@@ -685,11 +995,13 @@ func (b *Browser) renderLocked() {
 			"  j / k / ↑ / ↓   Move selection",
 			"  l / → / Enter   Enter directory or open file",
 			"  h / ← / -       Parent directory",
+			"  /               Live filter entries",
 			"  g / G           Jump to top / bottom",
 			"  .               Toggle hidden files",
 			"  r / F2          Rename selected entry",
 			"  y               Copy absolute path",
 			"  v               Toggle column / list view",
+			"  q               Close browser",
 			"  ? / Esc         Close help",
 		}
 		for row := 0; row < vis; row++ {
@@ -711,7 +1023,7 @@ func (b *Browser) renderLocked() {
 			if sel.IsDir {
 				sub, _ := ReadDir(sel.Path, b.showHidden)
 				for _, se := range sub {
-					preview = append(preview, Symbol(se)+" "+se.Name)
+					preview = append(preview, Symbol(se)+" "+sanitizeName(se.Name))
 					if len(preview) >= vis {
 						break
 					}
@@ -722,38 +1034,35 @@ func (b *Browser) renderLocked() {
 		}
 
 		for row := 0; row < vis; row++ {
-			// Parent column
 			pText := ""
 			if row < len(b.parent) {
 				pe := b.parent[row]
-				pText = fmt.Sprintf("%s %s", Symbol(pe), pe.Name)
+				pText = fmt.Sprintf("%s %s", Symbol(pe), sanitizeName(pe.Name))
 			}
 			pText = fitWidth(pText, pW)
 
-			// Current column
 			idx := b.scroll + row
 			cText := ""
 			cIsSel := false
-			cIsDir := false
+			cKind := KindRegular
 			if idx < len(b.entries) {
 				ce := b.entries[idx]
-				cIsDir = ce.IsDir
+				cKind = Classify(ce)
 				if b.renaming && idx == b.cursor {
-					cText = "✎ " + b.renameBuf + "_"
+					cText = "✎ " + sanitizeName(b.renameBuf) + "_"
 					cIsSel = true
 				} else {
-					cText = fmt.Sprintf("%s %s", Symbol(ce), ce.Name)
+					cText = fmt.Sprintf("%s %s", Symbol(ce), sanitizeName(ce.Name))
 					cIsSel = idx == b.cursor
 				}
 			}
 			cText = fitWidth(cText, cW)
 			if cIsSel {
 				cText = selStyle.Render(cText)
-			} else if cIsDir {
-				cText = dirStyle.Render(cText)
+			} else {
+				cText = styleForKind(cKind).Render(cText)
 			}
 
-			// Preview column
 			vText := ""
 			if row < len(preview) {
 				vText = preview[row]
@@ -761,69 +1070,144 @@ func (b *Browser) renderLocked() {
 			vText = fitWidth(vText, vW)
 
 			sb.WriteString(dimStyle.Render(pText))
-			sb.WriteString(dimStyle.Render("│"))
+			sb.WriteString(divStyle.Render("│"))
 			sb.WriteString(cText)
-			sb.WriteString(dimStyle.Render("│"))
+			sb.WriteString(divStyle.Render("│"))
 			sb.WriteString(vText)
 			sb.WriteString("\r\n")
 		}
 	} else {
 		b.curColX0 = 0
 		b.curColX1 = b.cols
-		for row := 0; row < vis; row++ {
-			idx := b.scroll + row
-			if idx >= len(b.entries) {
+		if len(b.entries) == 0 {
+			emptyMsg := "(empty)"
+			if b.filterQuery != "" {
+				emptyMsg = "(no matches)"
+			}
+			sb.WriteString(dimStyle.Render(emptyMsg) + "\r\n")
+			for row := 1; row < vis; row++ {
 				sb.WriteString("\r\n")
-				continue
 			}
-			e := b.entries[idx]
-			sizeStr := "<DIR>"
-			if !e.IsDir {
-				sizeStr = HumanSize(e.Size)
+		} else {
+			for row := 0; row < vis; row++ {
+				idx := b.scroll + row
+				if idx >= len(b.entries) {
+					sb.WriteString("\r\n")
+					continue
+				}
+				e := b.entries[idx]
+				kind := Classify(e)
+				sizeStr := "-"
+				if !e.IsDir && !e.IsLink {
+					sizeStr = HumanSize(e.Size)
+				}
+				mtimeStr := FormatModTime(e.ModTime)
+				permPlain := e.Mode.Perm().String()
+				if len(permPlain) == 10 {
+					permPlain = permPlain[1:]
+				}
+				rightPlain := fmt.Sprintf("%6s  %s  %s", sizeStr, mtimeStr, permPlain)
+				avail := b.cols - len([]rune(rightPlain)) - 2
+				if avail < 8 {
+					avail = 8
+				}
+
+				nameDisp := sanitizeName(e.Name)
+				if b.renaming && idx == b.cursor {
+					nameDisp = "✎ " + sanitizeName(b.renameBuf) + "_"
+				} else if e.IsDir && !e.IsLink {
+					nameDisp += "/"
+				}
+				linkSuffix := ""
+				linkSuffixStyled := ""
+				if e.IsLink && e.Target != "" {
+					tgt := sanitizeName(e.Target)
+					linkSuffix = " -> " + tgt
+					if e.LinkBroken {
+						linkSuffixStyled = errStyle.Render(" -> " + tgt)
+					} else {
+						linkSuffixStyled = dimStyle.Render(" -> " + tgt)
+					}
+				}
+
+				marker := "  "
+				if idx == b.cursor {
+					marker = "❯ "
+				}
+				sym := Symbol(e)
+				if idx == b.cursor {
+					leftFull := marker + sym + " " + nameDisp + linkSuffix
+					leftFitted := fitWidth(leftFull, avail)
+					line := leftFitted + "  " + rightPlain
+					sb.WriteString(selStyle.Render(fitWidth(line, b.cols)))
+				} else {
+					prefixPlain := marker + sym + " " + nameDisp
+					totalLeftPlain := prefixPlain + linkSuffix
+					prefixRunes := []rune(totalLeftPlain)
+					var leftRendered string
+					if len(prefixRunes) > avail {
+						// Truncate preserving name and as much target as fits.
+						if linkSuffix != "" {
+							shortFull := fitWidth(totalLeftPlain, avail)
+							pLen := len([]rune(prefixPlain))
+							if pLen >= avail {
+								leftRendered = styleForKind(kind).Render(shortFull)
+							} else {
+								rem := avail - pLen
+								shortTgt := fitWidth(linkSuffix, rem)
+								if e.LinkBroken {
+									leftRendered = styleForKind(kind).Render(prefixPlain) + errStyle.Render(shortTgt)
+								} else {
+									leftRendered = styleForKind(kind).Render(prefixPlain) + dimStyle.Render(shortTgt)
+								}
+							}
+						} else {
+							leftRendered = styleForKind(kind).Render(fitWidth(prefixPlain, avail))
+						}
+					} else {
+						pad := strings.Repeat(" ", avail-len(prefixRunes))
+						leftRendered = styleForKind(kind).Render(prefixPlain) + linkSuffixStyled + pad
+					}
+					sb.WriteString(leftRendered + "  " + dimStyle.Render(fmt.Sprintf("%6s  %s", sizeStr, mtimeStr)) + "  " + stylePerms(e.Mode))
+				}
+				sb.WriteString("\r\n")
 			}
-			nameText := e.Name
-			if b.renaming && idx == b.cursor {
-				nameText = "✎ " + b.renameBuf + "_"
-			} else if e.IsLink && e.Target != "" {
-				nameText = fmt.Sprintf("%s -> %s", e.Name, e.Target)
-			}
-			left := fmt.Sprintf(" %s %s", Symbol(e), nameText)
-			right := fmt.Sprintf("%7s  %s ", sizeStr, e.Mode.Perm().String())
-			avail := b.cols - len(right)
-			if avail < 1 {
-				avail = 1
-			}
-			line := fitWidth(left, avail) + right
-			if idx == b.cursor {
-				sb.WriteString(selStyle.Render(line))
-			} else if e.IsDir {
-				sb.WriteString(dirStyle.Render(line))
-			} else {
-				sb.WriteString(line)
-			}
-			sb.WriteString("\r\n")
 		}
 	}
 
-	// Bottom status bar
-	status := b.statusMsg
-	if status == "" {
-		status = " j/k:move  enter:open  h/-:up  .:hidden  r:rename  y:copy path  v:view  ?:help"
+	// Bottom minimal dotted footer.
+	if b.filterMode {
+		sb.WriteString(fmt.Sprintf("/%s_%s", sanitizeName(b.filterQuery), dimStyle.Render("  enter confirm · esc clear")))
+	} else if b.statusMsg != "" {
+		sb.WriteString(dimStyle.Render(fitWidth(sanitizeName(b.statusMsg), b.cols)) + "")
 	} else {
-		status = " " + status
+		hint := func(k, lbl string) string {
+			return keyStyle.Render(k) + " " + dimStyle.Render(lbl)
+		}
+		sep := dimStyle.Render(" · ")
+		parts := []string{
+			hint("enter", "open"),
+			hint("h", "up"),
+			hint("/", "filter"),
+			hint("y", "copy path"),
+			hint(".", "hidden"),
+			hint("q", "close"),
+		}
+		sb.WriteString(strings.Join(parts, sep) + "")
 	}
-	if len(status) > b.cols {
-		status = status[:b.cols]
-	}
-	sb.WriteString(statusStyle.Render(status))
+
 	b.writeFrameLocked([]byte(sb.String()))
+	return changedTitle
 }
 
 func fitWidth(s string, w int) string {
 	r := []rune(s)
 	if len(r) > w {
-		if w <= 1 {
-			return string(r[:w])
+		if w <= 0 {
+			return ""
+		}
+		if w == 1 {
+			return string(r[:1])
 		}
 		return string(r[:w-1]) + "…"
 	}

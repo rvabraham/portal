@@ -168,6 +168,15 @@ func (s *Server) OpenItems(ctx context.Context, sess *Session, req OpenItemsRequ
 			SessionID: sess.ID,
 			BlockID:   blk.ID,
 			ClientID:  req.OwnerID,
+			OpenItems: func(octx context.Context, oreq OpenItemsRequest) (OpenItemsResult, error) {
+				if oreq.Opener == "" {
+					oreq.Opener = blk.ID
+				}
+				if oreq.OwnerID == "" {
+					oreq.OwnerID = req.OwnerID
+				}
+				return s.OpenItems(octx, sess, oreq)
+			},
 		})
 		res, callErr := blk.Impl.Method(callCtx, "open", argsBytes)
 
