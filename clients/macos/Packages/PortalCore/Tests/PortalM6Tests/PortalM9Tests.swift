@@ -442,8 +442,18 @@ final class PortalM9Tests: XCTestCase {
             return XCTFail("expected pluginFailed status")
         }
 
+        // Real PortalClient events wrap fields inside a top-level "payload" object.
+        let envelopedCrash = Data(#"{"type":"event","seq":3,"payload":{"type":"plugin_crashed","plugin":"com.acme.deploy","exit_code":1,"attempt":2}}"#.utf8)
+        store.applyControlEvent(ControlEvent(seq: 3, type: "plugin_crashed", rawJSON: envelopedCrash))
+        guard case .pluginCrashed(let envPlugin, let envAttempt, let envBackoff, _) = store.blockTracker.status(for: "blk-p") else {
+            return XCTFail("expected pluginCrashed from enveloped event")
+        }
+        XCTAssertEqual(envPlugin, "com.acme.deploy")
+        XCTAssertEqual(envAttempt, 2)
+        XCTAssertEqual(envBackoff, 2)
+
         let unavailJSON = try JSONEncoder().encode(BlockUnavailableEvent(block_id: "blk-p", reason: "restarting", message: "waiting for plugin"))
-        store.applyControlEvent(ControlEvent(seq: 3, type: "block_unavailable", rawJSON: unavailJSON))
+        store.applyControlEvent(ControlEvent(seq: 4, type: "block_unavailable", rawJSON: unavailJSON))
         guard case .unavailable = store.blockTracker.status(for: "blk-p") else {
             return XCTFail("expected unavailable status")
         }

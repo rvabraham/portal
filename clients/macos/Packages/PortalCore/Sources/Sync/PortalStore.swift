@@ -595,27 +595,37 @@ public final class PortalStore {
 
     public func applyControlEvent(_ event: ControlEvent) {
         let decoder = JSONDecoder()
+        let payloadData = Self.eventPayloadData(from: event.rawJSON)
         switch event.type {
         case "block_creators_changed":
-            if let payload = try? decoder.decode(BlockCreatorsChangedEvent.self, from: event.rawJSON),
+            if let payload = try? decoder.decode(BlockCreatorsChangedEvent.self, from: payloadData),
                let creators = payload.creators {
                 applyBlockCreatorsChanged(creators)
             }
         case "block_unavailable":
-            if let payload = try? decoder.decode(BlockUnavailableEvent.self, from: event.rawJSON) {
+            if let payload = try? decoder.decode(BlockUnavailableEvent.self, from: payloadData) {
                 applyBlockUnavailable(payload)
             }
         case "plugin_crashed":
-            if let payload = try? decoder.decode(PluginCrashedEvent.self, from: event.rawJSON) {
+            if let payload = try? decoder.decode(PluginCrashedEvent.self, from: payloadData) {
                 applyPluginCrashed(payload)
             }
         case "plugin_failed":
-            if let payload = try? decoder.decode(PluginFailedEvent.self, from: event.rawJSON) {
+            if let payload = try? decoder.decode(PluginFailedEvent.self, from: payloadData) {
                 applyPluginFailed(payload)
             }
         default:
             break
         }
+    }
+
+    private static func eventPayloadData(from rawJSON: Data) -> Data {
+        if let obj = try? JSONSerialization.jsonObject(with: rawJSON) as? [String: Any],
+           let payload = obj["payload"] as? [String: Any],
+           let payloadData = try? JSONSerialization.data(withJSONObject: payload) {
+            return payloadData
+        }
+        return rawJSON
     }
 
     public func applyBlockCreatorsChanged(_ creators: [BlockCreatorInfo]) {
