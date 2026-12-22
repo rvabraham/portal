@@ -51,7 +51,7 @@ public struct BlockActionDefinition: Identifiable, Equatable, Sendable {
 }
 
 /// Complete catalog of all 238 macOS Portal dotted action IDs (151 non-setting + 87 setting)
-/// plus all 30 server block actions/methods (`portal actions`).
+/// plus all 33 server block actions/methods (`portal actions`, API rev 64).
 public enum ActionCatalog {
     public static let all: [ActionDefinition] = [
         ActionDefinition(id: "client.window.new", title: "New Window", group: "Window", defaultShortcuts: ["shift+cmd+n"], summary: "", keywords: ["create workspace window"], isSetting: false, kind: .command, enumValues: []),
@@ -301,13 +301,14 @@ public enum ActionCatalog {
     public static let groups: [String] = ["Window", "App", "Session", "Host", "Tab", "Pane", "Keys", "Find", "View", "Settings"]
 }
 
-/// All 30 block methods exposed by `portal actions` (oracle `actions.txt` has 31 lines = 1 header + 30 rows).
+/// All 33 block methods exposed by `portal actions` at API rev 64 (oracle `actions.txt` has 34 lines = 1 header + 33 rows).
 public enum BlockActionCatalog {
     public static let all: [BlockActionDefinition] = [
         BlockActionDefinition(id: "com.superlogical.audio.status", creator: "com.superlogical.audio", title: "", argsSpec: "object"),
         BlockActionDefinition(id: "com.superlogical.fs.download_begin", creator: "com.superlogical.fs", title: "", argsSpec: "paths, ref, recursive?"),
         BlockActionDefinition(id: "com.superlogical.fs.drag", creator: "com.superlogical.fs", title: "", argsSpec: "at?"),
         BlockActionDefinition(id: "com.superlogical.fs.drop", creator: "com.superlogical.fs", title: "", argsSpec: "at?, items?"),
+        BlockActionDefinition(id: "com.superlogical.fs.selected", creator: "com.superlogical.fs", title: "", argsSpec: "object"),
         BlockActionDefinition(id: "com.superlogical.fs.upload_begin", creator: "com.superlogical.fs", title: "", argsSpec: "entries, ref, roots, size, path?"),
         BlockActionDefinition(id: "com.superlogical.onboarding.set_step", creator: "com.superlogical.onboarding", title: "", argsSpec: "step"),
         BlockActionDefinition(id: "com.superlogical.onboarding.state", creator: "com.superlogical.onboarding", title: "", argsSpec: "object"),
@@ -334,6 +335,8 @@ public enum BlockActionCatalog {
         BlockActionDefinition(id: "com.superlogical.terminal.upload_begin", creator: "com.superlogical.terminal", title: "", argsSpec: "name, ref, size, batch?, count?, index?"),
         BlockActionDefinition(id: "com.superlogical.terminal.write", creator: "com.superlogical.terminal", title: "", argsSpec: "data"),
         BlockActionDefinition(id: "com.superlogical.tunnel.info", creator: "com.superlogical.tunnel", title: "", argsSpec: "object"),
+        BlockActionDefinition(id: "com.superlogical.viewer.drop", creator: "com.superlogical.viewer", title: "", argsSpec: "at?, items?"),
+        BlockActionDefinition(id: "com.superlogical.viewer.open", creator: "com.superlogical.viewer", title: "", argsSpec: "index?, items?"),
     ]
 
     public static let byID: [String: BlockActionDefinition] = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
