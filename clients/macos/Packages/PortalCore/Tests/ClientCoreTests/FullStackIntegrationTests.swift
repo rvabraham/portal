@@ -310,7 +310,7 @@ final class FullStackIntegrationTests: XCTestCase {
 
         let client = PortalClient(endpoint: .unix(socketPath: sockPath))
         let welcome = try await client.connect(autoReconnect: false)
-        let serverRev = try XCTUnwrap(welcome.api_server_revision)
+        let serverRev = welcome.api_server_revision
         XCTAssertTrue([57, 64].contains(serverRev), "expected API rev 57 or 64, got \(serverRev)")
 
         // 1. Verify all API methods across creators (rev 57: 83+30=113 across 5 creators; rev 64: 84+33=117 across 6 creators).
@@ -592,9 +592,10 @@ final class FullStackIntegrationTests: XCTestCase {
 
         let sshVer: ServerVersionResponse = try await sshPortalClient.call(method: "server.version", payload: EmptyObj())
         XCTAssertEqual(sshVer.api_revision, serverRev)
+        let sshRexVersion = try XCTUnwrap(sshVer.rex_version)
         XCTAssertTrue(
-            sshVer.rex_version.hasPrefix("1.1.0-preview.") || sshVer.rex_version.hasPrefix("1.1.0-snapshot."),
-            "unexpected rex_version: \(sshVer.rex_version)"
+            sshRexVersion.hasPrefix("1.1.0-preview.") || sshRexVersion.hasPrefix("1.1.0-snapshot."),
+            "unexpected rex_version: \(sshRexVersion)"
         )
 
         await sshPortalClient.disconnect()

@@ -117,8 +117,8 @@ final class ClientCoreTests: XCTestCase {
         let welcome = try await client.connect(autoReconnect: false)
         XCTAssertEqual(welcome.protocol, PortalProtocol.subprotocolControl)
         XCTAssertTrue(
-            (57...PortalProtocol.apiRevision).contains(welcome.api_server_revision ?? -1),
-            "expected server revision in 57...\(PortalProtocol.apiRevision), got \(String(describing: welcome.api_server_revision))"
+            (57...PortalProtocol.apiRevision).contains(welcome.api_server_revision),
+            "expected server revision in 57...\(PortalProtocol.apiRevision), got \(welcome.api_server_revision)"
         )
 
         let status = try await client.serverStatus()
