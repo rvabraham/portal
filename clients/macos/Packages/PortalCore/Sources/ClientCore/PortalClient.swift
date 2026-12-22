@@ -1145,7 +1145,7 @@ public actor BytesDataStream {
         while let chunk = await nextChunk() {
             try Task.checkCancellation()
             if result.count + chunk.count > maxBytes {
-                throw PortalClientError.dataRejected("stream exceeded \(maxBytes)-byte safety cap")
+                throw PortalClientError.invalidResponse("stream exceeded \(maxBytes)-byte safety cap")
             }
             result.append(chunk)
         }
