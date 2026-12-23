@@ -154,4 +154,38 @@ extension NSApplication {
             PortalAutomationRegistry.bridge?.currentSession().map(PortalScriptSession.init(dto:))
         }
     }
+
+    @objc(handleOpenScriptCommand:)
+    public func handleOpenScriptCommand(_ command: NSScriptCommand) {
+        var folders: [String] = []
+        if let url = command.directParameter as? URL {
+            folders.append(url.path)
+        } else if let urls = command.directParameter as? [URL] {
+            folders.append(contentsOf: urls.map(\.path))
+        } else if let path = command.directParameter as? String {
+            folders.append(path)
+        } else if let paths = command.directParameter as? [String] {
+            folders.append(contentsOf: paths)
+        }
+        guard !folders.isEmpty else {
+            command.scriptErrorNumber = -1701 // errAEParamMissed
+            command.scriptErrorString = "No folder path provided to open command."
+            return
+        }
+        MainActor.assumeIsolated {
+            for folder in folders {
+                _ = PortalAutomationRegistry.bridge?.createSession(
+                    name: URL(fileURLWithPath: folder).lastPathComponent,
+                    host: nil,
+                    folder: folder,
+                    command: nil
+                )
+            }
+        }
+    }
+
+    @objc(handleQuitScriptCommand:)
+    public func handleQuitScriptCommand(_ command: NSScriptCommand) {
+        terminate(nil)
+    }
 }

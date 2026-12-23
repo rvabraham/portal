@@ -1,14 +1,126 @@
 import AppKit
+import Carbon.HIToolbox
 import ClientCore
 import Features
 import SwiftUI
 
-/// Global slide-down NSPanel hosting Portal's Quick Terminal overlay.
+/// Global slide-down NSPanel hosting Portal's Quick Terminal overlay, with Carbon global hotkey support.
 @MainActor
 public final class QuickTerminalPanelController {
     private var panel: NSPanel?
+    private var hotKeyRef: EventHotKeyRef?
+    private var eventHandlerRef: EventHandlerRef?
+    private var onHotKeyPressed: (() -> Void)?
+    private static let hotKeySignature: OSType = 0x5052_544C // "PRTL"
+    private static let hotKeyIDValue: UInt32 = 1
 
     public init() {}
+
+    public func registerGlobalHotKey(shortcut: String, onTrigger: @escaping () -> Void) {
+        unregisterGlobalHotKey()
+        guard let parsed = Self.parseCarbonShortcut(shortcut) else { return }
+        onHotKeyPressed = onTrigger
+
+        var eventType = EventTypeSpec(
+            eventClass: OSType(kEventClassKeyboard),
+            eventKind: UInt32(kEventHotKeyPressed)
+        )
+        let userData = Unmanaged.passUnretained(self).toOpaque()
+        let installStatus = InstallEventHandler(
+            GetApplicationEventTarget(),
+            { _, _, refCon in
+                guard let refCon else { return OSStatus(eventNotHandledErr) }
+                return MainActor.assumeIsolated {
+                    let controller = Unmanaged<QuickTerminalPanelController>.fromOpaque(refCon).takeUnretainedValue()
+                    controller.onHotKeyPressed?()
+                    return OSStatus(noErr)
+                }
+            },
+            1,
+            &eventType,
+            userData,
+            &eventHandlerRef
+        )
+        guard installStatus == noErr else { return }
+
+        let hkID = EventHotKeyID(signature: Self.hotKeySignature, id: Self.hotKeyIDValue)
+        var ref: EventHotKeyRef?
+        let regStatus = RegisterEventHotKey(
+            parsed.keyCode,
+            parsed.modifiers,
+            hkID,
+            GetApplicationEventTarget(),
+            0,
+            &ref
+        )
+        if regStatus == noErr {
+            hotKeyRef = ref
+        }
+    }
+
+    public func unregisterGlobalHotKey() {
+        if let ref = hotKeyRef {
+            UnregisterEventHotKey(ref)
+            hotKeyRef = nil
+        }
+        if let handler = eventHandlerRef {
+            RemoveEventHandler(handler)
+            eventHandlerRef = nil
+        }
+        onHotKeyPressed = nil
+    }
+
+    private static func parseCarbonShortcut(_ raw: String) -> (keyCode: UInt32, modifiers: UInt32)? {
+        let parts = raw.lowercased().split(separator: "+").map { $0.trimmingCharacters(in: .whitespaces) }
+        guard let keyToken = parts.last, !keyToken.isEmpty else { return nil }
+        var modifiers: UInt32 = 0
+        for token in parts.dropLast() {
+            switch token {
+            case "cmd", "command", "super": modifiers |= UInt32(cmdKey)
+            case "shift": modifiers |= UInt32(shiftKey)
+            case "alt", "option", "opt": modifiers |= UInt32(optionKey)
+            case "ctrl", "control": modifiers |= UInt32(controlKey)
+            default: break
+            }
+        }
+        guard modifiers != 0 else { return nil }
+        let keyCode: UInt32? = switch keyToken {
+        case "`", "grave", "backquote": UInt32(kVK_ANSI_Grave)
+        case "space": UInt32(kVK_Space)
+        case "enter", "return": UInt32(kVK_Return)
+        case "tab": UInt32(kVK_Tab)
+        case "esc", "escape": UInt32(kVK_Escape)
+        case "a": UInt32(kVK_ANSI_A)
+        case "b": UInt32(kVK_ANSI_B)
+        case "c": UInt32(kVK_ANSI_C)
+        case "d": UInt32(kVK_ANSI_D)
+        case "e": UInt32(kVK_ANSI_E)
+        case "f": UInt32(kVK_ANSI_F)
+        case "g": UInt32(kVK_ANSI_G)
+        case "h": UInt32(kVK_ANSI_H)
+        case "i": UInt32(kVK_ANSI_I)
+        case "j": UInt32(kVK_ANSI_J)
+        case "k": UInt32(kVK_ANSI_K)
+        case "l": UInt32(kVK_ANSI_L)
+        case "m": UInt32(kVK_ANSI_M)
+        case "n": UInt32(kVK_ANSI_N)
+        case "o": UInt32(kVK_ANSI_O)
+        case "p": UInt32(kVK_ANSI_P)
+        case "q": UInt32(kVK_ANSI_Q)
+        case "r": UInt32(kVK_ANSI_R)
+        case "s": UInt32(kVK_ANSI_S)
+        case "t": UInt32(kVK_ANSI_T)
+        case "u": UInt32(kVK_ANSI_U)
+        case "v": UInt32(kVK_ANSI_V)
+        case "w": UInt32(kVK_ANSI_W)
+        case "x": UInt32(kVK_ANSI_X)
+        case "y": UInt32(kVK_ANSI_Y)
+        case "z": UInt32(kVK_ANSI_Z)
+        default: nil
+        }
+        guard let keyCode else { return nil }
+        return (keyCode, modifiers)
+    }
 
     public func toggle(visible: Bool, config: QuickTerminalConfig, content: () -> AnyView) {
         if visible {

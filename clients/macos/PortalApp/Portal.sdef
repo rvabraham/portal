@@ -90,7 +90,7 @@
 			</property>
 		</class>
 
-		<class name="action" code="PtAn" description="One of Portal's 238 actions, such as Split Pane Right or Toggle Sidebar.">
+		<class name="action" code="PtAn" description="One of Portal's actions, such as Split Pane Right or Toggle Sidebar.">
 			<cocoa class="PortalScriptAction"/>
 			<property name="id" code="ID  " type="text" access="r" description="The action's dotted ID, such as pane.split.right.">
 				<cocoa key="uniqueID"/>

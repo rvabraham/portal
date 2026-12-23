@@ -798,6 +798,51 @@ public actor PortalClient {
         )
     }
 
+    public struct NewBlockResponse: Codable, Equatable, Sendable {
+        public let block_id: String
+    }
+
+    public func newBlock<Options: Encodable>(
+        sessionID: String,
+        flavor: String,
+        label: String? = nil,
+        options: Options
+    ) async throws -> NewBlockResponse {
+        return try await call(
+            method: "session.new_block",
+            payload: NewBlockRequestPayload(session_id: sessionID, flavor: flavor, label: label, options: options)
+        )
+    }
+
+    public func newBlock(
+        sessionID: String,
+        flavor: String,
+        label: String? = nil
+    ) async throws -> NewBlockResponse {
+        try await newBlock(sessionID: sessionID, flavor: flavor, label: label, options: EmptyObject())
+    }
+
+    public func tunnelInfo(sessionID: String, blockID: String) async throws -> TunnelInfoResponse {
+        try await callBlockMethod(
+            sessionID: sessionID,
+            blockID: blockID,
+            method: "info",
+            args: EmptyObject()
+        )
+    }
+
+    public func invokeBlockMethodVoid(
+        sessionID: String,
+        blockID: String,
+        method: String,
+        args: [String: String] = [:]
+    ) async throws {
+        try await callVoid(
+            method: "block.method",
+            payload: BlockMethodRequest(session_id: sessionID, block_id: blockID, method: method, args: args)
+        )
+    }
+
     public func pluginRestart(name: String) async throws {
         struct Req: Encodable { let name: String }
         try await callVoid(method: "server.plugin_restart", payload: Req(name: name))
@@ -899,6 +944,13 @@ public actor PortalClient {
             args: Args(ref: ref, paths: paths, recursive: recursive)
         )
     }
+}
+
+private struct NewBlockRequestPayload<Options: Encodable>: Encodable {
+    let session_id: String
+    let flavor: String
+    let label: String?
+    let options: Options
 }
 
 private struct BlockMethodRequest<Args: Encodable>: Encodable {

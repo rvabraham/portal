@@ -198,7 +198,7 @@ public struct OpenFoldersInPortalIntent: AppIntent {
 
 public struct RunPortalActionIntent: AppIntent {
     public static let title: LocalizedStringResource = "Run Portal Action"
-    public static let description = IntentDescription("Run any of Portal's 238 actions by ID or title.")
+    public static let description = IntentDescription("Run any of Portal's actions by ID or title.")
     public static let openAppWhenRun = false
 
     @Parameter(title: "Action")

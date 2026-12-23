@@ -209,7 +209,7 @@ jobs:
             test -s "$SNAP_DIR/$f"
           done
 
-          echo "=== Live Portal.app bundled Go server startup smoke test ==="
+          echo "=== Live Portal.app attached to bundled Go server proof (zero fixtures) ==="
           PORTAL_SRV="$APP/Contents/Helpers/Versions/Current/PortalServer.app/Contents/MacOS/portal"
           TMP_RUN="$RUNNER_TEMP/portal-live-smoke"
           mkdir -p "$TMP_RUN"
@@ -227,6 +227,11 @@ jobs:
             exit 1
           fi
           echo "Bundled server started cleanly at $TMP_SOCK (pid=$SRV_PID)"
+          "$APP/Contents/MacOS/Portal" --attach-socket "$TMP_SOCK" --live-smoke-snapshot "$SNAP_DIR"
+          test -s "$SNAP_DIR/m11-live-attached-server.png"
+          test -s "$SNAP_DIR/m11-live-metal-pane.png"
+          test -s "$SNAP_DIR/m11-live-smoke.json"
+          cat "$SNAP_DIR/m11-live-smoke.json"
           kill $SRV_PID 2>/dev/null || true
           wait $SRV_PID 2>/dev/null || true
 

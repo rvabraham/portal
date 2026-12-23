@@ -103,7 +103,7 @@ struct PreferencesView: View {
                         Image(systemName: "magnifyingglass")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        TextField("Search 150 settings…", text: $searchQuery)
+                        TextField("Search \(SettingsCatalog.all.count) settings…", text: $searchQuery)
                             .textFieldStyle(.plain)
                             .font(.system(size: 12))
                             .accessibilityIdentifier("portal.preferences.search")
@@ -186,6 +186,7 @@ struct PreferencesView: View {
             }
         }
         .frame(minWidth: 780, minHeight: 540)
+        .background(SettingsWindowFrameAutosave(name: "PortalSettingsWindow"))
         .accessibilityIdentifier("portal.preferences.root")
         .sheet(isPresented: $showMigrateSheet) {
             VStack(alignment: .leading, spacing: 12) {
@@ -433,6 +434,30 @@ struct PreferencesView: View {
         case "Remote Hosts": return Color(red: 0.08, green: 0.60, blue: 0.85)
         case "Developer": return Color(red: 0.93, green: 0.38, blue: 0.17)
         default: return Color.accentColor
+        }
+    }
+}
+
+private struct SettingsWindowFrameAutosave: NSViewRepresentable {
+    let name: String
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView(frame: .zero)
+        DispatchQueue.main.async {
+            guard let window = view.window else { return }
+            if window.frameAutosaveName != name {
+                window.setFrameUsingName(name)
+                window.setFrameAutosaveName(name)
+            }
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        DispatchQueue.main.async {
+            guard let window = nsView.window, window.frameAutosaveName != name else { return }
+            window.setFrameUsingName(name)
+            window.setFrameAutosaveName(name)
         }
     }
 }
