@@ -716,6 +716,7 @@ public final class PortalActionRouter {
             if args["close"] == "true" {
                 store.findBarOpen = false
                 store.findBar.isOpen = false
+                store.findBar.clear()
                 return .ok("Find bar closed")
             }
             if args["clear"] == "true" {
