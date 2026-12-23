@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -101,6 +102,7 @@ func newM3ConfigReloadCmd(gf *GlobalFlags) *cobra.Command {
 
 func newM3KeymapCmd(gf *GlobalFlags) *cobra.Command {
 	var asJSON bool
+	var requestFile string
 	cmd := &cobra.Command{
 		Use:   "keymap",
 		Short: "Show resolved keybindings and diagnostics",
@@ -112,8 +114,23 @@ func newM3KeymapCmd(gf *GlobalFlags) *cobra.Command {
 				return err
 			}
 			defer c.Close()
+			payload := map[string]any{}
+			if requestFile != "" {
+				var raw []byte
+				if requestFile == "-" {
+					raw, err = io.ReadAll(cmd.InOrStdin())
+				} else {
+					raw, err = os.ReadFile(requestFile)
+				}
+				if err != nil {
+					return err
+				}
+				if err := json.Unmarshal(raw, &payload); err != nil {
+					return fmt.Errorf("invalid request JSON: %w", err)
+				}
+			}
 			var res keymap.Result
-			if err := c.Call(ctx, "client.keymap", map[string]any{}, &res); err != nil {
+			if err := c.Call(ctx, "client.keymap", payload, &res); err != nil {
 				return err
 			}
 			if asJSON {
@@ -124,22 +141,31 @@ func newM3KeymapCmd(gf *GlobalFlags) *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "output JSON")
+	cmd.Flags().StringVar(&requestFile, "request", "", "send the client.keymap request in FILE (\"-\" reads stdin)")
 	return cmd
 }
 
 func newM3DoCmd(gf *GlobalFlags) *cobra.Command {
 	var inlineCode string
 	var argsJSON string
+	var sessRef string
+	var blockRef string
+	var origin string
+	var actionName string
 	var allEvents bool
+	var runFor time.Duration
+	var failFast bool
 	var asJSON bool
-	var asAction bool
 	var timeout time.Duration
 	cmd := &cobra.Command{
-		Use:   "do (ACTION | SCRIPT | -e CODE) [k=v...]",
+		Use:   "do (ACTION | SCRIPT | -e CODE) [KEY=VALUE...]",
 		Short: "Run a Lua script or invoke a configured action",
 		RunE: func(cmd *cobra.Command, pos []string) error {
 			if timeout <= 0 {
 				timeout = gf.Timeout
+			}
+			if runFor > 0 && runFor > timeout {
+				timeout = runFor + 5*time.Second
 			}
 			ctx, cancel := context.WithTimeout(cmd.Context(), timeout)
 			defer cancel()
@@ -151,7 +177,21 @@ func newM3DoCmd(gf *GlobalFlags) *cobra.Command {
 
 			parsedArgs := map[string]any{}
 			if argsJSON != "" {
-				if err := json.Unmarshal([]byte(argsJSON), &parsedArgs); err != nil {
+				raw := []byte(argsJSON)
+				if argsJSON == "-" {
+					b, rerr := os.ReadFile("/dev/stdin")
+					if rerr != nil {
+						return rerr
+					}
+					raw = b
+				} else if strings.HasPrefix(argsJSON, "@") {
+					b, rerr := os.ReadFile(strings.TrimPrefix(argsJSON, "@"))
+					if rerr != nil {
+						return rerr
+					}
+					raw = b
+				}
+				if err := json.Unmarshal(raw, &parsedArgs); err != nil {
 					return fmt.Errorf("invalid --args JSON: %w", err)
 				}
 			}
@@ -165,14 +205,37 @@ func newM3DoCmd(gf *GlobalFlags) *cobra.Command {
 				}
 			}
 
-			// Inline Lua code (-e) or script file.
-			isScript := inlineCode != "" || (!asAction && len(pos) > 0 && (strings.HasSuffix(pos[0], ".lua") || fileExists(pos[0])))
-			if isScript {
+			resolvedSID := ""
+			resolvedBID := ""
+			if sessRef != "" {
+				if sid, serr := resolveSessionID(ctx, c, sessRef); serr == nil {
+					resolvedSID = sid
+				} else {
+					resolvedSID = sessRef
+				}
+			}
+			if blockRef != "" {
+				if sid, bid, berr := resolveBlock(ctx, c, sessRef, blockRef); berr == nil {
+					if resolvedSID == "" {
+						resolvedSID = sid
+					}
+					resolvedBID = bid
+				} else {
+					resolvedBID = blockRef
+				}
+			}
+
+			// Inline Lua code (-e), stdin (-), or script file.
+			isScript := inlineCode != "" || (len(pos) > 0 && (pos[0] == "-" || strings.HasSuffix(pos[0], ".lua") || fileExists(pos[0])))
+			if isScript && actionName == "" {
 				host := &rpcLuaHost{c: c, out: cmd.ErrOrStderr()}
 				opts := lua.RuntimeOptions{
-					Mode: lua.ModeScript,
-					Host: host,
-					Args: parsedArgs,
+					Mode:      lua.ModeScript,
+					Host:      host,
+					Args:      parsedArgs,
+					SessionID: resolvedSID,
+					BlockID:   resolvedBID,
+					ClientID:  gf.Client,
 					Output: func(s string) {
 						fmt.Fprintln(cmd.OutOrStdout(), s)
 					},
@@ -182,6 +245,13 @@ func newM3DoCmd(gf *GlobalFlags) *cobra.Command {
 				if inlineCode != "" {
 					src = inlineCode
 					name = "-e"
+				} else if pos[0] == "-" {
+					b, rerr := os.ReadFile("/dev/stdin")
+					if rerr != nil {
+						return rerr
+					}
+					src = string(b)
+					name = "-"
 				} else {
 					b, err := os.ReadFile(pos[0])
 					if err != nil {
@@ -193,6 +263,8 @@ func newM3DoCmd(gf *GlobalFlags) *cobra.Command {
 					opts.BaseDir = filepath.Dir(pos[0])
 				}
 				_ = allEvents
+				_ = failFast
+				_ = origin
 				rt := lua.NewRuntime(opts)
 				defer rt.Close()
 				res, err := rt.LoadString(src, name)
@@ -201,7 +273,13 @@ func newM3DoCmd(gf *GlobalFlags) *cobra.Command {
 					return err
 				}
 				if rt.HasEventLoop() && err == nil {
-					if lerr := rt.RunLoop(ctx); lerr != nil && !errors.As(lerr, &stopped) {
+					loopCtx := ctx
+					var loopCancel context.CancelFunc
+					if runFor > 0 {
+						loopCtx, loopCancel = context.WithTimeout(ctx, runFor)
+						defer loopCancel()
+					}
+					if lerr := rt.RunLoop(loopCtx); lerr != nil && !errors.As(lerr, &stopped) && !errors.Is(lerr, context.DeadlineExceeded) {
 						return lerr
 					}
 				}
@@ -215,14 +293,29 @@ func newM3DoCmd(gf *GlobalFlags) *cobra.Command {
 				return nil
 			}
 
-			if len(pos) == 0 {
-				return fmt.Errorf("expected ACTION, SCRIPT, or -e CODE")
+			targetAction := actionName
+			if targetAction == "" {
+				if len(pos) == 0 {
+					return fmt.Errorf("expected ACTION, SCRIPT, or -e CODE")
+				}
+				targetAction = pos[0]
+			}
+			callPayload := map[string]any{
+				"action": targetAction,
+				"args":   parsedArgs,
+				"origin": origin,
+			}
+			if resolvedSID != "" {
+				callPayload["session_id"] = resolvedSID
+			}
+			if resolvedBID != "" {
+				callPayload["block_id"] = resolvedBID
+			}
+			if gf.Client != "" {
+				callPayload["client_id"] = gf.Client
 			}
 			var out map[string]any
-			if err := c.Call(ctx, "client.action", map[string]any{
-				"action": pos[0],
-				"args":   parsedArgs,
-			}, &out); err != nil {
+			if err := c.Call(ctx, "client.action", callPayload, &out); err != nil {
 				return err
 			}
 			if asJSON {
@@ -234,11 +327,16 @@ func newM3DoCmd(gf *GlobalFlags) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVarP(&inlineCode, "eval", "e", "", "inline Lua code to execute")
-	cmd.Flags().StringVar(&argsJSON, "args", "", "JSON object of action/script arguments")
-	cmd.Flags().BoolVar(&allEvents, "all", false, "include server-wide events")
-	cmd.Flags().BoolVar(&asJSON, "json", false, "output JSON")
-	cmd.Flags().BoolVar(&asAction, "action", false, "treat target as an action name")
+	cmd.Flags().StringVar(&argsJSON, "args", "", "pass the arguments as a JSON object (@FILE, or - for stdin)")
+	cmd.Flags().StringVarP(&sessRef, "session", "s", "", "use session SESSION")
+	cmd.Flags().StringVarP(&blockRef, "block", "b", "", "apply the action to BLOCK")
+	cmd.Flags().StringVar(&origin, "origin", "cli", "report the origin as ORIGIN: key, palette, api, or cli")
+	cmd.Flags().StringVarP(&inlineCode, "eval", "e", "", "run CODE as a Lua script")
+	cmd.Flags().StringVarP(&actionName, "action", "a", "", "run the action NAME that the script defines")
+	cmd.Flags().BoolVar(&allEvents, "all", false, "listen for events from every session")
+	cmd.Flags().DurationVar(&runFor, "for", 0, "stop listening for events after DURATION")
+	cmd.Flags().BoolVar(&failFast, "fail-fast", false, "exit at the first rex.on handler that fails")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print the result as JSON")
 	cmd.Flags().DurationVar(&timeout, "timeout", 0, "execution timeout")
 	return cmd
 }

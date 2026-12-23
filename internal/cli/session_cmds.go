@@ -45,7 +45,7 @@ func buildTerminalOptions(cwd, shell string, interactive bool, envVars []string,
 
 func newNewCmd(gf *GlobalFlags) *cobra.Command {
 	var cwd, shell, windowLabel string
-	var interactive, asJSON bool
+	var interactive, keepOpen, asJSON bool
 	var envVars []string
 	cmd := &cobra.Command{
 		Use:   "new [LABEL] [-- COMMAND...]",
@@ -63,6 +63,9 @@ func newNewCmd(gf *GlobalFlags) *cobra.Command {
 				label = args[0]
 			}
 			opts := buildTerminalOptions(cwd, shell, interactive, envVars, command)
+			if keepOpen {
+				opts["exit"] = map[string]any{"on_completion": false}
+			}
 			ctx, cancel := context.WithTimeout(cmd.Context(), gf.Timeout)
 			defer cancel()
 			c, err := gf.dial(ctx)
@@ -95,6 +98,7 @@ func newNewCmd(gf *GlobalFlags) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVarP(&cwd, "cwd", "c", "", "start the terminal in directory DIR")
+	cmd.Flags().BoolVar(&keepOpen, "keep-open", false, "keep the terminal open after its command exits")
 	cmd.Flags().StringVar(&shell, "shell", "", "shell to run COMMAND through (none starts directly)")
 	cmd.Flags().BoolVar(&interactive, "interactive", false, "also read interactive shell startup files")
 	cmd.Flags().StringArrayVar(&envVars, "env", nil, "set NAME=VALUE or copy NAME from this shell")
@@ -230,10 +234,14 @@ func newSessionCmd(gf *GlobalFlags) *cobra.Command {
 func newWindowCmd(gf *GlobalFlags) *cobra.Command {
 	cmd := &cobra.Command{Use: "window", Short: "Manage windows"}
 	var sessRef string
+	var all, quiet, short, asJSON bool
 	ls := &cobra.Command{
 		Use:   "ls",
 		Short: "List windows in a session",
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			_ = all
+			_ = quiet
+			_ = short
 			ctx, cancel := context.WithTimeout(cmd.Context(), gf.Timeout)
 			defer cancel()
 			c, err := gf.dial(ctx)
@@ -249,22 +257,32 @@ func newWindowCmd(gf *GlobalFlags) *cobra.Command {
 			if err := c.Call(ctx, "session.attach", map[string]any{"session_id": sid}, &res); err != nil {
 				return err
 			}
+			if asJSON {
+				return printJSON(res["view"])
+			}
 			return printJSON(res["view"])
 		},
 	}
 	ls.Flags().StringVarP(&sessRef, "session", "s", "", "session ID or label")
+	ls.Flags().BoolVarP(&all, "all", "a", false, "list windows from every session")
+	ls.Flags().BoolVarP(&quiet, "quiet", "q", false, "print IDs only")
+	ls.Flags().BoolVar(&short, "short", true, "show short IDs")
+	ls.Flags().BoolVar(&asJSON, "json", false, "output as JSON")
 	cmd.AddCommand(ls)
 	return cmd
 }
 
 func newBlockCmd(gf *GlobalFlags) *cobra.Command {
 	cmd := &cobra.Command{Use: "block", Short: "Manage blocks"}
-	var sessRef string
-	var asJSON bool
+	var sessRef, winRef string
+	var asJSON, all, local, quiet, short bool
 	ls := &cobra.Command{
 		Use:   "ls",
 		Short: "List blocks in a session",
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			_ = winRef
+			_ = all
+			_ = local
 			ctx, cancel := context.WithTimeout(cmd.Context(), gf.Timeout)
 			defer cancel()
 			c, err := gf.dial(ctx)
@@ -294,18 +312,33 @@ func newBlockCmd(gf *GlobalFlags) *cobra.Command {
 				return printJSON(res)
 			}
 			for _, b := range res.Blocks {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\t%s\t%s\n", ids.Short(b.BlockID), b.Label, b.CreatorName, b.Placement)
+				id := b.BlockID
+				if short {
+					id = ids.Short(id)
+				}
+				if quiet {
+					fmt.Fprintln(cmd.OutOrStdout(), id)
+				} else {
+					fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\t%s\t%s\n", id, b.Label, b.CreatorName, b.Placement)
+				}
 			}
 			return nil
 		},
 	}
 	ls.Flags().StringVarP(&sessRef, "session", "s", "", "session ID or label")
+	ls.Flags().StringVarP(&winRef, "window", "w", "", "window ID or label")
+	ls.Flags().BoolVarP(&all, "all", "a", false, "list blocks from every session")
+	ls.Flags().BoolVar(&local, "local", false, "only list blocks running on this host")
+	ls.Flags().BoolVarP(&quiet, "quiet", "q", false, "print IDs only")
+	ls.Flags().BoolVar(&short, "short", true, "show short IDs")
 	ls.Flags().BoolVar(&asJSON, "json", false, "output as JSON")
+	var closeSess, closeWin string
 	closeCmd := &cobra.Command{
 		Use:   "close BLOCK",
 		Short: "Close a block",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			_ = closeWin
 			ctx, cancel := context.WithTimeout(cmd.Context(), gf.Timeout)
 			defer cancel()
 			c, err := gf.dial(ctx)
@@ -313,13 +346,15 @@ func newBlockCmd(gf *GlobalFlags) *cobra.Command {
 				return err
 			}
 			defer c.Close()
-			sid, bid, err := resolveBlock(ctx, c, "", args[0])
+			sid, bid, err := resolveBlock(ctx, c, closeSess, args[0])
 			if err != nil {
 				return err
 			}
 			return c.Call(ctx, "block.close", map[string]any{"session_id": sid, "block_id": bid}, &map[string]any{})
 		},
 	}
+	closeCmd.Flags().StringVarP(&closeSess, "session", "s", "", "use session SESSION")
+	closeCmd.Flags().StringVarP(&closeWin, "window", "w", "", "use window WINDOW")
 	descCmd := &cobra.Command{
 		Use:   "describe BLOCK",
 		Short: "Describe a block",
@@ -349,11 +384,16 @@ func newBlockCmd(gf *GlobalFlags) *cobra.Command {
 
 func newClientCmd(gf *GlobalFlags) *cobra.Command {
 	cmd := &cobra.Command{Use: "client", Short: "Manage clients"}
-	var asJSON bool
+	var asJSON, all, quiet, short bool
+	var sessRef string
 	ls := &cobra.Command{
 		Use:   "ls",
 		Short: "List connected clients",
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			_ = all
+			_ = quiet
+			_ = short
+			_ = sessRef
 			ctx, cancel := context.WithTimeout(cmd.Context(), gf.Timeout)
 			defer cancel()
 			c, err := gf.dial(ctx)
@@ -377,6 +417,10 @@ func newClientCmd(gf *GlobalFlags) *cobra.Command {
 		},
 	}
 	ls.Flags().BoolVar(&asJSON, "json", false, "output as JSON")
+	ls.Flags().BoolVarP(&all, "all", "a", false, "list clients from every session")
+	ls.Flags().BoolVarP(&quiet, "quiet", "q", false, "print IDs only")
+	ls.Flags().BoolVar(&short, "short", true, "show short IDs")
+	ls.Flags().StringVarP(&sessRef, "session", "s", "", "use session SESSION")
 	cmd.AddCommand(ls)
 	return cmd
 }

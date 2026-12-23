@@ -1,0 +1,19 @@
+{
+  "name": "cancel_read",
+  "description": "Stop loading a folder, and stay in the folder on the screen. The call fails with the error code conflict if no folder is loading. It works only on blocks of the browser flavor. Other blocks answer not_supported.",
+  "invoke": {
+    "method": "com.superlogical.fs.cancel_read"
+  },
+  "args_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "validation_notes": [
+    "Call it as `com.superlogical.fs.cancel_read` with `session_id`, `block_id`, and this method's own arguments under `args`."
+  ],
+  "creator": "com.superlogical.fs"
+}

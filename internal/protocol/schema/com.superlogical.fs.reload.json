@@ -1,0 +1,19 @@
+{
+  "name": "reload",
+  "description": "Read the folder on the screen again. The call returns before the browser has read the folder. It works only on blocks of the browser flavor. Other blocks answer not_supported.",
+  "invoke": {
+    "method": "com.superlogical.fs.reload"
+  },
+  "args_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "validation_notes": [
+    "Call it as `com.superlogical.fs.reload` with `session_id`, `block_id`, and this method's own arguments under `args`."
+  ],
+  "creator": "com.superlogical.fs"
+}

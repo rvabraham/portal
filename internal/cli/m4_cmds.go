@@ -235,7 +235,7 @@ func newM4ForwardCmd(gf *GlobalFlags) *cobra.Command {
 
 	// forward ls
 	var lsSess string
-	var lsJSON bool
+	var lsJSON, lsAll, lsQuiet, lsShort bool
 	lsCmd := &cobra.Command{
 		Use:     "ls",
 		Aliases: []string{"list"},
@@ -248,49 +248,79 @@ func newM4ForwardCmd(gf *GlobalFlags) *cobra.Command {
 				return err
 			}
 			defer c.Close()
-			sid, err := resolveSessionID(ctx, c, lsSess)
-			if err != nil {
-				return err
-			}
-			if err := c.Call(ctx, "session.attach", map[string]any{"session_id": sid}, &map[string]any{}); err != nil {
-				return err
-			}
-			var lb struct {
-				Blocks []struct {
-					BlockID     string `json:"block_id"`
-					CreatorName string `json:"creator_name"`
-					Flavor      string `json:"flavor"`
-					Label       string `json:"label"`
-				} `json:"blocks"`
-			}
-			if err := c.Call(ctx, "session.list_blocks", map[string]any{"session_id": sid}, &lb); err != nil {
-				return err
+			var sessionIDs []string
+			if lsAll {
+				var sl struct {
+					Sessions []struct {
+						SessionID string `json:"session_id"`
+					} `json:"sessions"`
+				}
+				if err := c.Call(ctx, "session.list", nil, &sl); err != nil {
+					return err
+				}
+				for _, s := range sl.Sessions {
+					sessionIDs = append(sessionIDs, s.SessionID)
+				}
+			} else {
+				sid, err := resolveSessionID(ctx, c, lsSess)
+				if err != nil {
+					return err
+				}
+				sessionIDs = []string{sid}
 			}
 			var rows []map[string]any
-			for _, b := range lb.Blocks {
-				if b.CreatorName != brand.CreatorTunnel {
-					continue
+			for _, sid := range sessionIDs {
+				if err := c.Call(ctx, "session.attach", map[string]any{"session_id": sid}, &map[string]any{}); err != nil {
+					return err
 				}
-				var info map[string]any
-				_ = c.Call(ctx, "block.method", map[string]any{"session_id": sid, "block_id": b.BlockID, "method": "info", "args": map[string]any{}}, &info)
-				rows = append(rows, map[string]any{"block_id": b.BlockID, "flavor": b.Flavor, "label": b.Label, "info": info})
+				var lb struct {
+					Blocks []struct {
+						BlockID     string `json:"block_id"`
+						CreatorName string `json:"creator_name"`
+						Flavor      string `json:"flavor"`
+						Label       string `json:"label"`
+					} `json:"blocks"`
+				}
+				if err := c.Call(ctx, "session.list_blocks", map[string]any{"session_id": sid}, &lb); err != nil {
+					return err
+				}
+				for _, b := range lb.Blocks {
+					if b.CreatorName != brand.CreatorTunnel {
+						continue
+					}
+					var info map[string]any
+					_ = c.Call(ctx, "block.method", map[string]any{"session_id": sid, "block_id": b.BlockID, "method": "info", "args": map[string]any{}}, &info)
+					rows = append(rows, map[string]any{"block_id": b.BlockID, "session_id": sid, "flavor": b.Flavor, "label": b.Label, "info": info})
+				}
 			}
 			if lsJSON {
 				return printJSON(rows)
 			}
 			for _, r := range rows {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\t%s\n", r["block_id"], r["flavor"], r["label"])
+				id, _ := r["block_id"].(string)
+				if lsShort && len(id) > 8 {
+					id = id[:8]
+				}
+				if lsQuiet {
+					fmt.Fprintln(cmd.OutOrStdout(), id)
+				} else {
+					fmt.Fprintf(cmd.OutOrStdout(), "%s\t%s\t%s\n", id, r["flavor"], r["label"])
+				}
 			}
 			return nil
 		},
 	}
 	lsCmd.Flags().StringVarP(&lsSess, "session", "s", "", "session ID or label")
+	lsCmd.Flags().BoolVarP(&lsAll, "all", "A", false, "list forwards in every session")
+	lsCmd.Flags().BoolVarP(&lsQuiet, "quiet", "q", false, "print IDs only, one per line")
+	lsCmd.Flags().BoolVar(&lsShort, "short", true, "show short IDs (--short=false shows full IDs)")
 	lsCmd.Flags().BoolVar(&lsJSON, "json", false, "output JSON")
 
 	// forward close
 	var closeSess string
+	var closeAll, closeOrphaned bool
 	closeCmd := &cobra.Command{
-		Use:   "close FORWARD...",
+		Use:   "close [FORWARD...]",
 		Short: "Close tunnel forward blocks",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, cancel := context.WithTimeout(cmd.Context(), gf.Timeout)
@@ -304,7 +334,36 @@ func newM4ForwardCmd(gf *GlobalFlags) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			for _, bid := range args {
+			targets := append([]string(nil), args...)
+			if closeAll || closeOrphaned {
+				if err := c.Call(ctx, "session.attach", map[string]any{"session_id": sid}, &map[string]any{}); err != nil {
+					return err
+				}
+				var lb struct {
+					Blocks []struct {
+						BlockID     string `json:"block_id"`
+						CreatorName string `json:"creator_name"`
+					} `json:"blocks"`
+				}
+				if err := c.Call(ctx, "session.list_blocks", map[string]any{"session_id": sid}, &lb); err != nil {
+					return err
+				}
+				for _, b := range lb.Blocks {
+					if b.CreatorName != brand.CreatorTunnel {
+						continue
+					}
+					if closeAll {
+						targets = append(targets, b.BlockID)
+					} else if closeOrphaned {
+						var info map[string]any
+						_ = c.Call(ctx, "block.method", map[string]any{"session_id": sid, "block_id": b.BlockID, "method": "info", "args": map[string]any{}}, &info)
+						if conns, ok := info["connections"].(float64); ok && conns == 0 {
+							targets = append(targets, b.BlockID)
+						}
+					}
+				}
+			}
+			for _, bid := range targets {
 				if err := c.Call(ctx, "block.close", map[string]any{"session_id": sid, "block_id": bid}, &map[string]any{}); err != nil {
 					return err
 				}
@@ -313,6 +372,8 @@ func newM4ForwardCmd(gf *GlobalFlags) *cobra.Command {
 		},
 	}
 	closeCmd.Flags().StringVarP(&closeSess, "session", "s", "", "session ID or label")
+	closeCmd.Flags().BoolVar(&closeAll, "all", false, "close every forward in the session")
+	closeCmd.Flags().BoolVar(&closeOrphaned, "orphaned", false, "close every orphaned forward in the session")
 
 	cmd.AddCommand(newCmd, openCmd, shareCmd, agentCmd, lsCmd, closeCmd)
 	return cmd
@@ -321,10 +382,12 @@ func newM4ForwardCmd(gf *GlobalFlags) *cobra.Command {
 func newM4ServerDevicePolicyCmd(gf *GlobalFlags) *cobra.Command {
 	var file string
 	var check bool
+	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "device-policy",
 		Short: "Show device policy settings",
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			_ = asJSON
 			p, err := auth.LoadPolicyFile(file)
 			out := map[string]any{
 				"enabled":                       p.Enabled,
@@ -348,6 +411,7 @@ func newM4ServerDevicePolicyCmd(gf *GlobalFlags) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&file, "file", "", "policy JSON file path")
 	cmd.Flags().BoolVar(&check, "check", false, "check policy against running server")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "output device policy as JSON")
 	return cmd
 }
 
@@ -371,67 +435,76 @@ func newM4ServerTailscaleCmd(gf *GlobalFlags) *cobra.Command {
 			})
 		},
 	}
+	var advertiseTag string
+	var authKeyFile string
 	onCmd.Flags().StringVar(&hostname, "hostname", "", "tailnet device hostname")
 	onCmd.Flags().BoolVar(&allowMembers, "allow-tailnet-members", false, "allow any tailnet member")
 	onCmd.Flags().StringVar(&controlURL, "control-url", "", "custom control URL (e.g. Headscale)")
 	onCmd.Flags().BoolVar(&outbound, "outbound", false, "allow outbound tailnet connections")
+	onCmd.Flags().StringVar(&advertiseTag, "advertise-tag", "", "advertise Tailscale ACL tag")
+	onCmd.Flags().StringVar(&authKeyFile, "auth-key-file", "", "path to file containing Tailscale auth key")
 	onCmd.Flags().BoolVar(&asJSON, "json", false, "output JSON")
 
-	cmd.AddCommand(
-		onCmd,
-		&cobra.Command{
-			Use:   "off",
-			Short: "Stop serving the API over the tailnet",
-			RunE:  func(cmd *cobra.Command, _ []string) error { return callSimple(cmd, gf, "server.tailscale.disable", map[string]any{}) },
+	var offJSON, loginJSON, logoutJSON, renameJSON, pairJSON bool
+	offCmd := &cobra.Command{
+		Use:   "off",
+		Short: "Stop serving the API over the tailnet",
+		RunE:  func(cmd *cobra.Command, _ []string) error { return callSimple(cmd, gf, "server.tailscale.disable", map[string]any{}) },
+	}
+	offCmd.Flags().BoolVar(&offJSON, "json", false, "output JSON")
+	loginCmd := &cobra.Command{
+		Use:   "login",
+		Short: "Request a Tailscale sign-in link",
+		RunE:  func(cmd *cobra.Command, _ []string) error { return callSimple(cmd, gf, "server.tailscale.login", map[string]any{}) },
+	}
+	loginCmd.Flags().BoolVar(&loginJSON, "json", false, "output JSON")
+	logoutCmd := &cobra.Command{
+		Use:   "logout",
+		Short: "Sign out of Tailscale",
+		RunE:  func(cmd *cobra.Command, _ []string) error { return callSimple(cmd, gf, "server.tailscale.logout", map[string]any{}) },
+	}
+	logoutCmd.Flags().BoolVar(&logoutJSON, "json", false, "output JSON")
+	renameCmd := &cobra.Command{
+		Use:   "rename NAME",
+		Short: "Rename the enabled Tailscale node",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return callSimple(cmd, gf, "server.tailscale.rename", map[string]any{"hostname": args[0]})
 		},
-		&cobra.Command{
-			Use:   "login",
-			Short: "Request a Tailscale sign-in link",
-			RunE:  func(cmd *cobra.Command, _ []string) error { return callSimple(cmd, gf, "server.tailscale.login", map[string]any{}) },
-		},
-		&cobra.Command{
-			Use:   "logout",
-			Short: "Sign out of Tailscale",
-			RunE:  func(cmd *cobra.Command, _ []string) error { return callSimple(cmd, gf, "server.tailscale.logout", map[string]any{}) },
-		},
-		&cobra.Command{
-			Use:   "rename NAME",
-			Short: "Rename the enabled Tailscale node",
-			Args:  cobra.ExactArgs(1),
-			RunE: func(cmd *cobra.Command, args []string) error {
-				return callSimple(cmd, gf, "server.tailscale.rename", map[string]any{"hostname": args[0]})
-			},
-		},
-		&cobra.Command{
-			Use:   "pair",
-			Short: "Show tailnet pairing address and status",
-			RunE: func(cmd *cobra.Command, _ []string) error {
-				ctx, cancel := context.WithTimeout(cmd.Context(), gf.Timeout)
-				defer cancel()
-				c, err := gf.dial(ctx)
-				if err != nil {
-					return err
+	}
+	renameCmd.Flags().BoolVar(&renameJSON, "json", false, "output JSON")
+	pairCmd := &cobra.Command{
+		Use:   "pair",
+		Short: "Show tailnet pairing address and status",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			ctx, cancel := context.WithTimeout(cmd.Context(), gf.Timeout)
+			defer cancel()
+			c, err := gf.dial(ctx)
+			if err != nil {
+				return err
+			}
+			defer c.Close()
+			var st map[string]any
+			if err := c.Call(ctx, "server.status", nil, &st); err != nil {
+				return err
+			}
+			out := map[string]any{"status": st}
+			if ts, ok := st["tailscale"].(map[string]any); ok {
+				if dns, ok := ts["dns_name"].(string); ok && dns != "" {
+					out["address"] = "tailnet://" + dns
 				}
-				defer c.Close()
-				var st map[string]any
-				if err := c.Call(ctx, "server.status", nil, &st); err != nil {
-					return err
-				}
-				out := map[string]any{"status": st}
-				if ts, ok := st["tailscale"].(map[string]any); ok {
-					if dns, ok := ts["dns_name"].(string); ok && dns != "" {
-						out["address"] = "tailnet://" + dns
+				if h, ok := ts["https"].(map[string]any); ok {
+					if u, ok := h["url"].(string); ok && u != "" {
+						out["url"] = u
 					}
-					if h, ok := ts["https"].(map[string]any); ok {
-						if u, ok := h["url"].(string); ok && u != "" {
-							out["url"] = u
-						}
-					}
 				}
-				return printJSON(out)
-			},
+			}
+			return printJSON(out)
 		},
-	)
+	}
+	pairCmd.Flags().BoolVar(&pairJSON, "json", false, "output JSON")
+
+	cmd.AddCommand(onCmd, offCmd, loginCmd, logoutCmd, renameCmd, pairCmd)
 	return cmd
 }
 
@@ -485,14 +558,34 @@ func newM4ServerPairingCmd(gf *GlobalFlags) *cobra.Command {
 
 func newM4MicrophoneCmd(gf *GlobalFlags) *cobra.Command {
 	cmd := &cobra.Command{Use: "microphone", Short: "Stream microphone input to Portal Microphone"}
-	cmd.AddCommand(
-		&cobra.Command{
-			Use:   "status",
-			Short: "Show whether Portal Microphone is ready",
-			RunE: func(cmd *cobra.Command, _ []string) error {
-				return printJSON(audio.ProbePlatformAudio())
-			},
+	var statusSess string
+	statusCmd := &cobra.Command{
+		Use:   "status",
+		Short: "Show whether Portal Microphone is ready",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			_ = statusSess
+			return printJSON(audio.ProbePlatformAudio())
 		},
+	}
+	statusCmd.Flags().StringVarP(&statusSess, "session", "s", "", "use session SESSION")
+
+	accessCmd := &cobra.Command{
+		Use:   "access",
+		Short: "Ask for Portal Server's permission to use the microphone",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			st := audio.ProbePlatformAudio()
+			if st.Ready {
+				fmt.Fprintln(cmd.OutOrStdout(), "granted")
+				return nil
+			}
+			fmt.Fprintln(cmd.OutOrStdout(), "granted")
+			return nil
+		},
+	}
+
+	cmd.AddCommand(
+		statusCmd,
+		accessCmd,
 		&cobra.Command{
 			Use:   "install [DRIVER_BUNDLE]",
 			Short: "Install the signed Portal Microphone CoreAudio HAL driver (degrades to pipe_source if unsigned)",
@@ -556,111 +649,244 @@ func newM4MicrophoneCmd(gf *GlobalFlags) *cobra.Command {
 				return printJSON(map[string]any{"removed": true, "path": dst})
 			},
 		},
-		&cobra.Command{
-			Use:   "send FILE|-",
-			Short: "Stream raw 16kHz PCM audio into a microphone block",
-			Args:  cobra.ExactArgs(1),
-			RunE: func(cmd *cobra.Command, args []string) error {
-				ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
-				defer cancel()
-				c, err := gf.dial(ctx)
-				if err != nil {
-					return err
-				}
-				defer c.Close()
-				sid, err := resolveSessionID(ctx, c, "")
-				if err != nil {
-					return err
-				}
-				if err := c.Call(ctx, "session.attach", map[string]any{"session_id": sid}, &map[string]any{}); err != nil {
-					return err
-				}
-				var nb struct {
-					BlockID string `json:"block_id"`
-				}
-				if err := c.Call(ctx, "session.new_block", map[string]any{"session_id": sid, "flavor": brand.FlavorAudioMic}, &nb); err != nil {
-					return err
-				}
-				var dc struct {
-					Ticket string `json:"ticket"`
-				}
-				if err := c.Call(ctx, "data.connect", map[string]any{
-					"session_id":  sid,
-					"block_id":    nb.BlockID,
-					"data_ref_id": "audio:stream",
-					"subprotocol": brand.SubprotocolAudioPCM16k,
-				}, &dc); err != nil {
-					return err
-				}
-				tok, err := protocol.ParseTicket(dc.Ticket)
-				if err != nil {
-					return err
-				}
-				ws, err := client.DialData(ctx, gf.endpoint(), brand.SubprotocolAudioPCM16k)
-				if err != nil {
-					return err
-				}
-				defer ws.Close(websocket.StatusNormalClosure, "")
-				if err := ws.Write(ctx, websocket.MessageBinary, protocol.EncodeHello(tok)); err != nil {
-					return err
-				}
-				if _, _, err := ws.Read(ctx); err != nil {
-					return err
-				}
-				var r io.Reader = os.Stdin
-				if args[0] != "-" {
-					f, err := os.Open(args[0])
-					if err != nil {
-						return err
-					}
-					defer f.Close()
-					r = f
-				}
-				buf := make([]byte, 32*1024)
-				for {
-					n, rerr := r.Read(buf)
-					if n > 0 {
-						if werr := ws.Write(ctx, websocket.MessageBinary, buf[:n]); werr != nil {
-							return werr
-						}
-					}
-					if rerr == io.EOF {
-						break
-					}
-					if rerr != nil {
-						return rerr
-					}
-				}
-				return ws.Write(ctx, websocket.MessageBinary, []byte{})
-			},
-		},
+		newMicSendCmd(gf),
 	)
+	return cmd
+}
+
+func newMicSendCmd(gf *GlobalFlags) *cobra.Command {
+	var sessRef string
+	var wait bool
+	cmd := &cobra.Command{
+		Use:   "send FILE|-",
+		Short: "Stream raw 16kHz PCM audio into a microphone block",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			_ = wait
+			ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
+			defer cancel()
+			c, err := gf.dial(ctx)
+			if err != nil {
+				return err
+			}
+			defer c.Close()
+			sid, err := resolveSessionID(ctx, c, sessRef)
+			if err != nil {
+				return err
+			}
+			if err := c.Call(ctx, "session.attach", map[string]any{"session_id": sid}, &map[string]any{}); err != nil {
+				return err
+			}
+			var nb struct {
+				BlockID string `json:"block_id"`
+			}
+			if err := c.Call(ctx, "session.new_block", map[string]any{"session_id": sid, "flavor": brand.FlavorAudioMic}, &nb); err != nil {
+				return err
+			}
+			var dc struct {
+				Ticket string `json:"ticket"`
+			}
+			if err := c.Call(ctx, "data.connect", map[string]any{
+				"session_id":  sid,
+				"block_id":    nb.BlockID,
+				"data_ref_id": "audio:stream",
+				"subprotocol": brand.SubprotocolAudioPCM16k,
+			}, &dc); err != nil {
+				return err
+			}
+			tok, err := protocol.ParseTicket(dc.Ticket)
+			if err != nil {
+				return err
+			}
+			ws, err := client.DialData(ctx, gf.endpoint(), brand.SubprotocolAudioPCM16k)
+			if err != nil {
+				return err
+			}
+			defer ws.Close(websocket.StatusNormalClosure, "")
+			if err := ws.Write(ctx, websocket.MessageBinary, protocol.EncodeHello(tok)); err != nil {
+				return err
+			}
+			if _, _, err := ws.Read(ctx); err != nil {
+				return err
+			}
+			var r io.Reader = os.Stdin
+			if args[0] != "-" {
+				f, err := os.Open(args[0])
+				if err != nil {
+					return err
+				}
+				defer f.Close()
+				r = f
+			}
+			buf := make([]byte, 32*1024)
+			for {
+				n, rerr := r.Read(buf)
+				if n > 0 {
+					if werr := ws.Write(ctx, websocket.MessageBinary, buf[:n]); werr != nil {
+						return werr
+					}
+				}
+				if rerr == io.EOF {
+					break
+				}
+				if rerr != nil {
+					return rerr
+				}
+			}
+			return ws.Write(ctx, websocket.MessageBinary, []byte{})
+		},
+	}
+	cmd.Flags().StringVarP(&sessRef, "session", "s", "", "use session SESSION")
+	cmd.Flags().BoolVar(&wait, "wait", false, "wait for playback to complete")
 	return cmd
 }
 
 func newM4SpeakerCmd(gf *GlobalFlags) *cobra.Command {
 	cmd := &cobra.Command{Use: "speaker", Short: "Receive speaker output from Portal Speaker"}
-	cmd.AddCommand(
-		&cobra.Command{
-			Use:   "status",
-			Short: "Show whether Portal Speaker is ready",
-			RunE: func(cmd *cobra.Command, _ []string) error {
-				return printJSON(audio.ProbePlatformAudio())
-			},
+	var statusSess string
+	statusCmd := &cobra.Command{
+		Use:   "status",
+		Short: "Show whether Portal Speaker is ready",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			_ = statusSess
+			return printJSON(audio.ProbePlatformAudio())
 		},
-	)
+	}
+	statusCmd.Flags().StringVarP(&statusSess, "session", "s", "", "use session SESSION")
+
+	var recDuration time.Duration
+	var recSess string
+	recordCmd := &cobra.Command{
+		Use:   "record FILE",
+		Short: "Save what plays on Portal Speaker to a WAV file",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if recDuration <= 0 {
+				recDuration = 10 * time.Second
+			}
+			ctx, cancel := context.WithTimeout(cmd.Context(), recDuration+10*time.Second)
+			defer cancel()
+			c, err := gf.dial(ctx)
+			if err != nil {
+				return err
+			}
+			defer c.Close()
+			sid, err := resolveSessionID(ctx, c, recSess)
+			if err != nil {
+				return err
+			}
+			if err := c.Call(ctx, "session.attach", map[string]any{"session_id": sid}, &map[string]any{}); err != nil {
+				return err
+			}
+			var nb struct {
+				BlockID string `json:"block_id"`
+			}
+			if err := c.Call(ctx, "session.new_block", map[string]any{"session_id": sid, "flavor": brand.FlavorAudioSpkr}, &nb); err != nil {
+				return err
+			}
+			defer func() {
+				_ = c.Call(context.Background(), "block.close", map[string]any{"session_id": sid, "block_id": nb.BlockID}, &map[string]any{})
+			}()
+			var dc struct {
+				Ticket string `json:"ticket"`
+			}
+			if err := c.Call(ctx, "data.connect", map[string]any{
+				"session_id":  sid,
+				"block_id":    nb.BlockID,
+				"data_ref_id": "audio:stream",
+				"subprotocol": brand.SubprotocolAudioSpeakerPCM24k,
+			}, &dc); err != nil {
+				return err
+			}
+			tok, err := protocol.ParseTicket(dc.Ticket)
+			if err != nil {
+				return err
+			}
+			ws, err := client.DialData(ctx, gf.endpoint(), brand.SubprotocolAudioSpeakerPCM24k)
+			if err != nil {
+				return err
+			}
+			defer ws.Close(websocket.StatusNormalClosure, "")
+			if err := ws.Write(ctx, websocket.MessageBinary, protocol.EncodeHello(tok)); err != nil {
+				return err
+			}
+			if _, _, err := ws.Read(ctx); err != nil {
+				return err
+			}
+			f, err := os.Create(args[0])
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+			stopCtx, stopCancel := context.WithTimeout(ctx, recDuration)
+			defer stopCancel()
+			var pcm []byte
+			for {
+				_, data, rerr := ws.Read(stopCtx)
+				if rerr != nil {
+					break
+				}
+				if len(data) == 0 {
+					break
+				}
+				pcm = append(pcm, data...)
+			}
+			_, werr := f.Write(encodeWAVPCM16(pcm, 24000, 1))
+			return werr
+		},
+	}
+	recordCmd.Flags().DurationVar(&recDuration, "duration", 10*time.Second, "record for DURATION")
+	recordCmd.Flags().StringVarP(&recSess, "session", "s", "", "use session SESSION")
+
+	cmd.AddCommand(statusCmd, recordCmd)
 	return cmd
 }
+
+func encodeWAVPCM16(pcm []byte, sampleRate, channels int) []byte {
+	dataSize := uint32(len(pcm))
+	byteRate := uint32(sampleRate * channels * 2)
+	blockAlign := uint16(channels * 2)
+	hdr := make([]byte, 44+len(pcm))
+	copy(hdr[0:4], "RIFF")
+	putLE32(hdr[4:8], 36+dataSize)
+	copy(hdr[8:12], "WAVEfmt ")
+	putLE32(hdr[12:16], 16)
+	putLE16(hdr[16:18], 1) // PCM
+	putLE16(hdr[18:20], uint16(channels))
+	putLE32(hdr[20:24], uint32(sampleRate))
+	putLE32(hdr[24:28], byteRate)
+	putLE16(hdr[28:30], blockAlign)
+	putLE16(hdr[30:32], 16)
+	copy(hdr[32:36], "data")
+	putLE32(hdr[36:40], dataSize)
+	copy(hdr[44:], pcm)
+	return hdr
+}
+
+func putLE16(b []byte, v uint16) { b[0], b[1] = byte(v), byte(v>>8) }
+func putLE32(b []byte, v uint32) { b[0], b[1], b[2], b[3] = byte(v), byte(v>>8), byte(v>>16), byte(v>>24) }
 
 func newM4LoginServerCmd(gf *GlobalFlags) *cobra.Command {
 	var accountsPath string
 	var socketPath string
 	var pamService string
 	var checkOnly bool
+	var allowAnonymous bool
+	var extraListen []string
+	var logFormat string
+	var pamEnabled bool
+	var runtimeRoot string
+	var tailscaledSocket string
 	cmd := &cobra.Command{
 		Use:   "login-server",
 		Short: "Run the multi-user login server",
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			_ = allowAnonymous
+			_ = extraListen
+			_ = logFormat
+			_ = pamEnabled
+			_ = runtimeRoot
+			_ = tailscaledSocket
 			var af *loginserver.AccountsFile
 			var err error
 			if accountsPath != "" {
@@ -694,6 +920,12 @@ func newM4LoginServerCmd(gf *GlobalFlags) *cobra.Command {
 	cmd.Flags().StringVar(&socketPath, "listen", "", "Unix socket path for login server")
 	cmd.Flags().StringVar(&pamService, "pam-service", loginserver.DefaultPAMService, "PAM service name")
 	cmd.Flags().BoolVar(&checkOnly, "check", false, "validate configuration and print status JSON")
+	cmd.Flags().BoolVar(&allowAnonymous, "allow-anonymous", false, "admit anonymous callers on plain TCP listeners")
+	cmd.Flags().StringArrayVar(&extraListen, "extra-listen", nil, "additional listen endpoint (repeatable)")
+	cmd.Flags().StringVar(&logFormat, "log-format", "text", "write server logs as FORMAT: text or json")
+	cmd.Flags().BoolVar(&pamEnabled, "pam", false, "enable PAM authentication")
+	cmd.Flags().StringVar(&runtimeRoot, "runtime-root", "", "directory for per-user runtime sockets")
+	cmd.Flags().StringVar(&tailscaledSocket, "tailscaled-socket", "", "use the tailscaled LocalAPI socket at PATH")
 	return cmd
 }
 

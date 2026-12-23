@@ -89,12 +89,12 @@ func dialControl(t *testing.T, sock string) *client.Client {
 	return c
 }
 
-func TestM2API117MethodsAndC17C18Live(t *testing.T) {
+func TestM2API138MethodsAndC17C18Live(t *testing.T) {
 	sock, _, _ := startM2Server(t)
 	c := dialControl(t, sock)
 	ctx := context.Background()
 
-	// help.all returns 84 core + 6 block_types (33 block methods) = 117.
+	// help.all returns 84 core + 6 block_types (54 block methods) = 138.
 	var ha struct {
 		Methods    []json.RawMessage `json:"methods"`
 		BlockTypes []struct {
@@ -109,8 +109,8 @@ func TestM2API117MethodsAndC17C18Live(t *testing.T) {
 	for _, bt := range ha.BlockTypes {
 		blockCount += len(bt.Methods)
 	}
-	if len(ha.Methods) != 84 || blockCount != 33 {
-		t.Fatalf("expected 84 core + 33 block methods, got %d + %d", len(ha.Methods), blockCount)
+	if len(ha.Methods) != 84 || blockCount != 54 {
+		t.Fatalf("expected 84 core + 54 block methods, got %d + %d", len(ha.Methods), blockCount)
 	}
 
 	// block_creator.list returns 6 creators.

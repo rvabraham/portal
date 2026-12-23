@@ -12,6 +12,44 @@ import (
 	glua "github.com/yuin/gopher-lua"
 )
 
+// jsonNullMarker is the backing value for rex.json.null userdata.
+type jsonNullMarker struct{}
+
+// jsonArrayWrapper marks a Lua table to always encode as a JSON array.
+type jsonArrayWrapper struct {
+	tbl *glua.LTable
+}
+
+var jsonNullSentinel = &jsonNullMarker{}
+
+const jsonNullMTName = "rex.json.null"
+
+// NewJSONNull returns the shared userdata sentinel representing JSON null.
+func NewJSONNull(L *glua.LState) *glua.LUserData {
+	if ud, ok := L.GetField(L.Get(glua.RegistryIndex), jsonNullMTName+".val").(*glua.LUserData); ok {
+		return ud
+	}
+	ud := L.NewUserData()
+	ud.Value = jsonNullSentinel
+	mt := L.NewTable()
+	mt.RawSetString("__tostring", L.NewFunction(func(L *glua.LState) int {
+		L.Push(glua.LString("null"))
+		return 1
+	}))
+	L.SetMetatable(ud, mt)
+	L.SetField(L.Get(glua.RegistryIndex), jsonNullMTName+".val", ud)
+	return ud
+}
+
+// IsJSONNull reports whether lv is the rex.json.null sentinel.
+func IsJSONNull(lv glua.LValue) bool {
+	if ud, ok := lv.(*glua.LUserData); ok {
+		_, isNull := ud.Value.(*jsonNullMarker)
+		return isNull
+	}
+	return false
+}
+
 // ToJSONValue converts a Lua value to a Go value suitable for JSON encoding.
 // Tables with consecutive integer keys 1..n become slices; any other table
 // (including empty tables) becomes a map[string]any.
@@ -34,6 +72,26 @@ func toJSONValueSeen(lv glua.LValue, seen map[*glua.LTable]bool) (any, error) {
 	case glua.LString:
 		return string(v), nil
 	case *glua.LUserData:
+		if _, ok := v.Value.(*jsonNullMarker); ok {
+			return nil, nil
+		}
+		if aw, ok := v.Value.(*jsonArrayWrapper); ok {
+			if seen[aw.tbl] {
+				return nil, fmt.Errorf("cannot encode circular table")
+			}
+			seen[aw.tbl] = true
+			defer delete(seen, aw.tbl)
+			n := aw.tbl.Len()
+			arr := make([]any, n)
+			for i := 1; i <= n; i++ {
+				ev, err := toJSONValueSeen(aw.tbl.RawGetInt(i), seen)
+				if err != nil {
+					return nil, err
+				}
+				arr[i-1] = ev
+			}
+			return arr, nil
+		}
 		if bh, ok := v.Value.(*blockHandleData); ok {
 			return bh.id, nil
 		}
@@ -134,8 +192,17 @@ func EncodeJSON(lv glua.LValue, indent bool) ([]byte, error) {
 // FromJSONValue converts a decoded JSON Go value into a Lua value.
 // JSON null becomes nil; null inside arrays is dropped per Appendix C §2.
 func FromJSONValue(L *glua.LState, v any) glua.LValue {
+	return FromJSONValueOpts(L, v, false)
+}
+
+// FromJSONValueOpts converts a decoded JSON Go value into a Lua value.
+// When keepNull is true, JSON null values are preserved as rex.json.null userdata.
+func FromJSONValueOpts(L *glua.LState, v any, keepNull bool) glua.LValue {
 	switch x := v.(type) {
 	case nil:
+		if keepNull {
+			return NewJSONNull(L)
+		}
 		return glua.LNil
 	case bool:
 		return glua.LBool(x)
@@ -157,9 +224,13 @@ func FromJSONValue(L *glua.LState, v any) glua.LValue {
 		idx := 1
 		for _, item := range x {
 			if item == nil {
+				if keepNull {
+					t.RawSetInt(idx, NewJSONNull(L))
+					idx++
+				}
 				continue
 			}
-			t.RawSetInt(idx, FromJSONValue(L, item))
+			t.RawSetInt(idx, FromJSONValueOpts(L, item, keepNull))
 			idx++
 		}
 		return t
@@ -167,9 +238,12 @@ func FromJSONValue(L *glua.LState, v any) glua.LValue {
 		t := L.NewTable()
 		for k, item := range x {
 			if item == nil {
+				if keepNull {
+					t.RawSetString(k, NewJSONNull(L))
+				}
 				continue
 			}
-			t.RawSetString(k, FromJSONValue(L, item))
+			t.RawSetString(k, FromJSONValueOpts(L, item, keepNull))
 		}
 		return t
 	default:
@@ -181,17 +255,22 @@ func FromJSONValue(L *glua.LState, v any) glua.LValue {
 		if json.Unmarshal(b, &generic) != nil {
 			return glua.LNil
 		}
-		return FromJSONValue(L, generic)
+		return FromJSONValueOpts(L, generic, keepNull)
 	}
 }
 
 // DecodeJSON decodes JSON bytes into a Lua value.
 func DecodeJSON(L *glua.LState, text string) (glua.LValue, error) {
+	return DecodeJSONOpts(L, text, false)
+}
+
+// DecodeJSONOpts decodes JSON bytes into a Lua value, optionally preserving null.
+func DecodeJSONOpts(L *glua.LState, text string, keepNull bool) (glua.LValue, error) {
 	var v any
 	if err := json.Unmarshal([]byte(text), &v); err != nil {
 		return glua.LNil, err
 	}
-	return FromJSONValue(L, v), nil
+	return FromJSONValueOpts(L, v, keepNull), nil
 }
 
 // ExtractErrorMessage extracts the human-readable message from a raised Lua error.

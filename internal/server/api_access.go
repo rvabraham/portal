@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -312,6 +313,10 @@ func (s *Server) CallBlockMethod(ctx context.Context, sess *Session, blockID, sh
 	}
 	res, err := b.Impl.Method(ctx, shortMethod, args)
 	if err != nil {
+		var apiErr *APIError
+		if errors.As(err, &apiErr) {
+			return nil, apiErr
+		}
 		if err.Error() == "method not found" {
 			return nil, ErrMethodNotFound(b.CreatorName + "." + shortMethod)
 		}

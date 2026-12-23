@@ -13,13 +13,13 @@ import (
 	"github.com/rvabraham/portal/internal/server"
 )
 
-func TestAll117OracleMethodsRegisteredAndRouted(t *testing.T) {
+func TestAll138OracleMethodsRegisteredAndRouted(t *testing.T) {
 	all, err := schema.AllMethodNames()
 	if err != nil {
 		t.Fatalf("AllMethodNames: %v", err)
 	}
-	if len(all) != 117 {
-		t.Fatalf("expected 117 methods, got %d", len(all))
+	if len(all) != 138 {
+		t.Fatalf("expected 138 methods, got %d", len(all))
 	}
 
 	core, err := schema.CoreMethodNames()

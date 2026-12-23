@@ -87,6 +87,9 @@ type Browser struct {
 	curColX0 int
 	curColX1 int
 
+	// hasSelection is true once a UI stream attaches or a user/action moves selection.
+	hasSelection bool
+
 	openFn      func(path string) error
 	openItemsFn func(items []Entry, index int) error
 	emitFn      func(name string, payload any)
@@ -191,7 +194,7 @@ func (b *Browser) Dir() string {
 func (b *Browser) Selected() (Entry, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.cursor < 0 || b.cursor >= len(b.entries) {
+	if !b.hasSelection || b.cursor < 0 || b.cursor >= len(b.entries) {
 		return Entry{}, false
 	}
 	return b.entries[b.cursor], true
@@ -262,6 +265,7 @@ func (b *Browser) HandleKeyWithOpen(key string, openItemsFn func(items []Entry, 
 		return
 	}
 	req, wantClose := b.handleKeyLocked(key)
+	b.hasSelection = len(b.entries) > 0
 	title := b.renderLocked()
 	emit := b.emitFn
 	closeFn := b.closeFn
@@ -383,6 +387,7 @@ func (b *Browser) HandleInputWithOpen(data string, openItemsFn func(items []Entr
 		}
 	}
 	title := b.renderLocked()
+	b.hasSelection = len(b.entries) > 0
 	emit := b.emitFn
 	closeFn := b.closeFn
 	fallbackItems := b.openItemsFn
@@ -1279,6 +1284,7 @@ func (b *Browser) Attach(sink server.DataSink, resumeOffset uint64, resume bool,
 		stopCh: make(chan struct{}),
 	}
 	b.consumers[c] = true
+	b.hasSelection = len(b.entries) > 0
 	go func() {
 		for {
 			select {

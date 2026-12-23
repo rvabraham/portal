@@ -1,0 +1,28 @@
+{
+  "name": "filter",
+  "description": "Show only the items whose names contain the given text. The filter stays until clear_filter is called or the browser shows another folder. The call fails with the error code conflict while another folder is loading, or if the folder on the screen could not be read. It works only on blocks of the browser flavor. Other blocks answer not_supported.",
+  "invoke": {
+    "method": "com.superlogical.fs.filter"
+  },
+  "args_schema": {
+    "type": "object",
+    "properties": {
+      "text": {
+        "type": "string",
+        "description": "The text that a name must contain to stay in the list. Case does not matter. To show every name again, call clear_filter."
+      }
+    },
+    "required": [
+      "text"
+    ],
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "validation_notes": [
+    "Call it as `com.superlogical.fs.filter` with `session_id`, `block_id`, and this method's own arguments under `args`."
+  ],
+  "creator": "com.superlogical.fs"
+}

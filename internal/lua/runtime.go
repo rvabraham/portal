@@ -899,6 +899,8 @@ func (r *Runtime) registerRex() {
 	r.registerSettingsAndMatchers(rex)
 	r.registerExec(rex)
 	r.registerJSONAndLog(rex)
+	RegisterStdlibExtensions(L)
+	RegisterExtras(L, rex, ExtrasHooks{})
 
 	if r.mode == ModeScript {
 		rex.RawSetString("args", FromJSONValue(L, r.scriptArgs))
@@ -2325,31 +2327,7 @@ func (r *Runtime) registerSettingsAndMatchers(rex *glua.LTable) {
 func (r *Runtime) registerJSONAndLog(rex *glua.LTable) {
 	L := r.L
 	jsonTbl := L.NewTable()
-	jsonTbl.RawSetString("encode", L.NewFunction(func(L *glua.LState) int {
-		indent := false
-		if opts := L.OptTable(2, nil); opts != nil {
-			indent = glua.LVAsBool(opts.RawGetString("indent"))
-		}
-		b, err := EncodeJSON(L.Get(1), indent)
-		if err != nil {
-			L.Push(glua.LNil)
-			L.Push(glua.LString(err.Error()))
-			return 2
-		}
-		L.Push(glua.LString(string(b)))
-		return 1
-	}))
-	jsonTbl.RawSetString("decode", L.NewFunction(func(L *glua.LState) int {
-		text := L.CheckString(1)
-		v, err := DecodeJSON(L, text)
-		if err != nil {
-			L.Push(glua.LNil)
-			L.Push(glua.LString(err.Error()))
-			return 2
-		}
-		L.Push(v)
-		return 1
-	}))
+	RegisterJSONExtras(L, jsonTbl)
 	rex.RawSetString("json", jsonTbl)
 
 	rex.RawSetString("log", L.NewFunction(func(L *glua.LState) int {
@@ -2372,7 +2350,10 @@ func (r *Runtime) registerJSONAndLog(rex *glua.LTable) {
 		for i := startIdx; i <= top; i++ {
 			parts = append(parts, L.ToStringMeta(L.Get(i)).String())
 		}
-		msg := strings.ReplaceAll(strings.Join(parts, "\t"), "\n", `\n`)
+		msg := strings.Join(parts, "\t")
+		if r.mode == ModeConfig {
+			msg = strings.ReplaceAll(msg, "\n", `\n`)
+		}
 		if len(msg) > MaxLogLineBytes {
 			msg = msg[:MaxLogLineBytes] + fmt.Sprintf("… (%d more bytes)", len(msg)-MaxLogLineBytes)
 		}

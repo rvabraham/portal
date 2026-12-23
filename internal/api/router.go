@@ -943,7 +943,7 @@ func (r *Router) creatorMethod(ctx context.Context, srv *server.Server, conn *se
 		return nil, server.ErrBlockNotFound(env.BlockID)
 	}
 	if b.CreatorName != creatorName {
-		return nil, server.ErrBadRequest(fmt.Sprintf("block %s is %s, not %s", env.BlockID, b.CreatorName, creatorName))
+		return nil, server.ErrConflict(fmt.Sprintf("%s.%s is for %s blocks, but block %s is a %s block", creatorName, short, creatorName, env.BlockID, b.CreatorName))
 	}
 	args := env.Args
 	if len(args) == 0 {

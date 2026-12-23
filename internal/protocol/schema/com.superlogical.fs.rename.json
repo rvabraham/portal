@@ -1,0 +1,32 @@
+{
+  "name": "rename",
+  "description": "Rename a file, folder or link. This never replaces another item. The call returns before the rename has finished, and the browser then shows whether it worked. The call fails with the error code conflict if too many earlier renames are still waiting for the disk. It works only on blocks of the browser flavor. Other blocks answer not_supported.",
+  "invoke": {
+    "method": "com.superlogical.fs.rename"
+  },
+  "args_schema": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "description": "The new name. This is a name and not a path, so it cannot move the item to another folder."
+      },
+      "path": {
+        "type": "string",
+        "description": "The file or folder to rename: an absolute path, a path that starts with ~ for the home directory, or a path relative to the folder on the screen. Defaults to the selected item."
+      }
+    },
+    "required": [
+      "name"
+    ],
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "validation_notes": [
+    "Call it as `com.superlogical.fs.rename` with `session_id`, `block_id`, and this method's own arguments under `args`."
+  ],
+  "creator": "com.superlogical.fs"
+}

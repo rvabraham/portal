@@ -541,7 +541,7 @@ func (b *block) Method(ctx context.Context, name string, args json.RawMessage) (
 		}
 		return map[string]any{}, nil
 
-	case "capture":
+	case "capture", "format":
 		var in struct {
 			Format string `json:"format"`
 			Unwrap bool   `json:"unwrap"`

@@ -26,8 +26,8 @@ func TestSnapshotRoundTripAndXTVersion(t *testing.T) {
 	defer term.Close()
 
 	term.VTWrite([]byte("PORTAL_SNAPSHOT_CHECK\r\n\x1b[>0q"))
-	if !strings.Contains(replies.String(), "rex 1.1.0-preview.2") {
-		t.Fatalf("XTVERSION reply = %q, want to contain %q", replies.String(), "rex 1.1.0-preview.2")
+	if !strings.Contains(replies.String(), "rex 1.1.0-preview.3") {
+		t.Fatalf("XTVERSION reply = %q, want to contain %q", replies.String(), "rex 1.1.0-preview.3")
 	}
 
 	snap, err := term.Snapshot()

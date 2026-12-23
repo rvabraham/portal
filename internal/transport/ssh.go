@@ -214,22 +214,25 @@ func ResolveHostAlias(alias, stateDir string) string {
 	if stateDir == "" {
 		stateDir = StateDir()
 	}
-	data, err := os.ReadFile(filepath.Join(stateDir, "hosts.json"))
-	if err != nil {
-		return alias
-	}
-	var hosts []struct {
-		ID        string   `json:"id"`
-		Label     string   `json:"label"`
-		Endpoints []string `json:"endpoints"`
-	}
-	if err := json.Unmarshal(data, &hosts); err != nil {
-		return alias
-	}
-	for _, h := range hosts {
-		if (strings.EqualFold(h.Label, alias) || h.ID == alias) && len(h.Endpoints) > 0 {
-			return h.Endpoints[0]
+	if data, err := os.ReadFile(filepath.Join(stateDir, "hosts.json")); err == nil {
+		var hosts []struct {
+			ID        string   `json:"id"`
+			Label     string   `json:"label"`
+			Endpoints []string `json:"endpoints"`
 		}
+		if err := json.Unmarshal(data, &hosts); err == nil {
+			for _, h := range hosts {
+				if (strings.EqualFold(h.Label, alias) || h.ID == alias) && len(h.Endpoints) > 0 {
+					return h.Endpoints[0]
+				}
+			}
+		}
+	}
+	if strings.EqualFold(alias, "local") {
+		if v := strings.TrimSpace(os.Getenv(brand.EnvServer)); v != "" {
+			return v
+		}
+		return "unix://" + DefaultSocketPath()
 	}
 	return alias
 }
