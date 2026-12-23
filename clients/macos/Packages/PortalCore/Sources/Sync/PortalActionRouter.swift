@@ -37,14 +37,16 @@ public final class PortalActionCallbacks {
     public var onActiveLines: (() -> [String])?
     public var onCloseTab: ((_ windowID: String) -> Void)?
     public var onNewTab: ((_ label: String?) -> Void)?
+    public var onDuplicateTab: (() -> Void)?
     public var onRestartPlugin: ((_ pluginName: String) -> Void)?
     public var onOpenSelectedItem: ((_ blockID: String) -> Void)?
+    public var onInvokeBlockMethod: ((_ blockID: String, _ method: String, _ args: [String: String]) -> Void)?
 
     public init() {}
 }
 
-/// Exhaustive router wiring all 238 macOS Portal client actions (151 non-setting + 87 setting)
-/// and all 33 server block actions (`com.superlogical.*`, API rev 64) to real behavior in `PortalStore`,
+/// Exhaustive router wiring all 240 macOS Portal client actions (152 non-setting + 88 setting)
+/// and all 54 server block actions (`com.superlogical.*`, API rev 65) to real behavior in `PortalStore`,
 /// `SettingsStore`, `SplitTreeState`, `CopyModeState`, `FindBarState`, `FloatingPaneManager`,
 /// `ActivityTracker`, `BlockTracker`, and `PortalActionCallbacks`.
 @MainActor
@@ -329,7 +331,7 @@ public final class PortalActionRouter {
             store.portForwardSheetOpen = true
             return .ok("Port forwarding sheet opened")
 
-        // MARK: - Tab (15)
+        // MARK: - Tab (16)
         case "client.tab.new":
             if let cb = callbacks.onNewTab {
                 cb(args["label"])
@@ -337,6 +339,15 @@ public final class PortalActionRouter {
                 _ = store.createLocalWindow(label: args["label"])
             }
             return .ok("Created new tab")
+        case "client.tab.duplicate":
+            if let cb = callbacks.onDuplicateTab {
+                cb()
+                return .ok("Duplicated tab")
+            }
+            if let dup = store.duplicateActiveTab() {
+                return .ok("Duplicated tab '\(dup.label)'", data: ["window_id": dup.id])
+            }
+            return .ok("No tab to duplicate")
         case "client.tab.close":
             guard let sid = store.activeSessionID, var sess = store.sessions[sid],
                   let wid = args["window_id"] ?? sess.activeWindow?.id else {
@@ -731,6 +742,11 @@ public final class PortalActionRouter {
         case "client.find.previous":
             _ = store.findBar.previous()
             return .ok("Find previous")
+        case "client.find.close":
+            store.findBarOpen = false
+            store.findBar.isOpen = false
+            store.findBar.clear()
+            return .ok("Find bar closed")
 
         // MARK: - View & Themes (16)
         case "client.font.increase":
@@ -815,7 +831,7 @@ public final class PortalActionRouter {
             callbacks.onReloadConfig?()
             return .ok("Config reloaded")
 
-        // MARK: - Block Actions (33 `com.superlogical.*`, API rev 64)
+        // MARK: - Block Actions (54 `com.superlogical.*`, API rev 65)
         case "com.superlogical.terminal.clear":
             callbacks.onTerminalClear?()
             return .ok("Cleared terminal")
@@ -853,6 +869,43 @@ public final class PortalActionRouter {
         case "com.superlogical.viewer.drop":
             store.lastStatusMessage = "Dispatched block method com.superlogical.viewer.drop"
             return .ok("Dispatched com.superlogical.viewer.drop")
+        case "com.superlogical.fs.cancel_read",
+             "com.superlogical.fs.clear_filter",
+             "com.superlogical.fs.close",
+             "com.superlogical.fs.copy_folder_path",
+             "com.superlogical.fs.copy_path",
+             "com.superlogical.fs.enter_folder",
+             "com.superlogical.fs.filter",
+             "com.superlogical.fs.go_home",
+             "com.superlogical.fs.go_parent",
+             "com.superlogical.fs.go_to",
+             "com.superlogical.fs.open_entry",
+             "com.superlogical.fs.page_down",
+             "com.superlogical.fs.page_up",
+             "com.superlogical.fs.reload",
+             "com.superlogical.fs.rename",
+             "com.superlogical.fs.select_first",
+             "com.superlogical.fs.select_last",
+             "com.superlogical.fs.select_next",
+             "com.superlogical.fs.select_previous",
+             "com.superlogical.fs.shortcuts",
+             "com.superlogical.fs.toggle_hidden":
+            let method = String(action.dropFirst("com.superlogical.fs.".count))
+            let targetID = args["block_id"] ?? store.activeWindow?.splitTree.focusedPaneID ?? ""
+            if method == "filter", (args["text"] ?? "").isEmpty {
+                return .rejected("Missing required 'text' argument for com.superlogical.fs.filter.")
+            }
+            if method == "go_to", (args["path"] ?? "").isEmpty {
+                return .rejected("Missing required 'path' argument for com.superlogical.fs.go_to.")
+            }
+            if method == "rename", (args["name"] ?? "").isEmpty {
+                return .rejected("Missing required 'name' argument for com.superlogical.fs.rename.")
+            }
+            if !targetID.isEmpty {
+                callbacks.onInvokeBlockMethod?(targetID, method, args)
+            }
+            store.lastStatusMessage = "Dispatched block method \(action)"
+            return .ok("Dispatched \(action)", data: ["block_id": targetID, "method": method])
         case "com.superlogical.fs.download_begin",
              "com.superlogical.fs.drag",
              "com.superlogical.fs.drop",

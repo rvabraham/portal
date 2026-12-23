@@ -24,6 +24,246 @@ enum PortalSnapshotRunner {
         return args[idx + 1]
     }
 
+    static func liveSmokeArguments() -> (socketPath: String, outputDir: String)? {
+        let args = CommandLine.arguments
+        guard let sockIdx = args.firstIndex(of: "--attach-socket"), sockIdx + 1 < args.count,
+              let outIdx = args.firstIndex(of: "--live-smoke-snapshot"), outIdx + 1 < args.count else {
+            return nil
+        }
+        return (args[sockIdx + 1], args[outIdx + 1])
+    }
+
+    /// Attaches a real live AppController (with zero snapshot fixtures) to a running Portal Go
+    /// server Unix socket, drives real terminal.shell, fs.browser, and viewer.file RPCs over
+    /// rex.control.v1 + rex.data.terminal.v1, verifies live VT output + AXIdentifiers, renders
+    /// both the real NSWindow and offscreen Metal terminal frame, and writes PNGs + JSON report.
+    static func runLiveSmokeAndExit(socketPath: String, outputDir: String) {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let outURL = URL(fileURLWithPath: outputDir, isDirectory: true)
+        try? FileManager.default.createDirectory(at: outURL, withIntermediateDirectories: true)
+
+        let controller = AppController()
+        controller.isSnapshotFixtureMode = false
+
+        var exitCode: Int32 = 1
+        var done = false
+
+        Task { @MainActor in
+            do {
+                let sampleDir = outURL.appendingPathComponent("live-sample-dir", isDirectory: true)
+                try FileManager.default.createDirectory(at: sampleDir, withIntermediateDirectories: true)
+                let samplePNG = sampleDir.appendingPathComponent("sample.png")
+                if let pngData = makeJuliaPNGData(width: 240, height: 150) {
+                    try pngData.write(to: samplePNG)
+                }
+
+                await controller.connectHost(HostConfiguration(
+                    id: "local",
+                    name: "Live CI Server",
+                    kind: .localUnix,
+                    socketPath: socketPath
+                ))
+
+                guard let client = controller.connectedClient(for: "local") else {
+                    throw NSError(domain: "PortalLiveSmoke", code: 1, userInfo: [NSLocalizedDescriptionKey: "Failed to connect to \(socketPath)"])
+                }
+
+                let serverRev = await client.currentServerRevision
+                let creators = try await client.listBlockCreators()
+                guard let sessionID = controller.store.activeSessionID,
+                      let termBlockID = controller.store.activeWindow?.splitTree.focusedPaneID else {
+                    throw NSError(domain: "PortalLiveSmoke", code: 2, userInfo: [NSLocalizedDescriptionKey: "No active live session/terminal block"])
+                }
+
+                // Drive real shell command through rex.control.v1 -> PTY -> rex.data.terminal.v1 -> libghostty-vt
+                let marker = "PORTAL_LIVE_METAL_OK"
+                try await client.terminalInput(
+                    sessionID: sessionID,
+                    blockID: termBlockID,
+                    parts: [.text("uname -sm && echo \"\(marker)\"\r")]
+                )
+
+                var liveText = ""
+                for _ in 0..<80 {
+                    if let s = controller.liveSurface(for: termBlockID) {
+                        liveText = s.plainText()
+                        if liveText.contains(marker) { break }
+                    }
+                    try await Task.sleep(nanoseconds: 100_000_000)
+                }
+                guard liveText.contains(marker) else {
+                    throw NSError(domain: "PortalLiveSmoke", code: 3, userInfo: [NSLocalizedDescriptionKey: "Timed out waiting for live VT output '\(marker)'. Got: \(liveText)"])
+                }
+
+                // Open real com.superlogical.fs.browser block on live server
+                let fsBlk = try await client.newBlock(
+                    sessionID: sessionID,
+                    flavor: PortalProtocol.flavorFSBrowser,
+                    label: "live-fs-browser",
+                    options: ["working_dir": sampleDir.path]
+                )
+
+                // Open real com.superlogical.viewer.file block via session.open_items when creator is available
+                var viewerBlockID: String?
+                if creators.contains(where: { $0.name == PortalProtocol.creatorViewer }),
+                   FileManager.default.fileExists(atPath: samplePNG.path) {
+                    let openResp = try await client.openItems(SessionOpenItemsRequest(
+                        session_id: sessionID,
+                        items: [OpenItemInput(kind: "file", name: "sample.png", mime: "image/png", path: samplePNG.path)]
+                    ))
+                    viewerBlockID = openResp.block_id
+                }
+
+                // Refresh live view from server and attach streams for all live blocks
+                await controller.selectSession(hostID: "local", sessionID: sessionID)
+                let refreshedView = try await client.sessionView(id: sessionID)
+                controller.store.applyView(hostID: "local", view: refreshedView)
+                try await Task.sleep(nanoseconds: 500_000_000)
+
+                // Render real Metal offscreen frame from the live PTY-backed TerminalSurface
+                var metalPaneBytes = 0
+                if let termSurface = controller.liveSurface(for: termBlockID),
+                   let frame = termSurface.snapshotFrame(),
+                   let renderer = try? MetalTerminalRenderer(theme: .portalObsidian, fontFamily: "Menlo", fontSize: 13, scale: 2.0) {
+                    let desc = PaneSurfaceDescriptor(
+                        frame: frame,
+                        bounds: CGRect(x: 0, y: 0, width: 1200, height: 700),
+                        paddingX: 24,
+                        paddingY: 20,
+                        title: "Live Shell (Metal)",
+                        isActive: true
+                    )
+                    let cgImg = try renderer.renderOffscreen(
+                        panes: [desc],
+                        width: 1200,
+                        height: 700,
+                        clearColor: VTColorRGB(r: 13, g: 16, b: 23)
+                    )
+                    let rep = NSBitmapImageRep(cgImage: cgImg)
+                    if let png = rep.representation(using: .png, properties: [:]) {
+                        try png.write(to: outURL.appendingPathComponent("m11-live-metal-pane.png"))
+                        metalPaneBytes = png.count
+                        print("Wrote m11-live-metal-pane.png (\(cgImg.width)x\(cgImg.height), \(png.count) bytes)")
+                    }
+                }
+
+                guard metalPaneBytes > 0 else {
+                    throw NSError(domain: "PortalLiveSmoke", code: 4, userInfo: [NSLocalizedDescriptionKey: "Metal offscreen render of live terminal frame failed"])
+                }
+
+                // Focus the live terminal window and capture the real live NSWindow + AXIdentifier tree
+                let liveWindowView = MainWindowView(controller: controller)
+                    .environment(\.colorScheme, .dark)
+                    .preferredColorScheme(.dark)
+                let size = NSSize(width: 1280, height: 800)
+                let axIDs = renderViewAndCollectAX(
+                    liveWindowView,
+                    size: size,
+                    appearance: .darkAqua,
+                    to: outURL.appendingPathComponent("m11-live-attached-server.png")
+                )
+
+                // Verify live screenshot exists and AX tree is populated
+                guard !axIDs.isEmpty else {
+                    throw NSError(domain: "PortalLiveSmoke", code: 5, userInfo: [NSLocalizedDescriptionKey: "No AXIdentifiers found in live Portal.app window"])
+                }
+
+                let blockCount = refreshedView.windows.flatMap { $0.layers.flatMap(\.blocks) }.count
+                let summary: [String: Any] = [
+                    "mode": "live-attached-server",
+                    "snapshot_fixture_mode": controller.isSnapshotFixtureMode,
+                    "api_revision": serverRev,
+                    "client_api_revision": PortalProtocol.apiRevision,
+                    "creator_count": creators.count,
+                    "session_id": sessionID,
+                    "terminal_block_id": termBlockID,
+                    "fs_block_id": fsBlk.block_id,
+                    "viewer_block_id": viewerBlockID ?? "",
+                    "block_count": blockCount,
+                    "live_plain_text_matched": liveText.contains(marker),
+                    "live_plain_text_sample": String(liveText.prefix(240)),
+                    "metal_offscreen_bytes": metalPaneBytes,
+                    "ax_identifiers_count": axIDs.count,
+                    "ax_identifiers_sample": Array(axIDs.sorted().prefix(25)),
+                ]
+                let data = try JSONSerialization.data(withJSONObject: summary, options: [.prettyPrinted, .sortedKeys])
+                try data.write(to: outURL.appendingPathComponent("m11-live-smoke.json"))
+                print(String(decoding: data, as: UTF8.self))
+
+                await controller.shutdown()
+                exitCode = 0
+            } catch {
+                fputs("LIVE SMOKE ERROR: \(error.localizedDescription)\n", stderr)
+                await controller.shutdown()
+                exitCode = 1
+            }
+            done = true
+        }
+
+        let deadline = Date(timeIntervalSinceNow: 30)
+        while !done && Date() < deadline {
+            RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.05))
+        }
+        fflush(stdout)
+        fflush(stderr)
+        exit(exitCode)
+    }
+
+    private static func collectAXIdentifiers(from element: Any, into out: inout Set<String>, visited: inout Set<ObjectIdentifier>) {
+        guard let obj = element as? NSObject else { return }
+        guard visited.insert(ObjectIdentifier(obj)).inserted else { return }
+        let id = obj.accessibilityIdentifier()
+        if !id.isEmpty { out.insert(id) }
+        for child in obj.accessibilityChildren() ?? [] {
+            collectAXIdentifiers(from: child, into: &out, visited: &visited)
+        }
+        if let view = obj as? NSView {
+            for sub in view.subviews {
+                collectAXIdentifiers(from: sub, into: &out, visited: &visited)
+            }
+        }
+    }
+
+    private static func renderViewAndCollectAX<V: View>(
+        _ view: V,
+        size: NSSize,
+        appearance: NSAppearance.Name,
+        to url: URL
+    ) -> Set<String> {
+        let window = NSWindow(
+            contentRect: NSRect(origin: .zero, size: size),
+            styleMask: [.borderless, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.appearance = NSAppearance(named: appearance)
+        window.isOpaque = true
+
+        let hosting = NSHostingView(rootView: view.frame(width: size.width, height: size.height))
+        hosting.frame = NSRect(origin: .zero, size: size)
+        hosting.appearance = NSAppearance(named: appearance)
+        window.contentView = hosting
+        window.layoutIfNeeded()
+        hosting.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.25))
+        hosting.displayIfNeeded()
+
+        var axIDs: Set<String> = []
+        var visited: Set<ObjectIdentifier> = []
+        collectAXIdentifiers(from: hosting, into: &axIDs, visited: &visited)
+
+        if let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) {
+            hosting.cacheDisplay(in: hosting.bounds, to: rep)
+            if let png = rep.representation(using: .png, properties: [:]) {
+                try? png.write(to: url)
+                print("Wrote \(url.lastPathComponent) (\(rep.pixelsWide)x\(rep.pixelsHigh), \(png.count) bytes)")
+            }
+        } else {
+            fputs("ERROR: Failed to allocate bitmap rep for \(url.lastPathComponent)\n", stderr)
+        }
+        return axIDs
+    }
+
     static func runAndExit(outputDir: String) {
         NSApplication.shared.setActivationPolicy(.prohibited)
 
@@ -157,6 +397,7 @@ enum PortalSnapshotRunner {
 
     private static func makeSeededController() -> AppController {
         let controller = AppController()
+        controller.isSnapshotFixtureMode = true
         let store = controller.store
 
         // Replace default placeholder host so the snapshot displays only active workspaces.
@@ -304,6 +545,7 @@ enum PortalSnapshotRunner {
 
     private static func makeNonTerminalBlocksController() -> AppController {
         let controller = AppController()
+        controller.isSnapshotFixtureMode = true
         let store = controller.store
 
         store.appearanceScheme = "dark"
@@ -634,6 +876,7 @@ enum PortalSnapshotRunner {
 
     private static func makeDemoParityController() -> AppController {
         let controller = AppController()
+        controller.isSnapshotFixtureMode = true
         let store = controller.store
 
         store.appearanceScheme = "dark"

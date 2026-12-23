@@ -39,10 +39,12 @@ public final class AppController: PortalAutomationBridge {
     public var goToQuery: String = ""
     public var customThemes: [PortalThemeDocument] = []
     public var lastError: String?
-    /// Optional lines per block ID used by live Find/Copy Mode previews and snapshots.
+    /// Optional lines per block ID used by snapshot fixtures and Find/Copy Mode previews.
     public var previewLinesByBlock: [String: [String]] = [:]
     /// Optional native Kitty/Metal raster viewer previews (used by snapshot showcase).
     public var viewerPreviewByBlock: [String: ViewerPreviewSnapshot] = [:]
+    /// Explicit gate separating seeded snapshot fixtures from live-attached Metal surfaces.
+    public var isSnapshotFixtureMode: Bool = false
 
     private let serverManager = BundledServerManager()
     private var clients: [String: PortalClient] = [:]
@@ -79,10 +81,20 @@ public final class AppController: PortalAutomationBridge {
             self.store.applySetting(key: ev.key, value: ev.value)
             if ev.key == "general.client_info.remote_control" {
                 self.dispatcher.remoteControlEnabled = self.settings.bool(for: ev.key)
+            } else if ev.key == "quick.terminal.shortcut" {
+                self.quickTerminal.registerGlobalHotKey(shortcut: ev.value) { [weak self] in
+                    self?.performAction("client.quick_terminal.toggle", source: .keyboard)
+                }
             } else if ev.key == "themes.dark.palette" || ev.key == "themes.light.palette" || ev.key == "interface.appearance.scheme" {
                 if let doc = ThemeLibrary.shared.theme(id: self.store.activeThemeID) {
                     self.applyTheme(doc, persistSetting: false)
                 }
+            }
+        }
+        let initialHotKey = settings.string(for: "quick.terminal.shortcut")
+        if !initialHotKey.isEmpty {
+            quickTerminal.registerGlobalHotKey(shortcut: initialHotKey) { [weak self] in
+                self?.performAction("client.quick_terminal.toggle", source: .keyboard)
             }
         }
     }
@@ -140,6 +152,11 @@ public final class AppController: PortalAutomationBridge {
         }
         callbacks.onClosePane = { [weak self] in
             guard let self else { return }
+            let win = self.store.activeWindow
+            let pid = win?.splitTree.focusedPaneID
+            guard self.confirmCloseIfNeeded(targetDescription: "this pane", windowID: win?.id, paneID: pid) else {
+                return
+            }
             if let hid = self.store.activeHostID, self.clients[hid] != nil {
                 Task { await self.closeFocusedPane() }
             } else {
@@ -228,6 +245,52 @@ public final class AppController: PortalAutomationBridge {
                 await self?.openSelectedItemInBrowser(blockID: blockID)
             }
         }
+        callbacks.onInvokeBlockMethod = { [weak self] blockID, method, args in
+            Task { @MainActor in
+                guard let self,
+                      let hid = self.store.activeHostID,
+                      let sid = self.store.activeSessionID,
+                      let client = self.clients[hid] else { return }
+                var forwardArgs = args
+                forwardArgs.removeValue(forKey: "block_id")
+                do {
+                    try await client.invokeBlockMethodVoid(
+                        sessionID: sid,
+                        blockID: blockID,
+                        method: method,
+                        args: forwardArgs
+                    )
+                } catch {
+                    self.lastError = error.localizedDescription
+                }
+            }
+        }
+        callbacks.onDuplicateTab = { [weak self] in
+            guard let self else { return }
+            if let hid = self.store.activeHostID,
+               let sid = self.store.activeSessionID,
+               let current = self.store.activeWindow,
+               let client = self.clients[hid] {
+                Task { @MainActor in
+                    do {
+                        try await client.newWindow(sessionID: sid, label: "\(current.label) Copy")
+                        let view = try await client.sessionView(id: sid)
+                        self.store.applyView(hostID: hid, view: view)
+                        for win in view.windows {
+                            for layer in win.layers {
+                                for blk in layer.blocks {
+                                    await self.attachTerminalStream(hostID: hid, sessionID: sid, blockID: blk.block_id)
+                                }
+                            }
+                        }
+                    } catch {
+                        self.lastError = error.localizedDescription
+                    }
+                }
+            } else {
+                _ = self.store.duplicateActiveTab()
+            }
+        }
 
         self.actionRouter = PortalActionRouter(
             store: store,
@@ -253,6 +316,7 @@ public final class AppController: PortalAutomationBridge {
     }
 
     public func shutdown() async {
+        quickTerminal.unregisterGlobalHotKey()
         for task in streamTasks.values { task.cancel() }
         streamTasks.removeAll()
         for stream in streams.values { await stream.close() }
@@ -1289,7 +1353,124 @@ public final class AppController: PortalAutomationBridge {
     }
 
     public func runCommand(_ command: String, sessionID: String?, folder: String?) -> PortalSessionDTO? {
-        return currentSession()
+        let targetSessionID = sessionID ?? store.activeSessionID
+        let targetHost = targetSessionID.flatMap { store.sessions[$0]?.hostID } ?? store.activeHostID ?? "local"
+        Task { @MainActor in
+            guard let client = self.clients[targetHost] else {
+                self.lastError = "No connected Portal server for host '\(targetHost)'."
+                return
+            }
+            do {
+                let resolvedSID: String
+                if let existing = targetSessionID, self.store.sessions[existing] != nil {
+                    resolvedSID = existing
+                } else {
+                    let label = folder.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "command"
+                    let created = try await client.createSession(label: label)
+                    resolvedSID = created.session_id
+                }
+                let opts: [String: String] = folder.map { ["working_dir": $0] } ?? [:]
+                let newBlk = try await client.newBlock(
+                    sessionID: resolvedSID,
+                    flavor: PortalProtocol.flavorTerminalShell,
+                    label: command.split(separator: " ").first.map(String.init) ?? "shell",
+                    options: opts
+                )
+                try await client.terminalInput(
+                    sessionID: resolvedSID,
+                    blockID: newBlk.block_id,
+                    parts: [.text(command + "\r")]
+                )
+                let view = try await client.sessionView(id: resolvedSID)
+                self.store.activeHostID = targetHost
+                self.store.activeSessionID = resolvedSID
+                self.store.applyView(hostID: targetHost, view: view)
+                await self.attachTerminalStream(hostID: targetHost, sessionID: resolvedSID, blockID: newBlk.block_id)
+            } catch {
+                self.lastError = error.localizedDescription
+            }
+        }
+        return targetSessionID.flatMap { sid in
+            guard let s = store.sessions[sid] else { return nil }
+            let host = store.hosts.first(where: { $0.id == s.hostID })
+            return PortalSessionDTO(
+                id: s.id,
+                name: s.label,
+                hostID: s.hostID,
+                hostName: host?.name ?? s.hostID,
+                isRemote: !(host?.isLocal ?? true)
+            )
+        } ?? currentSession()
+    }
+
+    public func confirmCloseIfNeeded(
+        targetDescription: String,
+        windowID: String? = nil,
+        paneID: String? = nil,
+        sessionID: String? = nil
+    ) -> Bool {
+        guard !isSnapshotFixtureMode,
+              let reason = store.closeReason(in: windowID, paneID: paneID, sessionID: sessionID) else {
+            return true
+        }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Close \(targetDescription)?"
+        alert.informativeText = reason
+        alert.addButton(withTitle: "Close")
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    public func addPortForward(_ rule: PortForwardRule) async throws {
+        guard let client = clients[rule.hostID],
+              let sid = store.sessions.values.first(where: { $0.hostID == rule.hostID })?.id ?? store.activeSessionID else {
+            throw PortalClientError.notConnected
+        }
+        struct TunnelOpts: Encodable {
+            let address: String
+            let port: Int
+            let client_target: String
+        }
+        let blk = try await client.newBlock(
+            sessionID: sid,
+            flavor: rule.direction.flavor,
+            label: rule.label,
+            options: TunnelOpts(
+                address: rule.bindAddress,
+                port: rule.listenPort,
+                client_target: "\(rule.targetHost):\(rule.targetPort)"
+            )
+        )
+        var attachedRule = rule
+        attachedRule.blockID = blk.block_id
+        attachedRule.status = .active(connections: 0)
+        if let info = try? await client.tunnelInfo(sessionID: sid, blockID: blk.block_id) {
+            attachedRule.status = .active(connections: info.connections ?? 0)
+        }
+        try store.portForwards.add(attachedRule)
+    }
+
+    public func removePortForward(id: String) async throws {
+        guard let rule = store.portForwards.rules.first(where: { $0.id == id }) else {
+            throw PortForwardError.notFound(id)
+        }
+        if let blockID = rule.blockID {
+            guard let client = clients[rule.hostID],
+                  let sid = store.sessions.values.first(where: { $0.hostID == rule.hostID })?.id ?? store.activeSessionID else {
+                throw PortalClientError.notConnected
+            }
+            try await client.closeBlock(sessionID: sid, blockID: blockID)
+        }
+        try store.portForwards.remove(id: id)
+    }
+
+    public func connectedClient(for hostID: String) -> PortalClient? {
+        clients[hostID]
+    }
+
+    public func liveSurface(for blockID: String) -> TerminalSurface? {
+        surfaces[blockID]
     }
 
     public func performAction(idOrTitle: String) -> ActionResult {

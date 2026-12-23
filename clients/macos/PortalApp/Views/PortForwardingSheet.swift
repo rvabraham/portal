@@ -9,6 +9,7 @@ struct PortForwardingSheet: View {
     @State private var targetHost = "localhost"
     @State private var targetPort = "3000"
     @State private var errorMessage: String?
+    @State private var isWorking = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -48,7 +49,7 @@ struct PortForwardingSheet: View {
                     Text(errorMessage).font(.caption).foregroundStyle(.red)
                 }
 
-                Button("Add Forward") {
+                Button(isWorking ? "Adding…" : "Add Forward") {
                     guard let lp = Int(listenPort), let tp = Int(targetPort) else {
                         errorMessage = "Ports must be valid integers."
                         return
@@ -61,13 +62,18 @@ struct PortForwardingSheet: View {
                         targetHost: targetHost,
                         targetPort: tp
                     )
-                    do {
-                        try controller.store.portForwards.add(rule)
-                        errorMessage = nil
-                    } catch {
-                        errorMessage = error.localizedDescription
+                    isWorking = true
+                    Task {
+                        do {
+                            try await controller.addPortForward(rule)
+                            errorMessage = nil
+                        } catch {
+                            errorMessage = error.localizedDescription
+                        }
+                        isWorking = false
                     }
                 }
+                .disabled(isWorking)
                 .buttonStyle(.borderedProminent)
                 .accessibilityIdentifier("portal.portForward.add")
             }
@@ -99,7 +105,14 @@ struct PortForwardingSheet: View {
                                     .buttonStyle(.borderless)
                             }
                             Button(role: .destructive) {
-                                try? controller.store.portForwards.remove(id: rule.id)
+                                Task {
+                                    do {
+                                        try await controller.removePortForward(id: rule.id)
+                                        errorMessage = nil
+                                    } catch {
+                                        errorMessage = error.localizedDescription
+                                    }
+                                }
                             } label: {
                                 Image(systemName: "trash")
                             }

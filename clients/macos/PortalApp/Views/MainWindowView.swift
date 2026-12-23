@@ -741,10 +741,10 @@ struct MainWindowView: View {
 
                         if hovered || (active && session.windows.count > 1) {
                             Menu {
-                                Button("Duplicate Tab") { controller.performAction("session.tab.duplicate") }
+                                Button("Duplicate Tab") { controller.performAction("client.tab.duplicate") }
                                 Button("Close Other Tabs") { controller.store.closeOtherTabsInActiveSession() }
                                 Divider()
-                                Button("Close Tab", role: .destructive) { controller.performAction("session.tab.close") }
+                                Button("Close Tab", role: .destructive) { controller.performAction("client.tab.close") }
                             } label: {
                                 Image(systemName: "ellipsis")
                                     .font(.system(size: 9))
@@ -758,7 +758,7 @@ struct MainWindowView: View {
 
                             Button {
                                 controller.store.sessions[session.id]?.activeWindowID = win.id
-                                controller.performAction("session.tab.close")
+                                controller.performAction("client.tab.close")
                             } label: {
                                 Image(systemName: "xmark")
                                     .font(.system(size: 8.5, weight: .semibold))
@@ -783,7 +783,7 @@ struct MainWindowView: View {
                 }
             }
 
-            Button { controller.performAction("session.tab.new") } label: {
+            Button { controller.performAction("client.tab.new") } label: {
                 Image(systemName: "plus")
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(textMuted)
@@ -1008,8 +1008,8 @@ struct MainWindowView: View {
     }
 
     private func paneCardView(paneID: String, title: String, block: BlockState?, isFocused: Bool) -> some View {
-        let previewLines = controller.previewLinesByBlock[paneID]
-        let viewerPreview = controller.viewerPreviewByBlock[paneID]
+        let previewLines = controller.isSnapshotFixtureMode ? controller.previewLinesByBlock[paneID] : nil
+        let viewerPreview = controller.isSnapshotFixtureMode ? controller.viewerPreviewByBlock[paneID] : nil
         let runtimeStatus = controller.store.blockTracker.status(for: paneID)
         let isNonTerminal = (block?.isTerminalShell == false)
         let hasActiveXfers = controller.store.hasActiveTransfers(forPaneID: paneID)

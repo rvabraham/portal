@@ -14,17 +14,21 @@ final class PortalM6Tests: XCTestCase {
 
     func testCatalogCountsMatchOracle() {
         XCTAssertEqual(DefaultKeymap.entries.count, 133, "Expected 133 default macOS keymap rows")
-        XCTAssertEqual(ActionCatalog.all.count, 238, "Expected 238 dotted macOS action IDs")
-        XCTAssertEqual(ActionCatalog.all.filter { !$0.isSetting }.count, 151)
-        XCTAssertEqual(ActionCatalog.all.filter(\.isSetting).count, 87)
-        // Oracle actions.txt at API rev 64 has 34 non-empty lines = 1 header row + 33 block methods.
-        XCTAssertEqual(BlockActionCatalog.all.count, 33, "Expected 33 block methods matching portal actions (rev 64)")
+        XCTAssertEqual(ActionCatalog.all.count, 240, "Expected 240 dotted macOS action IDs (rev 65 + client.tab.duplicate)")
+        XCTAssertEqual(ActionCatalog.all.filter { !$0.isSetting }.count, 152)
+        XCTAssertEqual(ActionCatalog.all.filter(\.isSetting).count, 88)
+        // Rev 65 has 54 block methods (33 at rev 64 + 21 new com.superlogical.fs.* actions).
+        XCTAssertEqual(BlockActionCatalog.all.count, 54, "Expected 54 block methods matching portal actions (rev 65)")
         XCTAssertNotNil(BlockActionCatalog.byID["com.superlogical.fs.selected"])
+        XCTAssertNotNil(BlockActionCatalog.byID["com.superlogical.fs.filter"])
+        XCTAssertNotNil(BlockActionCatalog.byID["com.superlogical.fs.go_to"])
+        XCTAssertNotNil(BlockActionCatalog.byID["com.superlogical.fs.rename"])
+        XCTAssertNotNil(BlockActionCatalog.byID["com.superlogical.fs.shortcuts"])
         XCTAssertNotNil(BlockActionCatalog.byID["com.superlogical.viewer.open"])
         XCTAssertNotNil(BlockActionCatalog.byID["com.superlogical.viewer.drop"])
-        XCTAssertEqual(SettingsCatalog.all.count, 150, "Expected 150 macOS settings rows")
-        XCTAssertEqual(Set(ActionCatalog.all.map(\.id)).count, 238)
-        XCTAssertEqual(Set(SettingsCatalog.all.map(\.key)).count, 150)
+        XCTAssertEqual(SettingsCatalog.all.count, 151, "Expected 151 macOS settings rows (rev 65)")
+        XCTAssertEqual(Set(ActionCatalog.all.map(\.id)).count, 240)
+        XCTAssertEqual(Set(SettingsCatalog.all.map(\.key)).count, 151)
     }
 
     // MARK: - ActionDispatcher & Command Palette
@@ -389,9 +393,16 @@ final class PortalM6Tests: XCTestCase {
             XCTAssertFalse(res.message.hasPrefix("Unhandled action"), "Action \(def.id) fell through unhandled")
         }
 
-        // 2. Every single one of the 33 BlockActionCatalog server actions must be explicitly handled.
+        // 2. Every single one of the 54 BlockActionCatalog server actions must be explicitly handled.
         for blk in BlockActionCatalog.all {
-            let res = dispatcher.dispatch(blk.id, source: .palette)
+            var blkArgs: [String: String] = [:]
+            switch blk.id {
+            case "com.superlogical.fs.filter": blkArgs["text"] = "main"
+            case "com.superlogical.fs.go_to": blkArgs["path"] = "/tmp"
+            case "com.superlogical.fs.rename": blkArgs["name"] = "renamed.txt"
+            default: break
+            }
+            let res = dispatcher.dispatch(blk.id, args: blkArgs, source: .palette)
             XCTAssertTrue(res.handled, "Block action \(blk.id) was not handled: \(res.message)")
         }
 
