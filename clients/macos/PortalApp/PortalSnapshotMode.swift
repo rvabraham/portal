@@ -3,6 +3,7 @@ import AppKit
 import ClientCore
 import Features
 import GhosttyRender
+import GhosttyTerminal
 import GhosttyVT
 import ImageIO
 import Metal
@@ -212,10 +213,22 @@ enum PortalSnapshotRunner {
     private static func collectAXIdentifiers(from element: Any, into out: inout Set<String>, visited: inout Set<ObjectIdentifier>) {
         guard let obj = element as? NSObject else { return }
         guard visited.insert(ObjectIdentifier(obj)).inserted else { return }
-        let id = obj.accessibilityIdentifier()
-        if !id.isEmpty { out.insert(id) }
-        for child in obj.accessibilityChildren() ?? [] {
-            collectAXIdentifiers(from: child, into: &out, visited: &visited)
+        let idSel = Selector(("accessibilityIdentifier"))
+        if obj.responds(to: idSel),
+           let id = obj.perform(idSel)?.takeUnretainedValue() as? String,
+           !id.isEmpty {
+            out.insert(id)
+        } else if let view = obj as? NSView,
+                  let raw = view.identifier?.rawValue,
+                  !raw.isEmpty {
+            out.insert(raw)
+        }
+        let childrenSel = Selector(("accessibilityChildren"))
+        if obj.responds(to: childrenSel),
+           let children = obj.perform(childrenSel)?.takeUnretainedValue() as? [Any] {
+            for child in children {
+                collectAXIdentifiers(from: child, into: &out, visited: &visited)
+            }
         }
         if let view = obj as? NSView {
             for sub in view.subviews {

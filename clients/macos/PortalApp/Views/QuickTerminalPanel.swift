@@ -30,11 +30,11 @@ public final class QuickTerminalPanelController {
             GetApplicationEventTarget(),
             { _, _, refCon in
                 guard let refCon else { return OSStatus(eventNotHandledErr) }
-                let controller = Unmanaged<QuickTerminalPanelController>.fromOpaque(refCon).takeUnretainedValue()
-                Task { @MainActor in
+                return MainActor.assumeIsolated {
+                    let controller = Unmanaged<QuickTerminalPanelController>.fromOpaque(refCon).takeUnretainedValue()
                     controller.onHotKeyPressed?()
+                    return OSStatus(noErr)
                 }
-                return noErr
             },
             1,
             &eventType,

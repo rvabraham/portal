@@ -907,13 +907,15 @@ public final class PortalStore {
         case .always:
             return "Confirm before closing is set to Always."
         case .automatic:
-            let matchingTransfers = activeTransfers.filter { xfer in
-                if let paneID { return xfer.targetBlockID == paneID }
+            let matchingTransfers = activeUploads.filter { xfer in
+                guard xfer.isActive else { return false }
+                let blockIDs = [xfer.sourceBlockID, xfer.targetBlockID].compactMap { $0 }
+                if let paneID { return blockIDs.contains(paneID) }
                 if let windowID, let win = sessions.values.flatMap(\.windows).first(where: { $0.id == windowID }) {
-                    return win.blocks[xfer.targetBlockID] != nil
+                    return blockIDs.contains { win.blocks[$0] != nil }
                 }
                 if let sessionID, let sess = sessions[sessionID] {
-                    return sess.windows.contains { $0.blocks[xfer.targetBlockID] != nil }
+                    return sess.windows.contains { win in blockIDs.contains { win.blocks[$0] != nil } }
                 }
                 return false
             }
@@ -964,8 +966,12 @@ public final class PortalStore {
                     label: blk.label,
                     creator_name: blk.creatorName,
                     flavor: blk.flavor,
-                    plugin_name: blk.pluginName
-                )
+                    owner: blk.owner,
+                    ui: blk.ui,
+                    drop: blk.drop
+                ),
+                existingTitle: blk.title,
+                pluginName: blk.pluginName
             )
         }
         func remap(_ node: SplitNode) -> SplitNode {
