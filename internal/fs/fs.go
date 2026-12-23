@@ -429,11 +429,14 @@ func (b *block) Method(ctx context.Context, name string, args json.RawMessage) (
 		}
 		return map[string]any{"send": sends}, nil
 
-	case "capture":
+	case "capture", "format":
 		b.mu.Lock()
 		br := b.browser
 		b.mu.Unlock()
 		if br == nil {
+			if name == "format" {
+				return map[string]any{"content": ""}, nil
+			}
 			return nil, server.ErrNotFound("unknown method: capture")
 		}
 		var in struct {
@@ -500,6 +503,9 @@ func (b *block) Method(ctx context.Context, name string, args json.RawMessage) (
 		return map[string]any{}, nil
 
 	default:
+		if res, handled, err := b.handleRev65BrowserMethod(ctx, info, name, args); handled {
+			return res, err
+		}
 		return nil, server.ErrNotFound("unknown method: " + name)
 	}
 }

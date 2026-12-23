@@ -1,0 +1,25 @@
+{
+  "name": "enter_folder",
+  "description": "Show a folder in the browser. Unlike open_entry, this never opens a file. The call returns before the browser has read the folder. It works only on blocks of the browser flavor. Other blocks answer not_supported.",
+  "invoke": {
+    "method": "com.superlogical.fs.enter_folder"
+  },
+  "args_schema": {
+    "type": "object",
+    "properties": {
+      "path": {
+        "type": "string",
+        "description": "The file or folder to use: an absolute path, a path that starts with ~ for the home directory, or a path relative to the folder on the screen. Defaults to the selected item."
+      }
+    },
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "validation_notes": [
+    "Call it as `com.superlogical.fs.enter_folder` with `session_id`, `block_id`, and this method's own arguments under `args`."
+  ],
+  "creator": "com.superlogical.fs"
+}

@@ -36,12 +36,12 @@ var (
 )
 
 // Parity profile: values cloned from the Rex parity target
-// (rex 1.1.0-preview.2, API revision 64). These are behavior strings that
+// (rex 1.1.0-preview.3, API revision 65). These are behavior strings that
 // programs and third-party Rex clients detect; they are not user-visible
 // brand surfaces and MUST keep Rex's exact values.
 const (
 	// RexVersion is the version of the Rex parity target.
-	RexVersion = "1.1.0-preview.2"
+	RexVersion = "1.1.0-preview.3"
 
 	// TermProgram is the TERM_PROGRAM value set in every terminal.
 	TermProgram = "rex"
@@ -52,7 +52,7 @@ const (
 	XTVersion = "rex " + RexVersion
 
 	// APIRevision is the newest API revision the server speaks.
-	APIRevision = 64
+	APIRevision = 65
 	// APIMinRevision is the oldest.
 	APIMinRevision = 0
 

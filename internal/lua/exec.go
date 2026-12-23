@@ -64,6 +64,12 @@ func (p *procHandle) kill(sig syscall.Signal) {
 	proc := p.cmd.Process
 	p.mu.Unlock()
 	if proc != nil {
+		switch sig {
+		case syscall.SIGTERM, syscall.SIGINT, syscall.SIGQUIT, syscall.SIGKILL:
+			if err := syscall.Kill(-proc.Pid, sig); err == nil {
+				return
+			}
+		}
 		_ = proc.Signal(sig)
 	}
 }
@@ -215,6 +221,7 @@ func parseExecOpts(opts *glua.LTable) execOpts {
 
 func startProcess(argv []string, opts execOpts) (*procHandle, error) {
 	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if opts.cwd != "" {
 		cmd.Dir = opts.cwd
 	}
@@ -246,15 +253,24 @@ func startProcess(argv []string, opts execOpts) (*procHandle, error) {
 	}
 	var timer *time.Timer
 	var killTimer *time.Timer
+	var exited bool
 	if opts.timeout > 0 {
 		timer = time.AfterFunc(opts.timeout, func() {
 			ph.mu.Lock()
+			if exited {
+				ph.mu.Unlock()
+				return
+			}
 			ph.timedOut = true
 			ph.mu.Unlock()
 			ph.kill(syscall.SIGTERM)
-			killTimer = time.AfterFunc(2*time.Second, func() {
-				ph.kill(syscall.SIGKILL)
-			})
+			ph.mu.Lock()
+			if !exited {
+				killTimer = time.AfterFunc(2*time.Second, func() {
+					ph.kill(syscall.SIGKILL)
+				})
+			}
+			ph.mu.Unlock()
 		})
 	}
 	go func() {
@@ -262,16 +278,18 @@ func startProcess(argv []string, opts execOpts) (*procHandle, error) {
 		if timer != nil {
 			timer.Stop()
 		}
-		if killTimer != nil {
-			killTimer.Stop()
-		}
 		ph.mu.Lock()
+		exited = true
+		kt := killTimer
 		res := execResult{
 			Stdout:   ph.stdout.String(),
 			Stderr:   ph.stderr.String(),
 			TimedOut: ph.timedOut,
 		}
 		ph.mu.Unlock()
+		if kt != nil {
+			kt.Stop()
+		}
 		if err != nil {
 			var ee *exec.ExitError
 			if errors.As(err, &ee) {
@@ -387,6 +405,23 @@ func (r *Runtime) registerExec(rex *glua.LTable) {
 		L.Push(glua.LNil)
 		L.Push(glua.LString("no session available"))
 		return 2
+	}))
+
+	execTbl.RawSetString("login_path", L.NewFunction(func(L *glua.LState) int {
+		shell := os.Getenv("SHELL")
+		if shell == "" {
+			shell = "/bin/sh"
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, shell, "-l", "-c", `printf %s "$PATH"`)
+		out, err := cmd.Output()
+		if err != nil || len(out) == 0 {
+			L.Push(glua.LString(os.Getenv("PATH")))
+			return 1
+		}
+		L.Push(glua.LString(string(out)))
+		return 1
 	}))
 
 	rex.RawSetString("exec", execTbl)

@@ -1,0 +1,25 @@
+{
+  "name": "copy_path",
+  "description": "Copy the path of a file or folder to the clipboard of the person using the browser. The path does not have to exist. It works only on blocks of the browser flavor. Other blocks answer not_supported.",
+  "invoke": {
+    "method": "com.superlogical.fs.copy_path"
+  },
+  "args_schema": {
+    "type": "object",
+    "properties": {
+      "path": {
+        "type": "string",
+        "description": "The file or folder to use: an absolute path, a path that starts with ~ for the home directory, or a path relative to the folder on the screen. Defaults to the selected item."
+      }
+    },
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "validation_notes": [
+    "Call it as `com.superlogical.fs.copy_path` with `session_id`, `block_id`, and this method's own arguments under `args`."
+  ],
+  "creator": "com.superlogical.fs"
+}

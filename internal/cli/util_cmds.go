@@ -12,18 +12,31 @@ import (
 )
 
 func newEventsCmd(gf *GlobalFlags) *cobra.Command {
-	var scope string
+	var scope, sessRef string
+	var all, asJSON bool
 	cmd := &cobra.Command{
 		Use:   "events",
 		Short: "Stream server events as JSON lines",
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			_ = asJSON
+			if all {
+				scope = "all"
+			}
 			ctx := cmd.Context()
 			c, err := gf.dial(ctx)
 			if err != nil {
 				return err
 			}
 			defer c.Close()
-			if err := c.Call(ctx, "session.attach_all", map[string]any{"event_scope": scope}, &map[string]any{}); err != nil {
+			if sessRef != "" && !all {
+				sid, err := resolveSessionID(ctx, c, sessRef)
+				if err != nil {
+					return err
+				}
+				if err := c.Call(ctx, "session.attach", map[string]any{"session_id": sid}, &map[string]any{}); err != nil {
+					return err
+				}
+			} else if err := c.Call(ctx, "session.attach_all", map[string]any{"event_scope": scope}, &map[string]any{}); err != nil {
 				return err
 			}
 			for {
@@ -43,6 +56,9 @@ func newEventsCmd(gf *GlobalFlags) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&scope, "scope", "all", "event scope (session or all)")
+	cmd.Flags().StringVarP(&sessRef, "session", "s", "", "stream events for SESSION")
+	cmd.Flags().BoolVar(&all, "all", false, "stream events from every session")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "output events as JSON lines")
 	return cmd
 }
 

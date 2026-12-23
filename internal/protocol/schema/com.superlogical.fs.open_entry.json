@@ -1,0 +1,25 @@
+{
+  "name": "open_entry",
+  "description": "Open a file or folder, as the Enter key does. A folder is shown in the browser. A file is opened in another block. A device, socket or pipe cannot be opened, so its path is copied to the clipboard instead. The call returns before the folder or file has opened. If that fails, the browser shows a message. Only one file can open at a time, so a call can fail with the error code conflict. It works only on blocks of the browser flavor. Other blocks answer not_supported.",
+  "invoke": {
+    "method": "com.superlogical.fs.open_entry"
+  },
+  "args_schema": {
+    "type": "object",
+    "properties": {
+      "path": {
+        "type": "string",
+        "description": "The file or folder to use: an absolute path, a path that starts with ~ for the home directory, or a path relative to the folder on the screen. Defaults to the selected item."
+      }
+    },
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "validation_notes": [
+    "Call it as `com.superlogical.fs.open_entry` with `session_id`, `block_id`, and this method's own arguments under `args`."
+  ],
+  "creator": "com.superlogical.fs"
+}

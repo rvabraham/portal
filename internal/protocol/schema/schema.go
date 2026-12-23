@@ -1,5 +1,5 @@
-// Package schema embeds the verbatim JSON schemas for all 117 API methods
-// (84 core + 33 block) and the 6 block creator metadata definitions.
+// Package schema embeds the verbatim JSON schemas for all 138 API methods
+// (84 core + 54 block) and the 6 block creator metadata definitions.
 package schema
 
 import (
@@ -179,7 +179,7 @@ func CoreMethodNames() ([]string, error) {
 	return out, nil
 }
 
-// AllMethodNames returns all 117 invocable method names sorted.
+// AllMethodNames returns all 138 invocable method names sorted.
 func AllMethodNames() ([]string, error) {
 	c, err := load()
 	if err != nil {
@@ -213,7 +213,7 @@ func IsCoreMethod(name string) bool {
 	return ok
 }
 
-// IsKnownMethod reports whether name is one of the 117 invocable methods.
+// IsKnownMethod reports whether name is one of the 138 invocable methods.
 func IsKnownMethod(name string) bool {
 	_, ok := LookupMethod(name)
 	return ok
@@ -515,7 +515,7 @@ func RenderLLMSTxt() string {
 	fmt.Fprintf(&b, "# Portal Server API Reference (API revision %d)\n\n", brand.APIRevision)
 	fmt.Fprintf(&b, "Portal is wire-compatible with %s (API revisions %d..%d).\n\n", brand.RexVersion, brand.APIMinRevision, brand.APIRevision)
 	b.WriteString("## HTTP & WebSocket Endpoints\n\n")
-	b.WriteString("- `GET /api/help` — full JSON API schema document (all 117 methods)\n")
+	b.WriteString("- `GET /api/help` — full JSON API schema document (all 138 methods)\n")
 	b.WriteString("- `GET /llms.txt` — this plain-text reference\n")
 	b.WriteString("- `GET /llms.html` — HTML version of this reference\n")
 	fmt.Fprintf(&b, "- `WS /api/control` — subprotocol `%s` (JSON control channel)\n", brand.SubprotocolControl)

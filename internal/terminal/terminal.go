@@ -1242,7 +1242,7 @@ func buildSpawnWithToken(shellPath string, login bool, opts options, blockID, ho
 
 // shellWrap builds the shell invocation for a command.
 func shellWrap(shellPath string, login, interactive bool, command []string) []string {
-	// sh -l -i [-c 'command'] runs startup files then the command.
+	// sh -l -i [-c ...] runs startup files then the command.
 	argv := []string{shellPath}
 	if login {
 		argv = append(argv, "-l")
@@ -1250,9 +1250,11 @@ func shellWrap(shellPath string, login, interactive bool, command []string) []st
 	if interactive {
 		argv = append(argv, "-i")
 	}
-	argv = append(argv, "-c")
-	argv = append(argv, strings.Join(command, " "))
-	return argv
+	if len(command) == 1 {
+		return append(argv, "-c", command[0])
+	}
+	argv = append(argv, "-c", `exec "$@"`, shellPath)
+	return append(argv, command...)
 }
 
 func setWinsize(f *os.File, ws unix.Winsize) error {

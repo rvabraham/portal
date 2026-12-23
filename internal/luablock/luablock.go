@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -16,17 +18,28 @@ import (
 	glua "github.com/yuin/gopher-lua"
 
 	"github.com/rvabraham/portal/internal/ghostty"
+	"github.com/rvabraham/portal/internal/lua"
 	"github.com/rvabraham/portal/internal/protocol"
 	"github.com/rvabraham/portal/internal/server"
 	"github.com/rvabraham/portal/internal/tui/luatui"
 )
 
 const (
-	defaultCols     = 80
-	defaultRows     = 24
-	defaultWatchdog = 2 * time.Second
-	vtRingCap       = 256 * 1024
+	defaultCols       = 80
+	defaultRows       = 24
+	defaultWatchdog   = 2 * time.Second
+	defaultAutosave   = 2 * time.Second
+	idleDrawThrottle  = time.Second
+	vtRingCap         = 256 * 1024
 )
+
+// CallbackStat records execution counts and timings for one Lua callback name.
+type CallbackStat struct {
+	Calls   int64 `json:"calls"`
+	Errors  int64 `json:"errors"`
+	TotalNS int64 `json:"total_ns"`
+	MaxNS   int64 `json:"max_ns"`
+}
 
 // Runtime owns a Lua VM hosting custom block creators and instances.
 type Runtime struct {
@@ -34,9 +47,32 @@ type Runtime struct {
 	L        *glua.LState
 	srv      *server.Server
 	watchdog time.Duration
+	deadline time.Time
+	inDraw   bool
+	stateDir string
 	creators map[string]*luaCreator
 	blocks   map[string]*luaBlock
+	stats    map[string]*CallbackStat
+	timers   []*blockTimer
 	closed   bool
+}
+
+type blockTimer struct {
+	rt     *Runtime
+	fn     *glua.LFunction
+	every  bool
+	active bool
+	stopCh chan struct{}
+	once   sync.Once
+}
+
+func (t *blockTimer) cancel() {
+	t.once.Do(func() {
+		t.rt.mu.Lock()
+		t.active = false
+		t.rt.mu.Unlock()
+		close(t.stopCh)
+	})
 }
 
 // NewRuntime creates a Lua custom block runtime bound to srv's creator registry.
@@ -48,9 +84,45 @@ func NewRuntime(srv *server.Server) *Runtime {
 		watchdog: defaultWatchdog,
 		creators: map[string]*luaCreator{},
 		blocks:   map[string]*luaBlock{},
+		stats:    map[string]*CallbackStat{},
 	}
 	rt.installAPI()
 	return rt
+}
+
+// SetStateDir sets the directory used for debounced autosave snapshots of block state.
+func (rt *Runtime) SetStateDir(dir string) {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	rt.stateDir = dir
+}
+
+// CallbackStats returns a snapshot of recorded callback metrics.
+func (rt *Runtime) CallbackStats() map[string]CallbackStat {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	out := make(map[string]CallbackStat, len(rt.stats))
+	for k, v := range rt.stats {
+		out[k] = *v
+	}
+	return out
+}
+
+func (rt *Runtime) recordStatLocked(name string, dur time.Duration, err error) {
+	st, ok := rt.stats[name]
+	if !ok {
+		st = &CallbackStat{}
+		rt.stats[name] = st
+	}
+	st.Calls++
+	ns := dur.Nanoseconds()
+	st.TotalNS += ns
+	if ns > st.MaxNS {
+		st.MaxNS = ns
+	}
+	if err != nil {
+		st.Errors++
+	}
 }
 
 // SetWatchdog configures the maximum execution duration for any Lua callback.
@@ -70,6 +142,8 @@ func (rt *Runtime) Close() {
 		return
 	}
 	rt.closed = true
+	timers := append([]*blockTimer(nil), rt.timers...)
+	rt.timers = nil
 	names := make([]string, 0, len(rt.creators))
 	for n := range rt.creators {
 		names = append(names, n)
@@ -78,6 +152,9 @@ func (rt *Runtime) Close() {
 	rt.L.Close()
 	rt.mu.Unlock()
 
+	for _, t := range timers {
+		t.cancel()
+	}
 	if rt.srv != nil {
 		for _, n := range names {
 			rt.srv.Registry().Remove(n)
@@ -100,6 +177,8 @@ func (rt *Runtime) LoadString(source, name string) error {
 func (rt *Runtime) runWithWatchdogLocked(fn func() error) error {
 	ctx, cancel := context.WithTimeout(context.Background(), rt.watchdog)
 	defer cancel()
+	rt.deadline = time.Now().Add(rt.watchdog)
+	defer func() { rt.deadline = time.Time{} }()
 	rt.L.SetContext(ctx)
 	defer rt.L.SetContext(context.Background())
 	err := fn()
@@ -111,15 +190,29 @@ func (rt *Runtime) runWithWatchdogLocked(fn func() error) error {
 
 func (rt *Runtime) installAPI() {
 	L := rt.L
+	lua.RegisterStdlibExtensions(L)
 	rex := L.NewTable()
 	luatui.Register(L, rex)
 
-	blkTbl := L.NewTable()
-	blkTbl.RawSetString("define", L.NewFunction(func(L *glua.LState) int {
+	jsonTbl := L.NewTable()
+	lua.RegisterJSONExtras(L, jsonTbl)
+	rex.RawSetString("json", jsonTbl)
+
+	lua.RegisterExtras(L, rex, lua.ExtrasHooks{
+		InDraw: func() bool { return rt.inDraw },
+		TimeLeft: func() time.Duration {
+			if rt.deadline.IsZero() {
+				return time.Hour * 24 * 365
+			}
+			return time.Until(rt.deadline)
+		},
+	})
+
+	defineBlockFn := L.NewFunction(func(L *glua.LState) int {
 		tbl := L.CheckTable(1)
 		name := tblStr(tbl, "name")
 		if name == "" {
-			L.RaiseError("rex.block.define: name is required")
+			L.RaiseError("rex.block_type: name is required")
 			return 0
 		}
 		flavor := tblStr(tbl, "flavor")
@@ -169,6 +262,14 @@ func (rt *Runtime) installAPI() {
 				}
 			})
 		}
+		renderFn := tblFn(tbl, "render")
+		if renderFn == nil {
+			renderFn = tblFn(tbl, "draw")
+		}
+		autosave := false
+		if ab, ok := tbl.RawGetString("autosave").(glua.LBool); ok {
+			autosave = bool(ab)
+		}
 
 		cr := &luaCreator{
 			rt:          rt,
@@ -181,10 +282,11 @@ func (rt *Runtime) installAPI() {
 			claims:      claims,
 			methods:     methods,
 			initFn:      tblFn(tbl, "init"),
-			renderFn:    tblFn(tbl, "render"),
+			renderFn:    renderFn,
 			onKeyFn:     tblFn(tbl, "on_key"),
 			onEventFn:   tblFn(tbl, "on_event"),
 			onOpenFn:    tblFn(tbl, "on_open"),
+			autosave:    autosave,
 		}
 		if cr.title == "" {
 			cr.title = name
@@ -194,7 +296,117 @@ func (rt *Runtime) installAPI() {
 			go rt.srv.Registry().Add(cr)
 		}
 		return 0
+	})
+
+	rex.RawSetString("block_type", defineBlockFn)
+	blkTbl := L.NewTable()
+	blkTbl.RawSetString("define", defineBlockFn)
+
+	rex.RawSetString("callbackstats", L.NewFunction(func(L *glua.LState) int {
+		out := L.NewTable()
+		for k, st := range rt.stats {
+			row := L.NewTable()
+			row.RawSetString("calls", glua.LNumber(st.Calls))
+			row.RawSetString("errors", glua.LNumber(st.Errors))
+			row.RawSetString("total_ms", glua.LNumber(float64(st.TotalNS)/1e6))
+			row.RawSetString("max_ms", glua.LNumber(float64(st.MaxNS)/1e6))
+			out.RawSetString(k, row)
+		}
+		L.Push(out)
+		return 1
 	}))
+
+	// Plugin timers run independently without requiring rex.on.
+	addBlockTimer := func(L *glua.LState, every bool) int {
+		secs := float64(L.CheckNumber(1))
+		fn := L.CheckFunction(2)
+		if every && secs <= 0 {
+			L.ArgError(1, "interval must be > 0")
+			return 0
+		}
+		if secs < 0 {
+			secs = 0
+		}
+		d := time.Duration(secs * float64(time.Second))
+		bt := &blockTimer{
+			rt:     rt,
+			fn:     fn,
+			every:  every,
+			active: true,
+			stopCh: make(chan struct{}),
+		}
+		rt.timers = append(rt.timers, bt)
+		go func() {
+			if every {
+				tk := time.NewTicker(d)
+				defer tk.Stop()
+				for {
+					select {
+					case <-bt.stopCh:
+						return
+					case <-tk.C:
+						bt.rt.mu.Lock()
+						if bt.rt.closed || !bt.active {
+							bt.rt.mu.Unlock()
+							return
+						}
+						start := time.Now()
+						err := bt.rt.runWithWatchdogLocked(func() error {
+							return bt.rt.L.CallByParam(glua.P{Fn: bt.fn, NRet: 0, Protect: true})
+						})
+						bt.rt.recordStatLocked("timer", time.Since(start), err)
+						for _, b := range bt.rt.blocks {
+							b.scheduleAutosave()
+							b.renderThrottledLocked()
+						}
+						bt.rt.mu.Unlock()
+					}
+				}
+			} else {
+				tmr := time.NewTimer(d)
+				defer tmr.Stop()
+				select {
+				case <-bt.stopCh:
+					return
+				case <-tmr.C:
+					bt.rt.mu.Lock()
+					if bt.rt.closed || !bt.active {
+						bt.rt.mu.Unlock()
+						return
+					}
+					bt.active = false
+					start := time.Now()
+					err := bt.rt.runWithWatchdogLocked(func() error {
+						return bt.rt.L.CallByParam(glua.P{Fn: bt.fn, NRet: 0, Protect: true})
+					})
+					bt.rt.recordStatLocked("timer", time.Since(start), err)
+					for _, b := range bt.rt.blocks {
+						b.scheduleAutosave()
+						b.renderThrottledLocked()
+					}
+					bt.rt.mu.Unlock()
+				}
+			}
+		}()
+		ud := L.NewUserData()
+		ud.Value = bt
+		mt := L.NewTable()
+		methods := L.NewTable()
+		methods.RawSetString("cancel", L.NewFunction(func(L *glua.LState) int {
+			bt.cancel()
+			return 0
+		}))
+		methods.RawSetString("active", L.NewFunction(func(L *glua.LState) int {
+			L.Push(glua.LBool(bt.active))
+			return 1
+		}))
+		mt.RawSetString("__index", methods)
+		L.SetMetatable(ud, mt)
+		L.Push(ud)
+		return 1
+	}
+	rex.RawSetString("after", L.NewFunction(func(L *glua.LState) int { return addBlockTimer(L, false) }))
+	rex.RawSetString("every", L.NewFunction(func(L *glua.LState) int { return addBlockTimer(L, true) }))
 
 	// rex.block.call(block_id, method, args_table)
 	blkTbl.RawSetString("call", L.NewFunction(func(L *glua.LState) int {
@@ -274,6 +486,7 @@ type luaCreator struct {
 	onKeyFn     *glua.LFunction
 	onEventFn   *glua.LFunction
 	onOpenFn    *glua.LFunction
+	autosave    bool
 }
 
 func (c *luaCreator) Name() string        { return c.name }
@@ -344,7 +557,71 @@ type luaBlock struct {
 	cols   int
 	rows   int
 
-	state *glua.LTable // protected by cr.rt.mu
+	state      *glua.LTable // protected by cr.rt.mu
+	lastDrawAt time.Time
+	saveTimer  *time.Timer
+	saveMu     sync.Mutex
+}
+
+func (b *luaBlock) statePath() string {
+	dir := b.cr.rt.stateDir
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, "luablock-"+b.blockID+".json")
+}
+
+func (b *luaBlock) scheduleAutosave() {
+	if !b.cr.autosave {
+		return
+	}
+	b.saveMu.Lock()
+	defer b.saveMu.Unlock()
+	if b.saveTimer != nil {
+		b.saveTimer.Reset(defaultAutosave)
+		return
+	}
+	b.saveTimer = time.AfterFunc(defaultAutosave, func() {
+		_ = b.SaveState()
+	})
+}
+
+// SaveState persists b.state to stateDir/luablock-<id>.json when autosave and stateDir are configured.
+func (b *luaBlock) SaveState() error {
+	rt := b.cr.rt
+	rt.mu.Lock()
+	if rt.closed || b.state == nil {
+		rt.mu.Unlock()
+		return nil
+	}
+	p := b.statePath()
+	if p == "" {
+		rt.mu.Unlock()
+		return nil
+	}
+	val, err := lua.ToJSONValue(b.state)
+	rt.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(val)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(p, raw, 0o600)
+}
+
+func (b *luaBlock) renderThrottledLocked() {
+	b.mu.Lock()
+	hasConns := len(b.conns) > 0
+	b.mu.Unlock()
+	if !hasConns && !b.lastDrawAt.IsZero() && time.Since(b.lastDrawAt) < idleDrawThrottle {
+		return
+	}
+	b.renderLocked()
 }
 
 func (b *luaBlock) SetEmitter(emit func(name string, payload any)) { b.emit = emit }
@@ -379,17 +656,31 @@ func (b *luaBlock) Start(ctx context.Context, blockID string) error {
 		if len(b.options) > 0 {
 			_ = json.Unmarshal(b.options, &opts)
 		}
-		if err := rt.runWithWatchdogLocked(func() error {
+		start := time.Now()
+		err := rt.runWithWatchdogLocked(func() error {
 			return rt.L.CallByParam(glua.P{Fn: b.cr.initFn, NRet: 0, Protect: true}, b.state, goToLua(rt.L, opts))
-		}); err != nil {
+		})
+		rt.recordStatLocked("init", time.Since(start), err)
+		if err != nil {
 			return err
 		}
 	}
 	b.renderLocked()
+	b.scheduleAutosave()
 	return nil
 }
 
 func (b *luaBlock) Close(reason string) error {
+	b.saveMu.Lock()
+	if b.saveTimer != nil {
+		b.saveTimer.Stop()
+		b.saveTimer = nil
+	}
+	b.saveMu.Unlock()
+	if b.cr.autosave {
+		_ = b.SaveState()
+	}
+
 	b.cr.rt.mu.Lock()
 	delete(b.cr.rt.blocks, b.blockID)
 	b.cr.rt.mu.Unlock()
@@ -422,7 +713,7 @@ func (b *luaBlock) DataRef(id string) (server.DataProvider, bool) {
 
 func (b *luaBlock) Method(ctx context.Context, name string, args json.RawMessage) (any, error) {
 	switch name {
-	case "capture":
+	case "capture", "format":
 		var in struct {
 			Format string `json:"format"`
 			Unwrap bool   `json:"unwrap"`
@@ -470,11 +761,15 @@ func (b *luaBlock) Method(ctx context.Context, name string, args json.RawMessage
 		b.cr.rt.mu.Lock()
 		defer b.cr.rt.mu.Unlock()
 		if b.cr.onKeyFn != nil && in.Key != "" {
-			if err := b.cr.rt.runWithWatchdogLocked(func() error {
+			start := time.Now()
+			err := b.cr.rt.runWithWatchdogLocked(func() error {
 				return b.cr.rt.L.CallByParam(glua.P{Fn: b.cr.onKeyFn, NRet: 0, Protect: true}, b.state, glua.LString(in.Key))
-			}); err != nil {
+			})
+			b.cr.rt.recordStatLocked("on_key", time.Since(start), err)
+			if err != nil {
 				return nil, err
 			}
+			b.scheduleAutosave()
 			b.renderLocked()
 		}
 		return map[string]any{}, nil
@@ -494,12 +789,16 @@ func (b *luaBlock) Method(ctx context.Context, name string, args json.RawMessage
 		if b.cr.onKeyFn != nil {
 			for i := 0; i < len(s); i++ {
 				ch := string(s[i])
-				if err := b.cr.rt.runWithWatchdogLocked(func() error {
+				start := time.Now()
+				err := b.cr.rt.runWithWatchdogLocked(func() error {
 					return b.cr.rt.L.CallByParam(glua.P{Fn: b.cr.onKeyFn, NRet: 0, Protect: true}, b.state, glua.LString(ch))
-				}); err != nil {
+				})
+				b.cr.rt.recordStatLocked("on_key", time.Since(start), err)
+				if err != nil {
 					return nil, err
 				}
 			}
+			b.scheduleAutosave()
 			b.renderLocked()
 		}
 		return map[string]any{}, nil
@@ -518,7 +817,8 @@ func (b *luaBlock) callMethodLocked(name string, args json.RawMessage) (any, err
 			_ = json.Unmarshal(args, &argVal)
 		}
 		var ret glua.LValue
-		if err := rt.runWithWatchdogLocked(func() error {
+		start := time.Now()
+		err := rt.runWithWatchdogLocked(func() error {
 			err := rt.L.CallByParam(glua.P{Fn: b.cr.onOpenFn, NRet: 1, Protect: true}, b.state, goToLua(rt.L, argVal))
 			if err != nil {
 				return err
@@ -526,9 +826,12 @@ func (b *luaBlock) callMethodLocked(name string, args json.RawMessage) (any, err
 			ret = rt.L.Get(-1)
 			rt.L.Pop(1)
 			return nil
-		}); err != nil {
+		})
+		rt.recordStatLocked("on_open", time.Since(start), err)
+		if err != nil {
 			return nil, err
 		}
+		b.scheduleAutosave()
 		b.renderLocked()
 		if ret == glua.LNil {
 			return map[string]any{}, nil
@@ -545,7 +848,8 @@ func (b *luaBlock) callMethodLocked(name string, args json.RawMessage) (any, err
 		_ = json.Unmarshal(args, &argVal)
 	}
 	var ret glua.LValue
-	if err := rt.runWithWatchdogLocked(func() error {
+	start := time.Now()
+	err := rt.runWithWatchdogLocked(func() error {
 		err := rt.L.CallByParam(glua.P{Fn: fn, NRet: 1, Protect: true}, b.state, goToLua(rt.L, argVal))
 		if err != nil {
 			return err
@@ -553,9 +857,12 @@ func (b *luaBlock) callMethodLocked(name string, args json.RawMessage) (any, err
 		ret = rt.L.Get(-1)
 		rt.L.Pop(1)
 		return nil
-	}); err != nil {
+	})
+	rt.recordStatLocked("method:"+name, time.Since(start), err)
+	if err != nil {
 		return nil, err
 	}
+	b.scheduleAutosave()
 	b.renderLocked()
 	if ret == glua.LNil {
 		return map[string]any{}, nil
@@ -569,6 +876,8 @@ func (b *luaBlock) renderLocked() {
 	}
 	rt := b.cr.rt
 	var screen string
+	start := time.Now()
+	rt.inDraw = true
 	err := rt.runWithWatchdogLocked(func() error {
 		if err := rt.L.CallByParam(glua.P{Fn: b.cr.renderFn, NRet: 1, Protect: true}, b.state); err != nil {
 			return err
@@ -578,6 +887,9 @@ func (b *luaBlock) renderLocked() {
 		screen = res.String()
 		return nil
 	})
+	rt.inDraw = false
+	rt.recordStatLocked("render", time.Since(start), err)
+	b.lastDrawAt = time.Now()
 	if err != nil {
 		screen = "luablock render error: " + err.Error()
 	}

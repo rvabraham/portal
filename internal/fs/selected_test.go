@@ -46,6 +46,19 @@ func TestFSSelectedMethod(t *testing.T) {
 	}
 	defer brBlk.Close("request")
 
+	// Unattached browser with no active selection returns {} (matching Rex rev 65).
+	emptyRes, err := brBlk.Method(context.Background(), "selected", nil)
+	if err != nil {
+		t.Fatalf("selected (initial): %v", err)
+	}
+	if emptyRaw, _ := json.Marshal(emptyRes); string(emptyRaw) != "{}" {
+		t.Fatalf("expected {} when no UI selection is active, got %s", emptyRaw)
+	}
+
+	// Selecting the first item activates selection and returns a.csv metadata.
+	if _, err := brBlk.Method(context.Background(), "select_first", nil); err != nil {
+		t.Fatalf("select_first: %v", err)
+	}
 	res, err := brBlk.Method(context.Background(), "selected", nil)
 	if err != nil {
 		t.Fatalf("selected: %v", err)

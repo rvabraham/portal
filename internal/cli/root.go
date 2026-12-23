@@ -82,11 +82,11 @@ func NewRootCommand() *cobra.Command {
 }
 
 func (g *GlobalFlags) endpoint() string {
-	if g.Host != "" {
-		return transport.ResolveHostAlias(g.Host, "")
-	}
 	if g.Server != "" {
 		return transport.ResolveHostAlias(g.Server, "")
+	}
+	if g.Host != "" {
+		return transport.ResolveHostAlias(g.Host, "")
 	}
 	if v := strings.TrimSpace(os.Getenv(brand.EnvServer)); v != "" {
 		return v
@@ -115,7 +115,7 @@ func (g *GlobalFlags) dial(ctx context.Context, features ...string) (*client.Cli
 		return c, nil
 	}
 	// Only autostart for the default local Unix socket when enabled.
-	if !g.Autostart || g.Server != "" || g.Host != "" {
+	if !g.Autostart || g.Server != "" || (g.Host != "" && !strings.EqualFold(g.Host, "local")) {
 		return nil, err
 	}
 	scheme, sockPath := transport.ParseEndpoint(ep)
