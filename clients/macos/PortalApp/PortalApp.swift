@@ -5,7 +5,9 @@ struct PortalApp: App {
     @State private var controller = AppController()
 
     init() {
-        if let dir = PortalSnapshotRunner.argumentOutputDir() {
+        if let cfg = PortalSnapshotRunner.liveSmokeArguments() {
+            PortalSnapshotRunner.runLiveSmokeAndExit(socketPath: cfg.socketPath, outputDir: cfg.outputDir)
+        } else if let dir = PortalSnapshotRunner.argumentOutputDir() {
             PortalSnapshotRunner.runAndExit(outputDir: dir)
         }
     }
@@ -27,7 +29,7 @@ struct PortalApp: App {
             CommandGroup(replacing: .newItem) {
                 Button("New Session") { controller.performAction("session.new") }
                     .keyboardShortcut("n", modifiers: [.command])
-                Button("New Tab") { controller.performAction("session.tab.new") }
+                Button("New Tab") { controller.performAction("client.tab.new") }
                     .keyboardShortcut("t", modifiers: [.command])
                 Button("Switch Session…") { controller.performAction("session.switch") }
                     .keyboardShortcut("k", modifiers: [.command])
@@ -72,13 +74,13 @@ struct PortalApp: App {
                     .keyboardShortcut("0", modifiers: [.command])
             }
             CommandMenu("Navigate") {
-                Button("Back") { controller.performAction("client.navigation.back") }
+                Button("Back") { controller.performAction("client.navigate.back") }
                     .keyboardShortcut("[", modifiers: [.command])
-                Button("Forward") { controller.performAction("client.navigation.forward") }
+                Button("Forward") { controller.performAction("client.navigate.forward") }
                     .keyboardShortcut("]", modifiers: [.command])
                 Divider()
-                Button("Previous Tab") { controller.performAction("session.tab.previous") }
-                Button("Next Tab") { controller.performAction("session.tab.next") }
+                Button("Previous Tab") { controller.performAction("client.tab.previous") }
+                Button("Next Tab") { controller.performAction("client.tab.next") }
             }
         }
 

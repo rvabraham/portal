@@ -7,6 +7,9 @@ public enum MigrationSource: String, CaseIterable, Codable, Sendable {
     case ghostty
     case wezterm
     case kitty
+    case alacritty
+    case herdr
+    case zellij
 }
 
 public enum CmdKPolicy: String, Codable, Sendable {
@@ -77,14 +80,14 @@ public struct MigrationInput: Sendable {
     }
 }
 
-/// Clean-room migration engine converting tmux, iTerm2, Ghostty, WezTerm, and Kitty configs
+/// Clean-room migration engine converting tmux, iTerm2, Ghostty, WezTerm, Kitty, Alacritty, Herdr, and Zellij configs
 /// into validated `init.lua` (`rex.bind(...)`) while enforcing the macOS reserved-key blacklist.
 public enum MigrationEngine {
     public static func migrate(
         inputs: [MigrationInput],
         cmdKPolicy: CmdKPolicy = .picker,
         pickerKey: String = "cmd+alt+k",
-        preferenceOrder: [MigrationSource] = [.ghostty, .iterm2, .kitty, .wezterm, .tmux]
+        preferenceOrder: [MigrationSource] = [.ghostty, .iterm2, .kitty, .wezterm, .alacritty, .zellij, .herdr, .tmux]
     ) -> MigrationResult {
         var candidates: [MigrationBinding] = []
         var skipped: [MigrationSkippedItem] = []
@@ -103,6 +106,12 @@ public enum MigrationEngine {
                 parsed = parseKitty(input.content, fileName: input.fileName)
             case .wezterm:
                 parsed = parseWezTerm(input.content, fileName: input.fileName)
+            case .alacritty:
+                parsed = parseAlacritty(input.content, fileName: input.fileName)
+            case .herdr:
+                parsed = parseHerdr(input.content, fileName: input.fileName)
+            case .zellij:
+                parsed = parseZellij(input.content, fileName: input.fileName)
             }
             candidates.append(contentsOf: parsed.bindings)
             skipped.append(contentsOf: parsed.skipped)
@@ -583,5 +592,211 @@ public enum MigrationEngine {
         if lower.contains("activatecommandpalette") { return ("client.palette.toggle", [:]) }
         if lower.contains("search(") { return ("client.find.open", [:]) }
         return nil
+    }
+
+    // MARK: - Alacritty (TOML)
+
+    private static func parseAlacritty(_ content: String, fileName: String) -> ([MigrationBinding], [MigrationSkippedItem], Set<String>) {
+        var bindings: [MigrationBinding] = []
+        var skipped: [MigrationSkippedItem] = []
+        // Match TOML inline table entries: { key = "N", mods = "Command", action = "SpawnNewInstance" }
+        let inlinePattern = #"\{[^}]*\bkey\s*=\s*"([^"]+)"[^}]*\}"#
+        if let regex = try? NSRegularExpression(pattern: inlinePattern) {
+            let ns = content as NSString
+            let matches = regex.matches(in: content, range: NSRange(location: 0, length: ns.length))
+            for match in matches {
+                let snippet = ns.substring(with: match.range)
+                let keyVal = firstCapture(#"key\s*=\s*"([^"]+)""#, in: snippet) ?? ""
+                let modsVal = firstCapture(#"mods\s*=\s*"([^"]+)""#, in: snippet) ?? ""
+                let actionVal = firstCapture(#"action\s*=\s*"([^"]+)""#, in: snippet) ?? ""
+                guard !keyVal.isEmpty, !actionVal.isEmpty else { continue }
+                let chord = normalizeAlacrittyChord(key: keyVal, mods: modsVal)
+                if let mapped = mapAlacrittyAction(actionVal) {
+                    bindings.append(MigrationBinding(
+                        source: .alacritty, location: fileName, originalLine: snippet,
+                        key: chord, action: mapped.action, args: mapped.args
+                    ))
+                } else {
+                    skipped.append(MigrationSkippedItem(
+                        source: .alacritty, location: fileName, originalLine: snippet,
+                        reason: "Alacritty action '\(actionVal)' has no direct Portal counterpart."
+                    ))
+                }
+            }
+        }
+        // Also match [[keyboard.bindings]] stanza blocks.
+        let blocks = content.components(separatedBy: "[[keyboard.bindings]]").dropFirst()
+        for (idx, rawBlock) in blocks.enumerated() {
+            let stanza = rawBlock.components(separatedBy: "\n[").first ?? rawBlock
+            let keyVal = firstCapture(#"key\s*=\s*"([^"]+)""#, in: stanza) ?? ""
+            let modsVal = firstCapture(#"mods\s*=\s*"([^"]+)""#, in: stanza) ?? ""
+            let actionVal = firstCapture(#"action\s*=\s*"([^"]+)""#, in: stanza) ?? ""
+            guard !keyVal.isEmpty, !actionVal.isEmpty else { continue }
+            let chord = normalizeAlacrittyChord(key: keyVal, mods: modsVal)
+            let loc = "\(fileName):binding[\(idx + 1)]"
+            if let mapped = mapAlacrittyAction(actionVal) {
+                bindings.append(MigrationBinding(
+                    source: .alacritty, location: loc, originalLine: "key=\(keyVal) mods=\(modsVal) action=\(actionVal)",
+                    key: chord, action: mapped.action, args: mapped.args
+                ))
+            } else {
+                skipped.append(MigrationSkippedItem(
+                    source: .alacritty, location: loc, originalLine: "key=\(keyVal) mods=\(modsVal) action=\(actionVal)",
+                    reason: "Alacritty action '\(actionVal)' has no direct Portal counterpart."
+                ))
+            }
+        }
+        return (bindings, skipped, [])
+    }
+
+    private static func normalizeAlacrittyChord(key: String, mods: String) -> String {
+        let modTokens = mods
+            .split(separator: "|")
+            .map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+            .map { token -> String in
+                switch token {
+                case "command", "super": return "cmd"
+                case "control": return "ctrl"
+                case "option", "alt": return "alt"
+                case "shift": return "shift"
+                default: return token
+                }
+            }
+        let k = key.lowercased()
+        return ReservedKeyBlacklist.normalizeChord((modTokens + [k]).joined(separator: "+"))
+    }
+
+    private static func mapAlacrittyAction(_ raw: String) -> (action: String, args: [String: String])? {
+        switch raw.lowercased() {
+        case "spawnnewwindow", "spawnnewinstance", "createnewtab", "newtab": return ("client.tab.new", [:])
+        case "quit", "close": return ("client.tab.close", [:])
+        case "copy": return ("pane.copy", [:])
+        case "paste": return ("pane.paste", [:])
+        case "increasefontsize": return ("client.font.increase", [:])
+        case "decreasefontsize": return ("client.font.decrease", [:])
+        case "resetfontsize": return ("client.font.reset", [:])
+        case "togglefullscreen": return ("client.window.fullscreen.toggle", [:])
+        case "searchforward", "searchbackward": return ("client.find.open", [:])
+        case "clearhistory": return ("com.superlogical.terminal.clear", [:])
+        case "togglevimode": return ("pane.copy_mode.enter", [:])
+        case "selectnexttab": return ("client.tab.next", [:])
+        case "selectprevioustab": return ("client.tab.previous", [:])
+        default: return nil
+        }
+    }
+
+    // MARK: - Herdr (TOML / INI keybindings)
+
+    private static func parseHerdr(_ content: String, fileName: String) -> ([MigrationBinding], [MigrationSkippedItem], Set<String>) {
+        var bindings: [MigrationBinding] = []
+        var skipped: [MigrationSkippedItem] = []
+        for (lineIdx, rawLine) in content.components(separatedBy: .newlines).enumerated() {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            if trimmed.isEmpty || trimmed.hasPrefix("#") || trimmed.hasPrefix("[") { continue }
+            let parts = trimmed.split(separator: "=", maxSplits: 1)
+            guard parts.count == 2 else { continue }
+            let rawKey = parts[0].trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+            let rawAct = parts[1].trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+            let chord = ReservedKeyBlacklist.normalizeChord(rawKey)
+            let loc = "\(fileName):\(lineIdx + 1)"
+            if let mapped = mapHerdrAction(rawAct) {
+                bindings.append(MigrationBinding(
+                    source: .herdr, location: loc, originalLine: trimmed,
+                    key: chord, action: mapped.action, args: mapped.args
+                ))
+            } else if rawKey.contains("+") || rawKey.lowercased().hasPrefix("ctrl") || rawKey.lowercased().hasPrefix("cmd") {
+                skipped.append(MigrationSkippedItem(
+                    source: .herdr, location: loc, originalLine: trimmed,
+                    reason: "Herdr action '\(rawAct)' has no direct Portal counterpart."
+                ))
+            }
+        }
+        return (bindings, skipped, [])
+    }
+
+    private static func mapHerdrAction(_ raw: String) -> (action: String, args: [String: String])? {
+        switch raw.lowercased() {
+        case "new_tab", "tab.new", "client.tab.new": return ("client.tab.new", [:])
+        case "close_tab", "tab.close", "client.tab.close": return ("client.tab.close", [:])
+        case "next_tab", "tab.next", "client.tab.next": return ("client.tab.next", [:])
+        case "prev_tab", "previous_tab", "tab.previous", "client.tab.previous": return ("client.tab.previous", [:])
+        case "split_right", "split_horizontal", "pane.split.right": return ("pane.split", ["direction": "right"])
+        case "split_down", "split_vertical", "pane.split.down": return ("pane.split", ["direction": "down"])
+        case "close_pane", "pane.close": return ("pane.close", [:])
+        case "zoom_pane", "pane.zoom": return ("pane.zoom", [:])
+        case "new_session", "session.new": return ("session.new", [:])
+        case "switch_session", "session.switch": return ("session.switch", [:])
+        case "command_palette", "palette": return ("client.palette.toggle", [:])
+        case "toggle_sidebar", "sidebar": return ("client.sidebar.toggle", [:])
+        default: return nil
+        }
+    }
+
+    // MARK: - Zellij (KDL)
+
+    private static func parseZellij(_ content: String, fileName: String) -> ([MigrationBinding], [MigrationSkippedItem], Set<String>) {
+        var bindings: [MigrationBinding] = []
+        var skipped: [MigrationSkippedItem] = []
+        var modes: Set<String> = []
+        let bindPattern = #"bind\s+"([^"]+)"\s*\{([^}]*)\}"#
+        guard let regex = try? NSRegularExpression(pattern: bindPattern) else {
+            return ([], [], [])
+        }
+        let ns = content as NSString
+        for match in regex.matches(in: content, range: NSRange(location: 0, length: ns.length)) {
+            let orig = ns.substring(with: match.range)
+            let rawKey = ns.substring(with: match.range(at: 1))
+                .lowercased()
+                .replacingOccurrences(of: " ", with: "+")
+            let body = ns.substring(with: match.range(at: 2)).trimmingCharacters(in: .whitespacesAndNewlines)
+            let chord = ReservedKeyBlacklist.normalizeChord(rawKey)
+            if let mapped = mapZellijAction(body, modes: &modes) {
+                bindings.append(MigrationBinding(
+                    source: .zellij, location: fileName, originalLine: orig,
+                    key: chord, action: mapped.action, args: mapped.args
+                ))
+            } else {
+                skipped.append(MigrationSkippedItem(
+                    source: .zellij, location: fileName, originalLine: orig,
+                    reason: "Zellij action '\(body)' has no direct Portal counterpart."
+                ))
+            }
+        }
+        return (bindings, skipped, modes)
+    }
+
+    private static func mapZellijAction(_ raw: String, modes: inout Set<String>) -> (action: String, args: [String: String])? {
+        let lower = raw.lowercased()
+        if lower.contains("newtab") { return ("client.tab.new", [:]) }
+        if lower.contains("closetab") { return ("client.tab.close", [:]) }
+        if lower.contains("gotonexttab") { return ("client.tab.next", [:]) }
+        if lower.contains("gotoprevioustab") { return ("client.tab.previous", [:]) }
+        if lower.contains("newpane \"right\"") { return ("pane.split", ["direction": "right"]) }
+        if lower.contains("newpane \"down\"") || lower.contains("newpane;") || lower.hasPrefix("newpane") {
+            return ("pane.split", ["direction": "down"])
+        }
+        if lower.contains("closefocus") { return ("pane.close", [:]) }
+        if lower.contains("togglefocusfullscreen") { return ("pane.zoom", [:]) }
+        if lower.contains("togglefloatingpanes") { return ("pane.float", [:]) }
+        if lower.contains("movefocus \"left\"") { return ("pane.focus.left", [:]) }
+        if lower.contains("movefocus \"right\"") { return ("pane.focus.right", [:]) }
+        if lower.contains("movefocus \"up\"") { return ("pane.focus.up", [:]) }
+        if lower.contains("movefocus \"down\"") { return ("pane.focus.down", [:]) }
+        if lower.contains("editscrollback") { return ("pane.copy_mode.enter", [:]) }
+        if lower.contains("switchtomode") {
+            if let modeName = firstCapture(#"switchtomode\s+"([^"]+)""#, in: lower) {
+                modes.insert(modeName)
+                return ("client.mode.enter", ["name": modeName])
+            }
+        }
+        return nil
+    }
+
+    private static func firstCapture(_ pattern: String, in text: String) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { return nil }
+        let ns = text as NSString
+        guard let match = regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)),
+              match.numberOfRanges > 1 else { return nil }
+        return ns.substring(with: match.range(at: 1))
     }
 }

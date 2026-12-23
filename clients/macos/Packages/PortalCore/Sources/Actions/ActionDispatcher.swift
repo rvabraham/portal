@@ -216,6 +216,13 @@ public final class ActionDispatcher {
         var out = args
         switch id {
         case "session.new_on_host": return ("session.new.on_host", out)
+        case "session.tab.new": return ("client.tab.new", out)
+        case "session.tab.close": return ("client.tab.close", out)
+        case "session.tab.duplicate": return ("client.tab.duplicate", out)
+        case "session.tab.previous": return ("client.tab.previous", out)
+        case "session.tab.next": return ("client.tab.next", out)
+        case "client.navigation.back": return ("client.navigate.back", out)
+        case "client.navigation.forward": return ("client.navigate.forward", out)
         case "client.tab.reopen": return ("session.undo_close", out)
         case "client.edit.copy": return ("pane.copy", out)
         case "client.edit.paste", "client.edit.paste_plain": return ("pane.paste", out)

@@ -25,7 +25,7 @@ public enum PortalProtocol {
     public static let creatorTunnel = "com.superlogical.tunnel"
     public static let creatorOnboarding = "com.superlogical.onboarding"
 
-    public static let apiRevision = 64
+    public static let apiRevision = 65
     public static let apiMinRevision = 0
     public static let clientMinSupportedRevision = 0
     public static let maxMessageBytes = 1 << 20
@@ -76,6 +76,7 @@ public enum APIRevisionLog {
         APIRevisionEntry(revision: 62, summary: "com.superlogical.fs.selected query method"),
         APIRevisionEntry(revision: 63, summary: "Viewer multi-item open support"),
         APIRevisionEntry(revision: 64, summary: "com.superlogical.viewer.drop and parity target rex 1.1.0-preview.2 (117 API methods)"),
+        APIRevisionEntry(revision: 65, summary: "21 new com.superlogical.fs.* file browser methods, Confirm before closing, and parity target rex 1.0.2-2514 (138 API methods)"),
     ]
 
     public static func isCompatible(serverMin: Int, serverMax: Int) -> Bool {

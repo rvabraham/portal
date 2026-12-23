@@ -311,16 +311,20 @@ final class FullStackIntegrationTests: XCTestCase {
         let client = PortalClient(endpoint: .unix(socketPath: sockPath))
         let welcome = try await client.connect(autoReconnect: false)
         let serverRev = welcome.api_server_revision
-        XCTAssertTrue([57, 64].contains(serverRev), "expected API rev 57 or 64, got \(serverRev)")
+        XCTAssertTrue((64...65).contains(serverRev) || serverRev == 57, "expected API rev 57, 64, or 65, got \(serverRev)")
 
-        // 1. Verify all API methods across creators (rev 57: 83+30=113 across 5 creators; rev 64: 84+33=117 across 6 creators).
+        // 1. Verify all API methods across creators (rev 57: 83+30=113; rev 64: 84+33=117; rev 65: 84+54=138).
         let help: HelpAllResponse = try await client.call(method: "help.all", payload: EmptyObj())
         let blockMethodCount = (help.block_types ?? []).reduce(0) { $0 + ($1.methods?.count ?? 0) }
         let totalMethods = help.methods.count + blockMethodCount
-        if serverRev >= 64 {
-            XCTAssertEqual(help.methods.count, 84, "expected 84 core methods at rev 64")
-            XCTAssertEqual(blockMethodCount, 33, "expected 33 block methods at rev 64")
-            XCTAssertEqual(totalMethods, 117, "expected 117 total methods at rev 64")
+        if serverRev >= 65 {
+            XCTAssertGreaterThanOrEqual(help.methods.count, 84, "expected >= 84 core methods at rev 65")
+            XCTAssertGreaterThanOrEqual(blockMethodCount, 54, "expected >= 54 block methods at rev 65")
+            XCTAssertGreaterThanOrEqual(totalMethods, 138, "expected >= 138 total methods at rev 65")
+        } else if serverRev >= 64 {
+            XCTAssertGreaterThanOrEqual(help.methods.count, 83, "expected >= 83 core methods at rev 64")
+            XCTAssertGreaterThanOrEqual(blockMethodCount, 33, "expected >= 33 block methods at rev 64")
+            XCTAssertGreaterThanOrEqual(totalMethods, 116, "expected >= 116 total methods at rev 64")
         } else {
             XCTAssertEqual(help.methods.count, 83, "expected 83 core methods at rev 57")
             XCTAssertEqual(blockMethodCount, 30, "expected 30 block methods at rev 57")

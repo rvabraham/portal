@@ -6,6 +6,20 @@ import Observation
 import Settings
 import SplitEngine
 
+public enum CloseConfirmationPolicy: String, CaseIterable, Codable, Sendable {
+    case never
+    case automatic
+    case always
+
+    public var displayName: String {
+        switch self {
+        case .never: return "Never"
+        case .automatic: return "Automatic"
+        case .always: return "Always"
+        }
+    }
+}
+
 public struct HostState: Identifiable, Equatable, Sendable {
     public let id: String
     public var name: String
@@ -177,6 +191,7 @@ public final class PortalStore {
     public var activitySoundVolume: Double = 0.7
     public var terminalNotificationsEnabled: Bool = true
     public var confirmClose: Bool = true
+    public var closeConfirmationPolicy: CloseConfirmationPolicy = .automatic
 
     // Live terminal renderer & input settings
     public var terminalFontFamily: String = "Menlo"
@@ -614,6 +629,12 @@ public final class PortalStore {
             scrollbackLines = max(100, Int(asDouble(10_000)))
         case "confirm.close":
             confirmClose = asBool()
+            closeConfirmationPolicy = confirmClose ? .automatic : .never
+        case "interface.undo_close.confirm":
+            if let policy = CloseConfirmationPolicy(rawValue: value.lowercased()) {
+                closeConfirmationPolicy = policy
+                confirmClose = (policy != .never)
+            }
         case "app.version.update.channel":
             if let ch = ReleaseChannel(rawValue: value.lowercased()) {
                 updateConfig.channel = ch
@@ -872,6 +893,111 @@ public final class PortalStore {
         }
         sess.windows[idx].splitTree = SplitTreeState(root: .leaf(paneID: keep), focusedPaneID: keep)
         sessions[sid] = sess
+    }
+
+    public func closeReason(
+        in windowID: String? = nil,
+        paneID: String? = nil,
+        sessionID: String? = nil,
+        now: Date = Date()
+    ) -> String? {
+        switch closeConfirmationPolicy {
+        case .never:
+            return nil
+        case .always:
+            return "Confirm before closing is set to Always."
+        case .automatic:
+            let matchingTransfers = activeUploads.filter { xfer in
+                guard xfer.isActive else { return false }
+                let blockIDs = [xfer.sourceBlockID, xfer.targetBlockID].compactMap { $0 }
+                if let paneID { return blockIDs.contains(paneID) }
+                if let windowID, let win = sessions.values.flatMap(\.windows).first(where: { $0.id == windowID }) {
+                    return blockIDs.contains { win.blocks[$0] != nil }
+                }
+                if let sessionID, let sess = sessions[sessionID] {
+                    return sess.windows.contains { win in blockIDs.contains { win.blocks[$0] != nil } }
+                }
+                return false
+            }
+            if !matchingTransfers.isEmpty {
+                return "\(matchingTransfers.count) active file transfer\(matchingTransfers.count == 1 ? "" : "s") in progress."
+            }
+
+            let reports = activity.reports.values.filter { rep in
+                if let paneID { return rep.blockID == paneID }
+                if let windowID { return rep.windowID == windowID }
+                if let sessionID { return rep.sessionID == sessionID }
+                return false
+            }
+            for rep in reports {
+                switch rep.state {
+                case .working:
+                    return "\(rep.programName) is still working."
+                case .blocked:
+                    return "\(rep.programName) is waiting for your response."
+                case .error:
+                    return "\(rep.programName) reported an error."
+                case .done:
+                    if now.timeIntervalSince(rep.updatedAt) < 120 {
+                        return "\(rep.programName) just finished."
+                    }
+                case .idle:
+                    continue
+                }
+            }
+            return nil
+        }
+    }
+
+    @discardableResult
+    public func duplicateActiveTab() -> WindowState? {
+        guard let sid = activeSessionID, var sess = sessions[sid], let current = sess.activeWindow else {
+            return nil
+        }
+        let newWID = "win-\(UUID().uuidString.prefix(8).lowercased())"
+        var blockMap: [String: String] = [:]
+        var newBlocks: [String: BlockState] = [:]
+        for (oldBID, blk) in current.blocks {
+            let newBID = "blk-\(UUID().uuidString.prefix(8).lowercased())"
+            blockMap[oldBID] = newBID
+            newBlocks[newBID] = BlockState(
+                from: ViewBlock(
+                    block_id: newBID,
+                    label: blk.label,
+                    creator_name: blk.creatorName,
+                    flavor: blk.flavor,
+                    owner: blk.owner,
+                    ui: blk.ui,
+                    drop: blk.drop
+                ),
+                existingTitle: blk.title,
+                pluginName: blk.pluginName
+            )
+        }
+        func remap(_ node: SplitNode) -> SplitNode {
+            switch node {
+            case .leaf(let pid):
+                return .leaf(paneID: blockMap[pid] ?? pid)
+            case .split(let id, let dir, let ratio, let before, let after):
+                return .split(id: id + "-dup", direction: dir, ratio: ratio, before: remap(before), after: remap(after))
+            }
+        }
+        let newRoot = current.splitTree.root.map(remap)
+        let newFocus = current.splitTree.focusedPaneID.flatMap { blockMap[$0] } ?? newBlocks.keys.sorted().first
+        let dup = WindowState(
+            id: newWID,
+            label: "\(current.label) Copy",
+            splitTree: SplitTreeState(root: newRoot, focusedPaneID: newFocus),
+            blocks: newBlocks
+        )
+        if let idx = sess.windows.firstIndex(where: { $0.id == current.id }) {
+            sess.windows.insert(dup, at: idx + 1)
+        } else {
+            sess.windows.append(dup)
+        }
+        sess.activeWindowID = newWID
+        sessions[sid] = sess
+        return dup
     }
 
     public func createLocalWindow(label: String? = nil) -> WindowState? {

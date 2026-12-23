@@ -50,8 +50,8 @@ public struct BlockActionDefinition: Identifiable, Equatable, Sendable {
     public let argsSpec: String
 }
 
-/// Complete catalog of all 238 macOS Portal dotted action IDs (151 non-setting + 87 setting)
-/// plus all 33 server block actions/methods (`portal actions`, API rev 64).
+/// Complete catalog of all 240 macOS Portal dotted action IDs (152 non-setting + 88 setting)
+/// plus all 54 server block actions/methods (`portal actions`, API rev 65).
 public enum ActionCatalog {
     public static let all: [ActionDefinition] = [
         ActionDefinition(id: "client.window.new", title: "New Window", group: "Window", defaultShortcuts: ["shift+cmd+n"], summary: "", keywords: ["create workspace window"], isSetting: false, kind: .command, enumValues: []),
@@ -101,6 +101,7 @@ public enum ActionCatalog {
         ActionDefinition(id: "client.host.forward_port", title: "Forward Port…", group: "Host", defaultShortcuts: [], summary: "", keywords: ["port forward forwarding tunnel localhost open browser ssh `-L` local remote host"], isSetting: false, kind: .command, enumValues: []),
         ActionDefinition(id: "client.host.close_port_forward", title: "Close Port Forward…", group: "Host", defaultShortcuts: [], summary: "", keywords: ["port forward forwarding tunnel close stop disable remove end kill cancel unforward"], isSetting: false, kind: .command, enumValues: []),
         ActionDefinition(id: "client.tab.new", title: "New Tab", group: "Tab", defaultShortcuts: ["cmd+t"], summary: "", keywords: ["create tab window add"], isSetting: false, kind: .command, enumValues: []),
+        ActionDefinition(id: "client.tab.duplicate", title: "Duplicate Tab", group: "Tab", defaultShortcuts: [], summary: "Duplicates the selected tab and its pane layout.", keywords: ["duplicate clone copy tab window"], isSetting: false, kind: .command, enumValues: []),
         ActionDefinition(id: "client.tab.close", title: "Close Tab", group: "Tab", defaultShortcuts: ["alt+cmd+w"], summary: "", keywords: ["close tab window"], isSetting: false, kind: .command, enumValues: []),
         ActionDefinition(id: "client.tab.close_others", title: "Close Other Tabs", group: "Tab", defaultShortcuts: [], summary: "", keywords: ["close other tabs windows kill only keep"], isSetting: false, kind: .command, enumValues: []),
         ActionDefinition(id: "client.tab.rename", title: "Rename Tab", group: "Tab", defaultShortcuts: [], summary: "", keywords: ["rename tab window name title"], isSetting: false, kind: .command, enumValues: []),
@@ -224,6 +225,7 @@ public enum ActionCatalog {
         ActionDefinition(id: "client.setting.interface.toolbar.auto_hide_toolbar", title: "Toolbar Behavior", group: "Settings", defaultShortcuts: [], summary: "Always shows the toolbar, shows it on hover, or hides it.", keywords: ["always show on hover hidden auto-hide autohide toolbar tab bar title row reveal minimal setting preference"], isSetting: true, kind: .choice, enumValues: ["always_show", "on_hover", "hidden"]),
         ActionDefinition(id: "client.setting.interface.tab_behavior.fill", title: "Tabs Fill Available Space", group: "Settings", defaultShortcuts: [], summary: "Expands horizontal tabs equally to fill the tab bar.", keywords: ["tab width stretch expand full equal width horizontal tabs bar setting preference"], isSetting: true, kind: .toggle, enumValues: []),
         ActionDefinition(id: "client.setting.interface.tab_closing.last_tab", title: "Closing Last Tab", group: "Settings", defaultShortcuts: [], summary: "Chooses whether closing a session's last tab closes the session or keeps it open with no tabs.", keywords: ["closing last tab when the last tab closes final tab empty session keep session open close destroy end session exit setting preference"], isSetting: true, kind: .choice, enumValues: ["close_session", "keep_session"]),
+        ActionDefinition(id: "client.setting.interface.undo_close.confirm", title: "Confirm Before Closing", group: "Settings", defaultShortcuts: [], summary: "Chooses whether closing a tab, pane, or session asks first: never, automatically when a program in it still matters, or always. value is one of never, automatic, or always. The choice to select. Omit to move to the next choice.", keywords: ["confirm before closing ask before closing close confirmation warn prompt are you sure running program close tab close pane close session never automatic always setting preference"], isSetting: true, kind: .choice, enumValues: ["never", "automatic", "always"]),
         ActionDefinition(id: "client.setting.interface.tabs.color", title: "Use Color for Tab Icons", group: "Settings", defaultShortcuts: [], summary: "Chooses when tab icons draw in color.", keywords: ["colour monochrome grayscale tab icons always never active panes tabs setting preference"], isSetting: true, kind: .choice, enumValues: ["always", "active_panes", "active_tabs", "never"]),
         ActionDefinition(id: "client.setting.interface.tabs.shell_icon_theme", title: "Shell Icon Theme", group: "Settings", defaultShortcuts: [], summary: "Chooses how shell icons are colored.", keywords: ["shell colors colours terminal icon palette default use theme accent glyph setting preference"], isSetting: true, kind: .choice, enumValues: ["default", "theme", "theme_accent"]),
         ActionDefinition(id: "client.setting.interface.tabs.count", title: "Tab Icon Count", group: "Settings", defaultShortcuts: [], summary: "Sets how many pane icons a tab shows.", keywords: ["show tab icons count number how many pane icons stack none hide setting preference"], isSetting: true, kind: .number, enumValues: []),
@@ -301,14 +303,35 @@ public enum ActionCatalog {
     public static let groups: [String] = ["Window", "App", "Session", "Host", "Tab", "Pane", "Keys", "Find", "View", "Settings"]
 }
 
-/// All 33 block methods exposed by `portal actions` at API rev 64 (oracle `actions.txt` has 34 lines = 1 header + 33 rows).
+/// All 54 block methods exposed by `portal actions` at API rev 65 (33 at rev 64 + 21 new com.superlogical.fs.* browser actions).
 public enum BlockActionCatalog {
     public static let all: [BlockActionDefinition] = [
         BlockActionDefinition(id: "com.superlogical.audio.status", creator: "com.superlogical.audio", title: "", argsSpec: "object"),
+        BlockActionDefinition(id: "com.superlogical.fs.cancel_read", creator: "com.superlogical.fs", title: "Cancel Folder Read", argsSpec: ""),
+        BlockActionDefinition(id: "com.superlogical.fs.clear_filter", creator: "com.superlogical.fs", title: "Clear Filter", argsSpec: ""),
+        BlockActionDefinition(id: "com.superlogical.fs.close", creator: "com.superlogical.fs", title: "Close Browser", argsSpec: ""),
+        BlockActionDefinition(id: "com.superlogical.fs.copy_folder_path", creator: "com.superlogical.fs", title: "Copy Folder Path", argsSpec: ""),
+        BlockActionDefinition(id: "com.superlogical.fs.copy_path", creator: "com.superlogical.fs", title: "Copy Path", argsSpec: "path?"),
         BlockActionDefinition(id: "com.superlogical.fs.download_begin", creator: "com.superlogical.fs", title: "", argsSpec: "paths, ref, recursive?"),
         BlockActionDefinition(id: "com.superlogical.fs.drag", creator: "com.superlogical.fs", title: "", argsSpec: "at?"),
         BlockActionDefinition(id: "com.superlogical.fs.drop", creator: "com.superlogical.fs", title: "", argsSpec: "at?, items?"),
+        BlockActionDefinition(id: "com.superlogical.fs.enter_folder", creator: "com.superlogical.fs", title: "Enter Folder", argsSpec: "path?"),
+        BlockActionDefinition(id: "com.superlogical.fs.filter", creator: "com.superlogical.fs", title: "Filter Entries", argsSpec: "text"),
+        BlockActionDefinition(id: "com.superlogical.fs.go_home", creator: "com.superlogical.fs", title: "Go Home", argsSpec: ""),
+        BlockActionDefinition(id: "com.superlogical.fs.go_parent", creator: "com.superlogical.fs", title: "Go to Parent Folder", argsSpec: ""),
+        BlockActionDefinition(id: "com.superlogical.fs.go_to", creator: "com.superlogical.fs", title: "Go to Folder", argsSpec: "path"),
+        BlockActionDefinition(id: "com.superlogical.fs.open_entry", creator: "com.superlogical.fs", title: "Open Entry", argsSpec: "path?"),
+        BlockActionDefinition(id: "com.superlogical.fs.page_down", creator: "com.superlogical.fs", title: "Page Down", argsSpec: ""),
+        BlockActionDefinition(id: "com.superlogical.fs.page_up", creator: "com.superlogical.fs", title: "Page Up", argsSpec: ""),
+        BlockActionDefinition(id: "com.superlogical.fs.reload", creator: "com.superlogical.fs", title: "Reload Folder", argsSpec: ""),
+        BlockActionDefinition(id: "com.superlogical.fs.rename", creator: "com.superlogical.fs", title: "Rename Entry", argsSpec: "name, path?"),
+        BlockActionDefinition(id: "com.superlogical.fs.select_first", creator: "com.superlogical.fs", title: "Select First Entry", argsSpec: ""),
+        BlockActionDefinition(id: "com.superlogical.fs.select_last", creator: "com.superlogical.fs", title: "Select Last Entry", argsSpec: ""),
+        BlockActionDefinition(id: "com.superlogical.fs.select_next", creator: "com.superlogical.fs", title: "Select Next Entry", argsSpec: ""),
+        BlockActionDefinition(id: "com.superlogical.fs.select_previous", creator: "com.superlogical.fs", title: "Select Previous Entry", argsSpec: ""),
         BlockActionDefinition(id: "com.superlogical.fs.selected", creator: "com.superlogical.fs", title: "", argsSpec: "object"),
+        BlockActionDefinition(id: "com.superlogical.fs.shortcuts", creator: "com.superlogical.fs", title: "List Browser Shortcuts", argsSpec: ""),
+        BlockActionDefinition(id: "com.superlogical.fs.toggle_hidden", creator: "com.superlogical.fs", title: "Toggle Hidden Files", argsSpec: ""),
         BlockActionDefinition(id: "com.superlogical.fs.upload_begin", creator: "com.superlogical.fs", title: "", argsSpec: "entries, ref, roots, size, path?"),
         BlockActionDefinition(id: "com.superlogical.onboarding.set_step", creator: "com.superlogical.onboarding", title: "", argsSpec: "step"),
         BlockActionDefinition(id: "com.superlogical.onboarding.state", creator: "com.superlogical.onboarding", title: "", argsSpec: "object"),
