@@ -808,15 +808,9 @@ public actor PortalClient {
         label: String? = nil,
         options: Options
     ) async throws -> NewBlockResponse {
-        struct Req<O: Encodable>: Encodable {
-            let session_id: String
-            let flavor: String
-            let label: String?
-            let options: O
-        }
         return try await call(
             method: "session.new_block",
-            payload: Req(session_id: sessionID, flavor: flavor, label: label, options: options)
+            payload: NewBlockRequestPayload(session_id: sessionID, flavor: flavor, label: label, options: options)
         )
     }
 
@@ -950,6 +944,13 @@ public actor PortalClient {
             args: Args(ref: ref, paths: paths, recursive: recursive)
         )
     }
+}
+
+private struct NewBlockRequestPayload<Options: Encodable>: Encodable {
+    let session_id: String
+    let flavor: String
+    let label: String?
+    let options: Options
 }
 
 private struct BlockMethodRequest<Args: Encodable>: Encodable {
