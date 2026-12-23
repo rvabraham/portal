@@ -28,12 +28,6 @@ func TestThroughput100MBVTWrite(t *testing.T) {
 	}
 	defer standalone.Close()
 
-	t0 := time.Now()
-	for i := 0; i < iters; i++ {
-		standalone.VTWrite(chunk)
-	}
-	standaloneDur := time.Since(t0)
-
 	wrapped, err := NewTerminal(120, 40, &Effects{
 		WritePty: func([]byte) {},
 		Title:    func() {},
@@ -45,11 +39,29 @@ func TestThroughput100MBVTWrite(t *testing.T) {
 	}
 	defer wrapped.Close()
 
-	t1 := time.Now()
-	for i := 0; i < iters; i++ {
-		wrapped.VTWrite(chunk)
+	// Interleave batches so parallel package load affects both terminals equally.
+	const batchChunks = 32
+	standalone.VTWrite(chunk)
+	wrapped.VTWrite(chunk)
+
+	var standaloneDur, wrappedDur time.Duration
+	for i := 0; i < iters; i += batchChunks {
+		n := batchChunks
+		if i+n > iters {
+			n = iters - i
+		}
+		t0 := time.Now()
+		for j := 0; j < n; j++ {
+			standalone.VTWrite(chunk)
+		}
+		standaloneDur += time.Since(t0)
+
+		t1 := time.Now()
+		for j := 0; j < n; j++ {
+			wrapped.VTWrite(chunk)
+		}
+		wrappedDur += time.Since(t1)
 	}
-	wrappedDur := time.Since(t1)
 
 	mb := float64(iters*chunkSize) / (1024 * 1024)
 	standaloneMBS := mb / standaloneDur.Seconds()
