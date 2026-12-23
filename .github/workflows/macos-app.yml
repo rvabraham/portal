@@ -24,7 +24,7 @@ permissions:
 jobs:
   macos-app:
     name: Portal.app (arm64) build, XCTest & Metal golden renders
-    runs-on: macos-15
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
 
@@ -86,9 +86,9 @@ jobs:
           path: |
             clients/macos/Packages/PortalCore/.build
             clients/macos/Packages/swift-ghostty/.build
-          key: spm-macos15-${{ hashFiles('clients/macos/Packages/*/Package.swift') }}
+          key: spm-macos26-${{ hashFiles('clients/macos/Packages/*/Package.swift') }}
           restore-keys: |
-            spm-macos15-
+            spm-macos26-
 
       - name: Run swift-ghostty tests (ABI parity + offscreen Metal renders)
         env:
