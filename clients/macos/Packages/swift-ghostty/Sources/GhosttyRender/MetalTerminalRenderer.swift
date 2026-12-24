@@ -231,8 +231,13 @@ public final class MetalTerminalRenderer {
         var trails: [CursorTrailUniforms] = []
         var kittyBackQuads: [KittyDrawQuad] = []
         var kittyFrontQuads: [KittyDrawQuad] = []
+        var anySelected = false
+        var anyAutoPadding = false
 
         for pane in panes {
+            if pane.automaticPadding {
+                anyAutoPadding = true
+            }
             let px = Float(pane.bounds.origin.x)
             let py = Float(pane.bounds.origin.y)
             let pw = Float(pane.bounds.size.width)
@@ -279,7 +284,6 @@ public final class MetalTerminalRenderer {
             // Cell backgrounds, glyphs, box drawing, and decorations.
             for (rowIdx, row) in rowList.enumerated() {
                 let ry = originY + Float(row.viewportY) * ch
-                let rowHasSelection = row.cells.contains(where: \.selected)
 
                 if pane.automaticPadding, pane.paddingX > 0 {
                     if let leftColor = Self.resolveAutomaticPaddingColor(rowIndex: rowIdx, isLeftEdge: true, rows: rowList),
@@ -307,7 +311,8 @@ public final class MetalTerminalRenderer {
                     let cx = originX + Float(cell.col) * cw
                     let spanW = cw * (cell.isWide ? 2.0 : 1.0)
 
-                    if rowHasSelection && cell.selected {
+                    if cell.selected {
+                        anySelected = true
                         bgRects.append(ColorRectInstance(
                             x: cx, y: ry, width: spanW, height: ch,
                             color: PortalTheme.rgba(theme.selectionBackground, alpha: 0.90)
@@ -478,7 +483,13 @@ public final class MetalTerminalRenderer {
             throw NSError(domain: "PortalRender", code: 20, userInfo: [NSLocalizedDescriptionKey: "Failed to create Metal command encoder"])
         }
 
-        let renderFlags = Self.computeRenderFlags(for: panes)
+        var renderFlags: UInt32 = 0
+        if anyAutoPadding {
+            renderFlags |= TerminalRenderFlags.automaticPadding
+        }
+        if !anySelected {
+            renderFlags |= TerminalRenderFlags.noSelection
+        }
         var uniforms = ViewportUniforms(viewportSize: SIMD2<Float>(width, height), time: 0, flags: renderFlags)
         enc.setVertexBytes(&uniforms, length: MemoryLayout<ViewportUniforms>.stride, index: 0)
 
