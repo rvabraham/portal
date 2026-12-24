@@ -2,10 +2,9 @@
  * Portal Microphone CoreAudio AudioServerPlugIn driver (clean-room scaffolding).
  *
  * Implements the minimal CoreAudio HAL plug-in COM interface so the bundle
- * compiles cleanly with clang on macOS 15+. Shipping into
- * /Library/Audio/Plug-Ins/HAL/ requires an Apple Developer ID signature and
- * notarization (architecture spec R13); when unsigned, `portal microphone
- * install` degrades gracefully to the `pipe_source` backend.
+ * compiles and ad-hoc signs cleanly with clang/codesign on macOS 15+. If the
+ * host cannot load the HAL plug-in into /Library/Audio/Plug-Ins/HAL/,
+ * `portal microphone install` degrades gracefully to the `pipe_source` backend.
  */
 #include <CoreAudio/AudioServerPlugIn.h>
 #include <CoreFoundation/CoreFoundation.h>

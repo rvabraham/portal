@@ -312,12 +312,36 @@ final class PortalM6Tests: XCTestCase {
         XCTAssertTrue(res.skipped.contains { $0.reason == "macOS uses this key itself" })
     }
 
-    // MARK: - Sparkle Feed & Handoff
+    // MARK: - Self-Contained GitHub Releases Update Feed & Handoff
 
-    func testUpdateFeedConfigAndHandoff() {
+    func testUpdateFeedConfigAndHandoff() throws {
         let cfg = UpdateFeedConfig(channel: .preview, automation: .download)
-        XCTAssertTrue(cfg.activeFeedURL.contains("preview/appcast.xml"))
-        XCTAssertEqual(cfg.statusReport["signed_feed_required"], "true")
+        XCTAssertTrue(cfg.activeFeedURL.contains("api.github.com/repos/rvabraham/portal/releases"))
+        XCTAssertEqual(cfg.statusReport["verification_mode"], "sha256sums")
+        XCTAssertEqual(cfg.statusReport["self_contained"], "true")
+
+        let payloadBytes = Data("portal-dmg-payload".utf8)
+        let digest = UpdateChecker.sha256Hex(of: payloadBytes)
+        let sums = "\(digest)  Portal-0.2.0-arm64.dmg\n"
+        XCTAssertTrue(UpdateChecker.verifyArtifact(payloadBytes, named: "Portal-0.2.0-arm64.dmg", against: sums))
+        XCTAssertFalse(UpdateChecker.verifyArtifact(Data("tampered".utf8), named: "Portal-0.2.0-arm64.dmg", against: sums))
+
+        let releaseJSON = Data(#"""
+        {
+          "tag_name": "v0.2.0",
+          "html_url": "https://github.com/rvabraham/portal/releases/tag/v0.2.0",
+          "prerelease": false,
+          "assets": [
+            {"name": "Portal-0.2.0-arm64.dmg", "browser_download_url": "https://github.com/rvabraham/portal/releases/download/v0.2.0/Portal-0.2.0-arm64.dmg"},
+            {"name": "SHA256SUMS", "browser_download_url": "https://github.com/rvabraham/portal/releases/download/v0.2.0/SHA256SUMS"}
+          ]
+        }
+        """#.utf8)
+        let result = try UpdateChecker.parseRelease(from: releaseJSON, channel: .stable, currentVersion: "0.1.0-preview.1")
+        XCTAssertTrue(result.updateAvailable)
+        XCTAssertEqual(result.latestTag, "v0.2.0")
+        XCTAssertNotNil(result.dmgURL)
+        XCTAssertNotNil(result.checksumsURL)
 
         let payload = PaneHandoffPayload(hostID: "local", sessionID: "s42", windowID: "w1", blockID: "b7", title: "vim")
         XCTAssertEqual(PaneHandoffPayload.activityType, "rex.handoff.pane")

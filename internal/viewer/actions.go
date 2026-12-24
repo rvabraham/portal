@@ -211,10 +211,15 @@ func (b *block) actionGoParent() (map[string]any, error) {
 
 func (b *block) actionFilter(args json.RawMessage) (map[string]any, error) {
 	var in struct {
-		Text string `json:"text"`
+		Text *string `json:"text"`
 	}
-	if err := json.Unmarshal(args, &in); err != nil {
-		return nil, server.ErrBadRequest("input: decoding: " + err.Error())
+	if len(args) > 0 {
+		if err := json.Unmarshal(args, &in); err != nil {
+			return nil, server.ErrBadRequest("input: decoding: " + err.Error())
+		}
+	}
+	if in.Text == nil {
+		return nil, server.ErrBadRequest(`validating input: validating root: required: missing properties: ["text"]`)
 	}
 	b.mu.Lock()
 	sibNames, _, _ := b.siblingListLocked()
@@ -224,8 +229,8 @@ func (b *block) actionFilter(args json.RawMessage) (map[string]any, error) {
 	}
 	b.showList = true
 	b.filterMode = false
-	b.filterQuery = in.Text
-	b.filterInput = in.Text
+	b.filterQuery = *in.Text
+	b.filterInput = *in.Text
 	b.scroll = 0
 	title, emit := b.finishActionLocked()
 	b.mu.Unlock()

@@ -107,8 +107,20 @@ for bin in "${OPTIONAL_BINS[@]}"; do
     fi
 done
 
+if [ "${OS}" = "darwin" ] && command -v xattr >/dev/null 2>&1; then
+    for bin in "${REQUIRED_BINS[@]}" "${OPTIONAL_BINS[@]}"; do
+        if [ -f "${BINDIR}/${bin}" ]; then
+            xattr -d com.apple.quarantine "${BINDIR}/${bin}" 2>/dev/null || true
+        fi
+    done
+fi
+
 ln -sfn "portal" "${BINDIR}/portal-open"
 printf '%s\n' "${CHANNEL}" > "${STATE_FILE}"
 
 echo "Installed Portal (${OS}/${ARCH}, channel=${CHANNEL}) to ${PREFIX}"
+if [ "${OS}" = "darwin" ]; then
+    echo "Note: Portal uses ad-hoc code signing (no Apple Developer ID required)."
+    echo "If installing Portal.app from a downloaded DMG, run: xattr -cr /Applications/Portal.app"
+fi
 "${BINDIR}/portal" version

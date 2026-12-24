@@ -5,6 +5,7 @@ on:
     paths:
       - "clients/macos/**"
       - ".github/workflows/macos-app.yml"
+      - ".github/workflows/release.yml"
       - "third_party/libghostty-vt/**"
       - "scripts/**"
       - "packaging/**"
@@ -15,6 +16,7 @@ on:
     paths:
       - "clients/macos/**"
       - ".github/workflows/macos-app.yml"
+      - ".github/workflows/release.yml"
       - "packaging/**"
   workflow_dispatch:
 
@@ -117,7 +119,7 @@ jobs:
           cd clients/macos/Packages/PortalCore
           swift test -v
 
-      - name: Generate Xcode project and build unsigned Portal.app
+      - name: Generate Xcode project and build Portal.app (zero Developer ID required)
         run: |
           cd clients/macos
           xcodegen generate
@@ -130,9 +132,13 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            build
+            build 2>&1 | tee "$RUNNER_TEMP/xcodebuild.log"
+          if grep -E "warning:.*(PortalShaders\.metal|\.swift:)" "$RUNNER_TEMP/xcodebuild.log"; then
+            echo "Found unexpected Swift or Metal compiler warning(s) above" >&2
+            exit 1
+          fi
 
-      - name: Stage bundled Go portal helpers, HAL driver scaffolding, DMG & packaging checks
+      - name: Stage helpers, ad-hoc sign inside-out, verify mounted DMG & run live smoke
         run: |
           APP="$RUNNER_TEMP/DerivedData/Build/Products/Release/Portal.app"
           test -d "$APP"
@@ -144,16 +150,55 @@ jobs:
             cp "${{ github.workspace }}/bin/${bin}" "$HELPERS/1.0/PortalServer.app/Contents/MacOS/${bin}"
             chmod +x "$HELPERS/1.0/PortalServer.app/Contents/MacOS/${bin}"
           done
+          cat > "$HELPERS/1.0/PortalServer.app/Contents/Info.plist" << 'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+          	<key>CFBundleExecutable</key>
+          	<string>portal</string>
+          	<key>CFBundleIdentifier</key>
+          	<string>dev.portal.server</string>
+          	<key>CFBundleInfoDictionaryVersion</key>
+          	<string>6.0</string>
+          	<key>CFBundleName</key>
+          	<string>PortalServer</string>
+          	<key>CFBundlePackageType</key>
+          	<string>APPL</string>
+          	<key>CFBundleShortVersionString</key>
+          	<string>0.1.0-preview.1</string>
+          	<key>CFBundleVersion</key>
+          	<string>1</string>
+          	<key>LSBackgroundOnly</key>
+          	<true/>
+          	<key>LSMinimumSystemVersion</key>
+          	<string>15.0</string>
+          	<key>NSHumanReadableCopyright</key>
+          	<string>Copyright © 2026 Portal Contributors</string>
+          </dict>
+          </plist>
+          EOF
           ln -sfn "1.0" "$HELPERS/Current"
 
-          echo "=== Build clean-room CoreAudio HAL driver scaffolding (unsigned) ==="
+          echo "=== Build and ad-hoc sign clean-room CoreAudio HAL driver ==="
           chmod +x clients/macos/Helpers/PortalMicrophoneDriver/build.sh
           ./clients/macos/Helpers/PortalMicrophoneDriver/build.sh "$RUNNER_TEMP/hal-driver"
           test -d "$RUNNER_TEMP/hal-driver/Portal Microphone.driver"
+          codesign --verify --deep --strict --verbose=2 "$RUNNER_TEMP/hal-driver/Portal Microphone.driver"
           nm -gU "$RUNNER_TEMP/hal-driver/Portal Microphone.driver/Contents/MacOS/PortalMicrophone" | grep -q "PortalMicrophoneDriverFactory"
           cp -R "$RUNNER_TEMP/hal-driver/Portal Microphone.driver" "$APP/Contents/Resources/Portal Microphone.driver"
 
-          echo "=== Packaging syntax & clean-prefix install verification ==="
+          echo "=== Ad-hoc sign Portal.app inside-out and strictly verify ==="
+          for bin in portal portaldev portal-net-tailscale portal-net-pair; do
+            codesign --force --sign - "$HELPERS/1.0/PortalServer.app/Contents/MacOS/${bin}"
+          done
+          codesign --force --sign - "$HELPERS/1.0/PortalServer.app"
+          codesign --force --deep --sign - "$APP/Contents/PlugIns/PortalDockTile.docktileplugin"
+          codesign --force --deep --sign - "$APP/Contents/Resources/Portal Microphone.driver"
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+
+          echo "=== Packaging syntax, clean-prefix install & --from flag verification ==="
           ruby -c packaging/homebrew/portal.rb
           ruby -c packaging/homebrew/portal-app.rb
           chmod +x packaging/install.sh
@@ -163,19 +208,23 @@ jobs:
           test -x "$RUNNER_TEMP/portal-install/bin/portal-net-pair"
           test -L "$RUNNER_TEMP/portal-install/bin/portal-open"
           "$RUNNER_TEMP/portal-install/bin/portal" version
-          "$RUNNER_TEMP/portal-install/bin/portal" microphone install "$RUNNER_TEMP/hal-driver/Portal Microphone.driver" || true
+          "$RUNNER_TEMP/portal-install/bin/portal" microphone install --help | grep -q -- "--from"
+          "$RUNNER_TEMP/portal-install/bin/portal" microphone install --from "$RUNNER_TEMP/hal-driver/Portal Microphone.driver" || true
           "$RUNNER_TEMP/portal-install/bin/portal" microphone status
 
-          echo "=== Portal.app Info.plist ==="
+          echo "=== Portal.app Info.plist & bundle metadata ==="
           plutil -p "$APP/Contents/Info.plist"
           plutil -extract CFBundleIdentifier raw "$APP/Contents/Info.plist" | grep -qx "dev.portal.app"
           plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw "$APP/Contents/Info.plist" | grep -qx "portal"
           plutil -extract NSDockTilePlugIn raw "$APP/Contents/Info.plist" | grep -qx "PortalDockTile.docktileplugin"
           plutil -extract OSAScriptingDefinition raw "$APP/Contents/Info.plist" | grep -qx "Portal.sdef"
+          plutil -extract NSHumanReadableCopyright raw "$APP/Contents/Info.plist" | grep -qx "Copyright © 2026 Portal Contributors"
+          plutil -extract PortalUpdateVerificationMode raw "$APP/Contents/Info.plist" | grep -qx "sha256sums"
+          ! plutil -p "$APP/Contents/Info.plist" | grep -q "SUPublicEDKey"
           plutil -extract NSServices xml1 -o - "$APP/Contents/Info.plist" | grep -q "newTabAtFolder"
           plutil -extract NSUserActivityTypes xml1 -o - "$APP/Contents/Info.plist" | grep -q "rex.handoff.pane"
 
-          echo "=== M6/M7 bundle integrity checks ==="
+          echo "=== Bundle integrity checks ==="
           test -d "$APP/Contents/PlugIns/PortalDockTile.docktileplugin"
           plutil -extract CFBundleIdentifier raw "$APP/Contents/PlugIns/PortalDockTile.docktileplugin/Contents/Info.plist" | grep -qx "dev.portal.app.docktile"
           test -f "$APP/Contents/Resources/Portal.sdef"
@@ -183,61 +232,68 @@ jobs:
           test -d "$APP/Contents/Resources/Portal Microphone.driver"
           THEMES_JSON=$(find "$APP/Contents/Resources" -name "themes.json" | head -n 1)
           test -n "$THEMES_JSON"
-          echo "Found bundled themes.json at: $THEMES_JSON"
           python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert len(d)==41, f'expected 41 themes, got {len(d)}'" "$THEMES_JSON"
-
-          echo "=== Portal.app bundle layout ==="
-          find "$APP/Contents" -maxdepth 6 | sort
 
           echo "=== Linked libraries check (zero Go runtime & zero WebKit in Portal binary) ==="
           otool -L "$APP/Contents/MacOS/Portal"
           ! otool -L "$APP/Contents/MacOS/Portal" | grep -qi "libgo"
           ! otool -L "$APP/Contents/MacOS/Portal" | grep -qi "WebKit"
 
-          echo "=== Bundled Go server helpers smoke ==="
-          for bin in portal portaldev portal-net-tailscale portal-net-pair; do
-            ls -lh "$APP/Contents/Helpers/Versions/Current/PortalServer.app/Contents/MacOS/${bin}"
-          done
-          "$APP/Contents/Helpers/Versions/Current/PortalServer.app/Contents/MacOS/portal" version
+          echo "=== Package and verify ad-hoc-signed Portal DMG ==="
+          chmod +x scripts/package-macos-dmg.sh
+          ./scripts/package-macos-dmg.sh "$APP" "0.1.0-preview.1" "$RUNNER_TEMP/dmg-out"
 
-          echo "=== Live Portal.app NSWindow/NSHostingView snapshot capture (6 views incl. M10 demo parity) ==="
+          echo "=== Mount final DMG, strictly verify all nested signatures & launch Portal.app directly from mounted DMG ==="
+          DMG_FILE="$RUNNER_TEMP/dmg-out/Portal-0.1.0-preview.1-arm64.dmg"
+          MOUNT_DIR="$(mktemp -d /tmp/portal-dmg-XXXXXX)"
+          cleanup_dmg() {
+            hdiutil detach "$MOUNT_DIR" -quiet -force 2>/dev/null || true
+            rm -rf "$MOUNT_DIR"
+          }
+          trap cleanup_dmg EXIT
+          hdiutil attach "$DMG_FILE" -mountpoint "$MOUNT_DIR" -nobrowse -readonly -quiet
+          M_APP="$MOUNT_DIR/Portal.app"
+          codesign --verify --deep --strict --verbose=2 "$M_APP"
+          for bin in portal portaldev portal-net-tailscale portal-net-pair; do
+            codesign --verify --strict --verbose=2 "$M_APP/Contents/Helpers/Versions/Current/PortalServer.app/Contents/MacOS/${bin}"
+          done
+          codesign --verify --deep --strict --verbose=2 "$M_APP/Contents/PlugIns/PortalDockTile.docktileplugin"
+          codesign --verify --deep --strict --verbose=2 "$M_APP/Contents/Resources/Portal Microphone.driver"
+
+          echo "=== Live Portal.app NSWindow/NSHostingView snapshot capture (from mounted ad-hoc DMG) ==="
           SNAP_DIR="$RUNNER_TEMP/m8-gui-screenshots"
           mkdir -p "$SNAP_DIR"
-          "$APP/Contents/MacOS/Portal" --snapshot-dir "$SNAP_DIR"
-          ls -lh "$SNAP_DIR"
+          "$M_APP/Contents/MacOS/Portal" --snapshot-dir "$SNAP_DIR"
           for f in m8-live-window-dark-splits.png m8-live-window-command-palette.png m8-live-window-light-preferences.png m8-live-window-light-activity.png m9-live-window-non-terminal-blocks.png m10-live-window-demo-parity.png; do
             test -s "$SNAP_DIR/$f"
           done
 
-          echo "=== Live Portal.app attached to bundled Go server proof (zero fixtures) ==="
-          PORTAL_SRV="$APP/Contents/Helpers/Versions/Current/PortalServer.app/Contents/MacOS/portal"
+          echo "=== Live Portal.app (from mounted ad-hoc DMG) attached to bundled Go server proof ==="
+          PORTAL_SRV="$M_APP/Contents/Helpers/Versions/Current/PortalServer.app/Contents/MacOS/portal"
+          "$PORTAL_SRV" version
           TMP_RUN="$RUNNER_TEMP/portal-live-smoke"
           mkdir -p "$TMP_RUN"
           TMP_SOCK="$TMP_RUN/server.sock"
           REX_BIN_DIR="$(dirname "$PORTAL_SRV")" "$PORTAL_SRV" server run --socket "$TMP_SOCK" --exit-empty > "$TMP_RUN/server.log" 2>&1 &
           SRV_PID=$!
-          trap 'kill $SRV_PID 2>/dev/null || true' EXIT
+          trap 'kill $SRV_PID 2>/dev/null || true; cleanup_dmg' EXIT
           for i in $(seq 1 50); do
             if [ -S "$TMP_SOCK" ]; then break; fi
             sleep 0.2
           done
           if [ ! -S "$TMP_SOCK" ]; then
-            echo "Server log:"
             cat "$TMP_RUN/server.log" || true
             exit 1
           fi
-          echo "Bundled server started cleanly at $TMP_SOCK (pid=$SRV_PID)"
-          "$APP/Contents/MacOS/Portal" --attach-socket "$TMP_SOCK" --live-smoke-snapshot "$SNAP_DIR"
+          "$M_APP/Contents/MacOS/Portal" --attach-socket "$TMP_SOCK" --live-smoke-snapshot "$SNAP_DIR"
           test -s "$SNAP_DIR/m11-live-attached-server.png"
           test -s "$SNAP_DIR/m11-live-metal-pane.png"
           test -s "$SNAP_DIR/m11-live-smoke.json"
           cat "$SNAP_DIR/m11-live-smoke.json"
           kill $SRV_PID 2>/dev/null || true
           wait $SRV_PID 2>/dev/null || true
-
-          echo "=== Package and verify unsigned Portal DMG ==="
-          chmod +x scripts/package-macos-dmg.sh
-          ./scripts/package-macos-dmg.sh "$APP" "0.1.0-preview.1" "$RUNNER_TEMP/dmg-out"
+          cleanup_dmg
+          trap - EXIT
 
       - name: Upload live NSWindow/NSHostingView GUI screenshots (1-day retention)
         uses: actions/upload-artifact@v4

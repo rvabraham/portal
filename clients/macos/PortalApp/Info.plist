@@ -64,6 +64,8 @@
 	<string>PortalDockTile.docktileplugin</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSHumanReadableCopyright</key>
+	<string>Copyright © 2026 Portal Contributors</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Portal and programs running in its terminals use this to discover and connect to devices on your local network.</string>
 	<key>NSMicrophoneUsageDescription</key>
@@ -117,15 +119,11 @@
 	<string>development</string>
 	<key>PortalReleaseChannel</key>
 	<string>stable</string>
-	<key>SUEnableAutomaticChecks</key>
-	<true/>
-	<key>SUFeedURL</key>
-	<string>https://updates.portal.dev/macos/stable/appcast.xml</string>
-	<key>SUPublicEDKey</key>
-	<string>PORTAL_SPARKLE_ED25519_PUBLIC_KEY_PLACEHOLDER</string>
-	<key>SURequireSignedFeed</key>
-	<true/>
-	<key>SUVerifyUpdateBeforeExtraction</key>
-	<true/>
+	<key>PortalUpdateChecksumsURL</key>
+	<string>https://github.com/rvabraham/portal/releases/latest/download/SHA256SUMS</string>
+	<key>PortalUpdateFeedURL</key>
+	<string>https://api.github.com/repos/rvabraham/portal/releases/latest</string>
+	<key>PortalUpdateVerificationMode</key>
+	<string>sha256sums</string>
 </dict>
 </plist>

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the clean-room Portal Microphone.driver CoreAudio HAL bundle (unsigned).
+# Build and ad-hoc sign the clean-room Portal Microphone.driver CoreAudio HAL bundle.
 set -euo pipefail
 
 DRIVER_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -21,4 +21,7 @@ clang \
     -o "${BUNDLE}/Contents/MacOS/PortalMicrophone" \
     "${DRIVER_DIR}/PortalMicrophoneDriver.c"
 
-echo "Built unsigned CoreAudio HAL driver bundle at: ${BUNDLE}"
+codesign --force --deep --sign - "${BUNDLE}"
+codesign --verify --deep --strict --verbose=2 "${BUNDLE}"
+
+echo "Built and ad-hoc signed CoreAudio HAL driver bundle at: ${BUNDLE}"
