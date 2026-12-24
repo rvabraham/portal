@@ -1,10 +1,15 @@
 #include <metal_stdlib>
 using namespace metal;
 
+// Render flags kept in sync with TerminalRenderFlags in MetalTerminalRenderer.swift
+// and Rex 1.0.2-2521 Shaders.msl.
+constant uint FLAG_AUTOMATIC_PADDING = 512u;
+constant uint FLAG_NO_SELECTION = 1024u;
+
 struct ViewportUniforms {
     float2 viewportSize;
     float time;
-    float padding;
+    uint flags;
 };
 
 struct ColorRectInstance {

@@ -17,8 +17,8 @@ final class PortalM6Tests: XCTestCase {
         XCTAssertEqual(ActionCatalog.all.count, 240, "Expected 240 dotted macOS action IDs (rev 65 + client.tab.duplicate)")
         XCTAssertEqual(ActionCatalog.all.filter { !$0.isSetting }.count, 152)
         XCTAssertEqual(ActionCatalog.all.filter(\.isSetting).count, 88)
-        // Rev 65 has 54 block methods (33 at rev 64 + 21 new com.superlogical.fs.* actions).
-        XCTAssertEqual(BlockActionCatalog.all.count, 54, "Expected 54 block methods matching portal actions (rev 65)")
+        // Rev 69 has 84 block methods (54 at rev 65 + 30 new com.superlogical.viewer.* actions).
+        XCTAssertEqual(BlockActionCatalog.all.count, 84, "Expected 84 block methods matching portal actions (rev 69)")
         XCTAssertNotNil(BlockActionCatalog.byID["com.superlogical.fs.selected"])
         XCTAssertNotNil(BlockActionCatalog.byID["com.superlogical.fs.filter"])
         XCTAssertNotNil(BlockActionCatalog.byID["com.superlogical.fs.go_to"])
@@ -393,13 +393,15 @@ final class PortalM6Tests: XCTestCase {
             XCTAssertFalse(res.message.hasPrefix("Unhandled action"), "Action \(def.id) fell through unhandled")
         }
 
-        // 2. Every single one of the 54 BlockActionCatalog server actions must be explicitly handled.
+        // 2. Every single one of the 84 BlockActionCatalog server actions must be explicitly handled.
         for blk in BlockActionCatalog.all {
             var blkArgs: [String: String] = [:]
             switch blk.id {
             case "com.superlogical.fs.filter": blkArgs["text"] = "main"
             case "com.superlogical.fs.go_to": blkArgs["path"] = "/tmp"
             case "com.superlogical.fs.rename": blkArgs["name"] = "renamed.txt"
+            case "com.superlogical.viewer.filter": blkArgs["text"] = "README"
+            case "com.superlogical.viewer.show_view": blkArgs["view"] = "hex"
             default: break
             }
             let res = dispatcher.dispatch(blk.id, args: blkArgs, source: .palette)
