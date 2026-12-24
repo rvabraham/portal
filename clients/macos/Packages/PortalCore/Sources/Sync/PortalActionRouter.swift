@@ -46,7 +46,7 @@ public final class PortalActionCallbacks {
 }
 
 /// Exhaustive router wiring all 240 macOS Portal client actions (152 non-setting + 88 setting)
-/// and all 54 server block actions (`com.superlogical.*`, API rev 65) to real behavior in `PortalStore`,
+/// and all 84 server block actions (`com.superlogical.*`, API rev 69) to real behavior in `PortalStore`,
 /// `SettingsStore`, `SplitTreeState`, `CopyModeState`, `FindBarState`, `FloatingPaneManager`,
 /// `ActivityTracker`, `BlockTracker`, and `PortalActionCallbacks`.
 @MainActor
@@ -832,7 +832,7 @@ public final class PortalActionRouter {
             callbacks.onReloadConfig?()
             return .ok("Config reloaded")
 
-        // MARK: - Block Actions (54 `com.superlogical.*`, API rev 65)
+        // MARK: - Block Actions (84 `com.superlogical.*`, API rev 69)
         case "com.superlogical.terminal.clear":
             callbacks.onTerminalClear?()
             return .ok("Cleared terminal")
@@ -870,6 +870,49 @@ public final class PortalActionRouter {
         case "com.superlogical.viewer.drop":
             store.lastStatusMessage = "Dispatched block method com.superlogical.viewer.drop"
             return .ok("Dispatched com.superlogical.viewer.drop")
+        case "com.superlogical.viewer.clear_filter",
+             "com.superlogical.viewer.close",
+             "com.superlogical.viewer.filter",
+             "com.superlogical.viewer.go_parent",
+             "com.superlogical.viewer.half_page_down",
+             "com.superlogical.viewer.half_page_up",
+             "com.superlogical.viewer.next_view",
+             "com.superlogical.viewer.open_entry",
+             "com.superlogical.viewer.page_down",
+             "com.superlogical.viewer.page_up",
+             "com.superlogical.viewer.previous_view",
+             "com.superlogical.viewer.reload",
+             "com.superlogical.viewer.scroll_down",
+             "com.superlogical.viewer.scroll_left",
+             "com.superlogical.viewer.scroll_right",
+             "com.superlogical.viewer.scroll_to_bottom",
+             "com.superlogical.viewer.scroll_to_top",
+             "com.superlogical.viewer.scroll_up",
+             "com.superlogical.viewer.select_first",
+             "com.superlogical.viewer.select_last",
+             "com.superlogical.viewer.select_next",
+             "com.superlogical.viewer.select_previous",
+             "com.superlogical.viewer.shortcuts",
+             "com.superlogical.viewer.show_view",
+             "com.superlogical.viewer.toggle_header",
+             "com.superlogical.viewer.toggle_hex",
+             "com.superlogical.viewer.toggle_inspector",
+             "com.superlogical.viewer.toggle_line_numbers",
+             "com.superlogical.viewer.toggle_navigator",
+             "com.superlogical.viewer.toggle_wrap":
+            let method = String(action.dropFirst("com.superlogical.viewer.".count))
+            let targetID = args["block_id"] ?? store.activeWindow?.splitTree.focusedPaneID ?? ""
+            if method == "filter", (args["text"] ?? "").isEmpty {
+                return .rejected("Missing required 'text' argument for com.superlogical.viewer.filter.")
+            }
+            if method == "show_view", (args["view"] ?? "").isEmpty {
+                return .rejected("Missing required 'view' argument for com.superlogical.viewer.show_view.")
+            }
+            if !targetID.isEmpty {
+                callbacks.onInvokeBlockMethod?(targetID, method, args)
+            }
+            store.lastStatusMessage = "Dispatched block method \(action)"
+            return .ok("Dispatched \(action)", data: ["block_id": targetID, "method": method])
         case "com.superlogical.fs.cancel_read",
              "com.superlogical.fs.clear_filter",
              "com.superlogical.fs.close",

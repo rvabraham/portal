@@ -1166,7 +1166,7 @@ struct MainWindowView: View {
         .onHover { isOver in
             hoveredPaneID = isOver ? paneID : (hoveredPaneID == paneID ? nil : hoveredPaneID)
         }
-        .onDrop(of: [.fileURL, .data], isTargeted: Binding(
+        .onDrop(of: [.fileURL, .plainText, .data], isTargeted: Binding(
             get: { controller.store.activeDropTargetPaneID == paneID },
             set: { targeted in
                 if targeted {
@@ -1211,6 +1211,14 @@ struct MainWindowView: View {
                         collector.append(url)
                     }
                     group.leave()
+                }
+            } else if provider.canLoadObject(ofClass: NSString.self) {
+                handled = true
+                _ = provider.loadObject(ofClass: NSString.self) { reading, _ in
+                    guard let text = reading as? String, !text.isEmpty else { return }
+                    Task { @MainActor in
+                        controller.handleDroppedText(DroppedText(text: text), onto: paneID, at: nil)
+                    }
                 }
             }
         }

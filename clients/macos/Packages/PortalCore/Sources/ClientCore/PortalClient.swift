@@ -148,6 +148,7 @@ public actor PortalClient {
     private var reconnectToken: String?
     private var clientID: String?
     private var serverRevision: Int = PortalProtocol.apiRevision
+    public var currentServerRevision: Int { serverRevision }
     private var serverFeatures: [String] = []
     private var shouldAutoReconnect = false
     private var reconnectAttempt = 0
@@ -846,6 +847,50 @@ public actor PortalClient {
     public func pluginRestart(name: String) async throws {
         struct Req: Encodable { let name: String }
         try await callVoid(method: "server.plugin_restart", payload: Req(name: name))
+    }
+
+    // MARK: - API Rev 66-69: Pairing Guest Admit, Focus History, Describe Block & Keymap
+
+    public func pairingAdmit(
+        deviceID: String,
+        sessionID: String? = nil,
+        blockID: String? = nil
+    ) async throws -> ServerPairingAdmitResponse {
+        try await call(
+            method: "server.pairing.admit",
+            payload: ServerPairingAdmitRequest(
+                device_id: deviceID,
+                session_id: sessionID,
+                block_id: blockID
+            )
+        )
+    }
+
+    public func focusHistoryReverse(
+        _ request: FocusHistoryReverseRequest = FocusHistoryReverseRequest()
+    ) async throws -> FocusHistoryReverseResponse {
+        let method = serverRevision >= 68 ? "server.focus_history.reverse" : "focus_history.reverse"
+        return try await call(method: method, payload: request)
+    }
+
+    public static func focusHistoryReverseMethodName(forServerRevision revision: Int) -> String {
+        revision >= 68 ? "server.focus_history.reverse" : "focus_history.reverse"
+    }
+
+    public func describeBlock(sessionID: String, blockID: String) async throws -> DescribeBlockResponse {
+        struct Req: Encodable {
+            let session_id: String
+            let block_id: String
+        }
+        return try await call(method: "session.describe_block", payload: Req(session_id: sessionID, block_id: blockID))
+    }
+
+    public func clientKeymap() async throws -> ClientKeymapResponse {
+        try await call(method: "client.keymap", payload: EmptyObject())
+    }
+
+    public func clientInspect() async throws -> ClientInspectResponse {
+        try await call(method: "client.inspect", payload: EmptyObject())
     }
 
     // MARK: - Bulk Byte Transfer (`rex.data.bytes.v1`)

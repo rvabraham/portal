@@ -6,15 +6,21 @@ import UniformTypeIdentifiers
 import simd
 import GhosttyVT
 
+/// Render pipeline flags matching `PortalShaders.metal` and Rex 1.0.2-2521 `Shaders.msl`.
+public enum TerminalRenderFlags {
+    public static let automaticPadding: UInt32 = 512
+    public static let noSelection: UInt32 = 1024
+}
+
 public struct ViewportUniforms {
     public var viewportSize: SIMD2<Float>
     public var time: Float
-    public var padding: Float
+    public var flags: UInt32
 
-    public init(viewportSize: SIMD2<Float>, time: Float = 0) {
+    public init(viewportSize: SIMD2<Float>, time: Float = 0, flags: UInt32 = 0) {
         self.viewportSize = viewportSize
         self.time = time
-        self.padding = 0
+        self.flags = flags
     }
 }
 
@@ -72,6 +78,7 @@ public struct PaneSurfaceDescriptor {
     public let cursorEffect: CursorEffectState?
     public let preedit: PreeditPlan?
     public let kittyGraphics: KittyGraphicsSnapshot?
+    public let automaticPadding: Bool
 
     public init(
         frame: VTRenderFrame,
@@ -82,7 +89,8 @@ public struct PaneSurfaceDescriptor {
         isActive: Bool = true,
         cursorEffect: CursorEffectState? = nil,
         preedit: PreeditPlan? = nil,
-        kittyGraphics: KittyGraphicsSnapshot? = nil
+        kittyGraphics: KittyGraphicsSnapshot? = nil,
+        automaticPadding: Bool = false
     ) {
         self.frame = frame
         self.bounds = bounds
@@ -93,6 +101,7 @@ public struct PaneSurfaceDescriptor {
         self.cursorEffect = cursorEffect
         self.preedit = preedit
         self.kittyGraphics = kittyGraphics
+        self.automaticPadding = automaticPadding
     }
 }
 
@@ -265,16 +274,40 @@ public final class MetalTerminalRenderer {
             let originY = py + headerH + pane.paddingY
             let cw = shaper.cellWidth
             let ch = shaper.cellHeight
+            let rowList = pane.frame.rowData
 
             // Cell backgrounds, glyphs, box drawing, and decorations.
-            for row in pane.frame.rowData {
+            for (rowIdx, row) in rowList.enumerated() {
                 let ry = originY + Float(row.viewportY) * ch
+                let rowHasSelection = row.cells.contains(where: \.selected)
+
+                if pane.automaticPadding, pane.paddingX > 0 {
+                    if let leftColor = Self.resolveAutomaticPaddingColor(rowIndex: rowIdx, isLeftEdge: true, rows: rowList),
+                       leftColor != pane.frame.background {
+                        bgRects.append(ColorRectInstance(
+                            x: px, y: ry, width: pane.paddingX, height: ch,
+                            color: PortalTheme.rgba(leftColor)
+                        ))
+                    }
+                    if let rightColor = Self.resolveAutomaticPaddingColor(rowIndex: rowIdx, isLeftEdge: false, rows: rowList),
+                       rightColor != pane.frame.background {
+                        let rx = originX + Float(pane.frame.cols) * cw
+                        let rw = max(0, (px + pw) - rx)
+                        if rw > 0 {
+                            bgRects.append(ColorRectInstance(
+                                x: rx, y: ry, width: rw, height: ch,
+                                color: PortalTheme.rgba(rightColor)
+                            ))
+                        }
+                    }
+                }
+
                 for cell in row.cells {
                     if cell.isWideSpacerTail { continue }
                     let cx = originX + Float(cell.col) * cw
                     let spanW = cw * (cell.isWide ? 2.0 : 1.0)
 
-                    if cell.selected {
+                    if rowHasSelection && cell.selected {
                         bgRects.append(ColorRectInstance(
                             x: cx, y: ry, width: spanW, height: ch,
                             color: PortalTheme.rgba(theme.selectionBackground, alpha: 0.90)
@@ -445,7 +478,8 @@ public final class MetalTerminalRenderer {
             throw NSError(domain: "PortalRender", code: 20, userInfo: [NSLocalizedDescriptionKey: "Failed to create Metal command encoder"])
         }
 
-        var uniforms = ViewportUniforms(viewportSize: SIMD2<Float>(width, height), time: 0)
+        let renderFlags = Self.computeRenderFlags(for: panes)
+        var uniforms = ViewportUniforms(viewportSize: SIMD2<Float>(width, height), time: 0, flags: renderFlags)
         enc.setVertexBytes(&uniforms, length: MemoryLayout<ViewportUniforms>.stride, index: 0)
 
         if !bgRects.isEmpty {
@@ -640,6 +674,49 @@ public final class MetalTerminalRenderer {
             color: color,
             isColor: entry.isColor ? 1 : 0
         ))
+    }
+
+    /// Computes `TerminalRenderFlags` matching Rex 1.0.2-2521 `Shaders.msl`.
+    public static func computeRenderFlags(for panes: [PaneSurfaceDescriptor]) -> UInt32 {
+        var flags: UInt32 = 0
+        if panes.contains(where: \.automaticPadding) {
+            flags |= TerminalRenderFlags.automaticPadding
+        }
+        let anySelected = panes.contains { pane in
+            pane.frame.rowData.contains { row in row.cells.contains(where: \.selected) }
+        }
+        if !anySelected {
+            flags |= TerminalRenderFlags.noSelection
+        }
+        return flags
+    }
+
+    /// Prevents single-column edge accents from bleeding into horizontal pane padding
+    /// by checking vertical continuation and preferring a continuous interior run
+    /// (matching Rex 1.0.2-2521 `Shaders.msl`).
+    public static func resolveAutomaticPaddingColor(
+        rowIndex: Int,
+        isLeftEdge: Bool,
+        rows: [VTRenderRow]
+    ) -> VTColorRGB? {
+        guard rows.indices.contains(rowIndex) else { return nil }
+        let cells = rows[rowIndex].cells
+        guard !cells.isEmpty else { return nil }
+        let edgeIdx = isLeftEdge ? 0 : (cells.count - 1)
+        let edgeBG = cells[edgeIdx].background
+
+        if cells.count >= 3 {
+            let step = isLeftEdge ? 1 : -1
+            let continuesAbove = rowIndex > 0 && rows[rowIndex - 1].cells.indices.contains(edgeIdx)
+                && rows[rowIndex - 1].cells[edgeIdx].background == edgeBG
+            let continuesBelow = rowIndex + 1 < rows.count && rows[rowIndex + 1].cells.indices.contains(edgeIdx)
+                && rows[rowIndex + 1].cells[edgeIdx].background == edgeBG
+            if !continuesAbove && !continuesBelow,
+               cells[edgeIdx + step].background == cells[edgeIdx + 2 * step].background {
+                return cells[edgeIdx + step].background
+            }
+        }
+        return edgeBG
     }
 
     /// Geometric rendering for Unicode box-drawing and block elements so

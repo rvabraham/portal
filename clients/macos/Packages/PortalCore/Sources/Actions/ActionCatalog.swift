@@ -51,7 +51,7 @@ public struct BlockActionDefinition: Identifiable, Equatable, Sendable {
 }
 
 /// Complete catalog of all 240 macOS Portal dotted action IDs (152 non-setting + 88 setting)
-/// plus all 54 server block actions/methods (`portal actions`, API rev 65).
+/// plus all 84 server block actions/methods (`portal actions`, API rev 69).
 public enum ActionCatalog {
     public static let all: [ActionDefinition] = [
         ActionDefinition(id: "client.window.new", title: "New Window", group: "Window", defaultShortcuts: ["shift+cmd+n"], summary: "", keywords: ["create workspace window"], isSetting: false, kind: .command, enumValues: []),
@@ -303,7 +303,7 @@ public enum ActionCatalog {
     public static let groups: [String] = ["Window", "App", "Session", "Host", "Tab", "Pane", "Keys", "Find", "View", "Settings"]
 }
 
-/// All 54 block methods exposed by `portal actions` at API rev 65 (33 at rev 64 + 21 new com.superlogical.fs.* browser actions).
+/// All 84 block methods exposed by `portal actions` at API rev 69 (54 at rev 65 + 30 new com.superlogical.viewer.* actions).
 public enum BlockActionCatalog {
     public static let all: [BlockActionDefinition] = [
         BlockActionDefinition(id: "com.superlogical.audio.status", creator: "com.superlogical.audio", title: "", argsSpec: "object"),
@@ -358,8 +358,38 @@ public enum BlockActionCatalog {
         BlockActionDefinition(id: "com.superlogical.terminal.upload_begin", creator: "com.superlogical.terminal", title: "", argsSpec: "name, ref, size, batch?, count?, index?"),
         BlockActionDefinition(id: "com.superlogical.terminal.write", creator: "com.superlogical.terminal", title: "", argsSpec: "data"),
         BlockActionDefinition(id: "com.superlogical.tunnel.info", creator: "com.superlogical.tunnel", title: "", argsSpec: "object"),
+        BlockActionDefinition(id: "com.superlogical.viewer.clear_filter", creator: "com.superlogical.viewer", title: "Clear Filter", argsSpec: ""),
+        BlockActionDefinition(id: "com.superlogical.viewer.close", creator: "com.superlogical.viewer", title: "Close Viewer", argsSpec: ""),
         BlockActionDefinition(id: "com.superlogical.viewer.drop", creator: "com.superlogical.viewer", title: "", argsSpec: "at?, items?"),
+        BlockActionDefinition(id: "com.superlogical.viewer.filter", creator: "com.superlogical.viewer", title: "Filter List", argsSpec: "text"),
+        BlockActionDefinition(id: "com.superlogical.viewer.go_parent", creator: "com.superlogical.viewer", title: "Go Back Out", argsSpec: ""),
+        BlockActionDefinition(id: "com.superlogical.viewer.half_page_down", creator: "com.superlogical.viewer", title: "Half Page Down", argsSpec: ""),
+        BlockActionDefinition(id: "com.superlogical.viewer.half_page_up", creator: "com.superlogical.viewer", title: "Half Page Up", argsSpec: ""),
+        BlockActionDefinition(id: "com.superlogical.viewer.next_view", creator: "com.superlogical.viewer", title: "Next View", argsSpec: ""),
         BlockActionDefinition(id: "com.superlogical.viewer.open", creator: "com.superlogical.viewer", title: "", argsSpec: "index?, items?"),
+        BlockActionDefinition(id: "com.superlogical.viewer.open_entry", creator: "com.superlogical.viewer", title: "Go Inside", argsSpec: ""),
+        BlockActionDefinition(id: "com.superlogical.viewer.page_down", creator: "com.superlogical.viewer", title: "Page Down", argsSpec: ""),
+        BlockActionDefinition(id: "com.superlogical.viewer.page_up", creator: "com.superlogical.viewer", title: "Page Up", argsSpec: ""),
+        BlockActionDefinition(id: "com.superlogical.viewer.previous_view", creator: "com.superlogical.viewer", title: "Previous View", argsSpec: ""),
+        BlockActionDefinition(id: "com.superlogical.viewer.reload", creator: "com.superlogical.viewer", title: "Reload File", argsSpec: ""),
+        BlockActionDefinition(id: "com.superlogical.viewer.scroll_down", creator: "com.superlogical.viewer", title: "Scroll Down", argsSpec: ""),
+        BlockActionDefinition(id: "com.superlogical.viewer.scroll_left", creator: "com.superlogical.viewer", title: "Scroll Left", argsSpec: ""),
+        BlockActionDefinition(id: "com.superlogical.viewer.scroll_right", creator: "com.superlogical.viewer", title: "Scroll Right", argsSpec: ""),
+        BlockActionDefinition(id: "com.superlogical.viewer.scroll_to_bottom", creator: "com.superlogical.viewer", title: "Go to End", argsSpec: ""),
+        BlockActionDefinition(id: "com.superlogical.viewer.scroll_to_top", creator: "com.superlogical.viewer", title: "Go to Start", argsSpec: ""),
+        BlockActionDefinition(id: "com.superlogical.viewer.scroll_up", creator: "com.superlogical.viewer", title: "Scroll Up", argsSpec: ""),
+        BlockActionDefinition(id: "com.superlogical.viewer.select_first", creator: "com.superlogical.viewer", title: "First File", argsSpec: ""),
+        BlockActionDefinition(id: "com.superlogical.viewer.select_last", creator: "com.superlogical.viewer", title: "Last File", argsSpec: ""),
+        BlockActionDefinition(id: "com.superlogical.viewer.select_next", creator: "com.superlogical.viewer", title: "Next File", argsSpec: ""),
+        BlockActionDefinition(id: "com.superlogical.viewer.select_previous", creator: "com.superlogical.viewer", title: "Previous File", argsSpec: ""),
+        BlockActionDefinition(id: "com.superlogical.viewer.shortcuts", creator: "com.superlogical.viewer", title: "Keyboard Shortcuts", argsSpec: ""),
+        BlockActionDefinition(id: "com.superlogical.viewer.show_view", creator: "com.superlogical.viewer", title: "Show View", argsSpec: "view"),
+        BlockActionDefinition(id: "com.superlogical.viewer.toggle_header", creator: "com.superlogical.viewer", title: "Toggle Table Header", argsSpec: ""),
+        BlockActionDefinition(id: "com.superlogical.viewer.toggle_hex", creator: "com.superlogical.viewer", title: "Toggle Hex", argsSpec: ""),
+        BlockActionDefinition(id: "com.superlogical.viewer.toggle_inspector", creator: "com.superlogical.viewer", title: "Toggle Details", argsSpec: ""),
+        BlockActionDefinition(id: "com.superlogical.viewer.toggle_line_numbers", creator: "com.superlogical.viewer", title: "Toggle Line Numbers", argsSpec: ""),
+        BlockActionDefinition(id: "com.superlogical.viewer.toggle_navigator", creator: "com.superlogical.viewer", title: "Toggle File List", argsSpec: ""),
+        BlockActionDefinition(id: "com.superlogical.viewer.toggle_wrap", creator: "com.superlogical.viewer", title: "Toggle Line Wrapping", argsSpec: ""),
     ]
 
     public static let byID: [String: BlockActionDefinition] = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })

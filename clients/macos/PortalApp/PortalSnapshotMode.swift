@@ -213,7 +213,7 @@ enum PortalSnapshotRunner {
     private static func collectAXIdentifiers(from element: Any, into out: inout Set<String>, visited: inout Set<ObjectIdentifier>) {
         guard let obj = element as? NSObject else { return }
         guard visited.insert(ObjectIdentifier(obj)).inserted else { return }
-        let idSel = Selector(("accessibilityIdentifier"))
+        let idSel = NSSelectorFromString("accessibilityIdentifier")
         if obj.responds(to: idSel),
            let id = obj.perform(idSel)?.takeUnretainedValue() as? String,
            !id.isEmpty {
@@ -223,7 +223,7 @@ enum PortalSnapshotRunner {
                   !raw.isEmpty {
             out.insert(raw)
         }
-        let childrenSel = Selector(("accessibilityChildren"))
+        let childrenSel = NSSelectorFromString("accessibilityChildren")
         if obj.responds(to: childrenSel),
            let children = obj.perform(childrenSel)?.takeUnretainedValue() as? [Any] {
             for child in children {

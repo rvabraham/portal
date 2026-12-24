@@ -25,9 +25,10 @@ public enum PortalProtocol {
     public static let creatorTunnel = "com.superlogical.tunnel"
     public static let creatorOnboarding = "com.superlogical.onboarding"
 
-    public static let apiRevision = 65
+    public static let apiRevision = 69
     public static let apiMinRevision = 0
     public static let clientMinSupportedRevision = 0
+    public static let terminalShellDropTypes = ["file", "directory", "text/plain"]
     public static let maxMessageBytes = 1 << 20
     public static let retentionMS: UInt32 = 60_000
     public static let ticketLifetimeMS = 60_000
@@ -77,6 +78,10 @@ public enum APIRevisionLog {
         APIRevisionEntry(revision: 63, summary: "Viewer multi-item open support"),
         APIRevisionEntry(revision: 64, summary: "com.superlogical.viewer.drop and parity target rex 1.1.0-preview.2 (117 API methods)"),
         APIRevisionEntry(revision: 65, summary: "21 new com.superlogical.fs.* file browser methods, Confirm before closing, and parity target rex 1.0.2-2514 (138 API methods)"),
+        APIRevisionEntry(revision: 66, summary: "server.pairing.admit and guests array on pairing status across server.status, session.bootstrap, and server.pairing.*"),
+        APIRevisionEntry(revision: 67, summary: "Local-only HTTP routes GET /api/pairing/guest and GET /api/pairing/guest/dial (rex.bytes.v1)"),
+        APIRevisionEntry(revision: 68, summary: "Rename focus_history.reverse to server.focus_history.reverse (legacy name retained as alias)"),
+        APIRevisionEntry(revision: 69, summary: "Block default api.keys, api.methods[].action, client.keymap block_type & actions[].keys, +30 com.superlogical.viewer.* actions (84 total), terminal text/plain drop, and parity target Rex-1.0.2-2521"),
     ]
 
     public static func isCompatible(serverMin: Int, serverMax: Int) -> Bool {
@@ -327,11 +332,394 @@ public struct NewSplitResponse: Codable, Equatable, Sendable {
     public let revision: UInt64?
 }
 
+public struct PairingRequestInfo: Codable, Equatable, Sendable {
+    public let device_id: String
+    public let name: String?
+    public let code: String
+    public let requested_at: String
+
+    public init(device_id: String, name: String? = nil, code: String, requested_at: String) {
+        self.device_id = device_id
+        self.name = name
+        self.code = code
+        self.requested_at = requested_at
+    }
+}
+
+public struct PairingDevice: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public let name: String?
+    public let paired_at: String?
+    public let connected: Bool?
+
+    public init(id: String, name: String? = nil, paired_at: String? = nil, connected: Bool? = nil) {
+        self.id = id
+        self.name = name
+        self.paired_at = paired_at
+        self.connected = connected
+    }
+}
+
+public struct PairingGuest: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public let client_id: String
+    public let admitted_at: String
+    public let connected: Bool?
+
+    public init(id: String, client_id: String, admitted_at: String, connected: Bool? = nil) {
+        self.id = id
+        self.client_id = client_id
+        self.admitted_at = admitted_at
+        self.connected = connected
+    }
+}
+
+public struct PairingStatus: Codable, Equatable, Sendable {
+    public let state: String
+    public let error: String?
+    public let open_until: String?
+    public let request: PairingRequestInfo?
+    public let devices: [PairingDevice]?
+    public let guests: [PairingGuest]?
+
+    public init(
+        state: String,
+        error: String? = nil,
+        open_until: String? = nil,
+        request: PairingRequestInfo? = nil,
+        devices: [PairingDevice]? = nil,
+        guests: [PairingGuest]? = nil
+    ) {
+        self.state = state
+        self.error = error
+        self.open_until = open_until
+        self.request = request
+        self.devices = devices
+        self.guests = guests
+    }
+}
+
+public struct ServerPairingAdmitRequest: Codable, Equatable, Sendable {
+    public let device_id: String
+    public let session_id: String?
+    public let block_id: String?
+
+    public init(device_id: String, session_id: String? = nil, block_id: String? = nil) {
+        self.device_id = device_id
+        self.session_id = session_id
+        self.block_id = block_id
+    }
+}
+
+public struct ServerPairingAdmitResponse: Codable, Equatable, Sendable {
+    public let address: String
+
+    public init(address: String) {
+        self.address = address
+    }
+}
+
+public struct FocusHistoryReverseRequest: Codable, Equatable, Sendable {
+    public let session_id: String?
+    public let not_session_id: String?
+    public let window_id: String?
+    public let not_window_id: String?
+    public let cursor: Int?
+
+    public init(
+        session_id: String? = nil,
+        not_session_id: String? = nil,
+        window_id: String? = nil,
+        not_window_id: String? = nil,
+        cursor: Int? = nil
+    ) {
+        self.session_id = session_id
+        self.not_session_id = not_session_id
+        self.window_id = window_id
+        self.not_window_id = not_window_id
+        self.cursor = cursor
+    }
+}
+
+public struct FocusHistoryReverseResponse: Codable, Equatable, Sendable {
+    public let reversed: Bool
+    public let cursor: Int?
+    public let session_id: String?
+    public let window_id: String?
+    public let block_id: String?
+
+    public init(
+        reversed: Bool,
+        cursor: Int? = nil,
+        session_id: String? = nil,
+        window_id: String? = nil,
+        block_id: String? = nil
+    ) {
+        self.reversed = reversed
+        self.cursor = cursor
+        self.session_id = session_id
+        self.window_id = window_id
+        self.block_id = block_id
+    }
+}
+
 public struct ServerStatusResponse: Codable, Equatable, Sendable {
     public let api_revision: Int?
     public let api_min_revision: Int?
     public let server_impl: String?
     public let host_id: String?
+    public let pairing: PairingStatus?
+
+    public init(
+        api_revision: Int? = nil,
+        api_min_revision: Int? = nil,
+        server_impl: String? = nil,
+        host_id: String? = nil,
+        pairing: PairingStatus? = nil
+    ) {
+        self.api_revision = api_revision
+        self.api_min_revision = api_min_revision
+        self.server_impl = server_impl
+        self.host_id = host_id
+        self.pairing = pairing
+    }
+}
+
+// MARK: - API Rev 69: JSONValue, Block Keys, Method Action Metadata & Keymap
+
+public enum JSONValue: Codable, Equatable, Sendable {
+    case string(String)
+    case number(Double)
+    case bool(Bool)
+    case object([String: JSONValue])
+    case array([JSONValue])
+    case null
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if container.decodeNil() {
+            self = .null
+        } else if let b = try? container.decode(Bool.self) {
+            self = .bool(b)
+        } else if let n = try? container.decode(Double.self) {
+            self = .number(n)
+        } else if let s = try? container.decode(String.self) {
+            self = .string(s)
+        } else if let arr = try? container.decode([JSONValue].self) {
+            self = .array(arr)
+        } else if let obj = try? container.decode([String: JSONValue].self) {
+            self = .object(obj)
+        } else {
+            throw DecodingError.typeMismatch(
+                JSONValue.self,
+                DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Unsupported JSON value")
+            )
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .string(let s): try container.encode(s)
+        case .number(let n): try container.encode(n)
+        case .bool(let b): try container.encode(b)
+        case .object(let o): try container.encode(o)
+        case .array(let a): try container.encode(a)
+        case .null: try container.encodeNil()
+        }
+    }
+}
+
+public struct BlockActionMetadata: Codable, Equatable, Sendable {
+    public let title: String
+    public let description: String?
+    public let category: String?
+    public let keywords: String?
+    public let repeats: Bool?
+
+    public init(
+        title: String,
+        description: String? = nil,
+        category: String? = nil,
+        keywords: String? = nil,
+        repeats: Bool? = nil
+    ) {
+        self.title = title
+        self.description = description
+        self.category = category
+        self.keywords = keywords
+        self.repeats = repeats
+    }
+}
+
+public struct BlockKeyBinding: Codable, Equatable, Sendable {
+    public let key: String
+    public let action: String
+    public let args: [String: JSONValue]?
+    public let title: String
+
+    public init(key: String, action: String, args: [String: JSONValue]? = nil, title: String) {
+        self.key = key
+        self.action = action
+        self.args = args
+        self.title = title
+    }
+}
+
+public struct BlockMethodAPIInfo: Codable, Equatable, Sendable {
+    public let description: String?
+    public let action: BlockActionMetadata?
+
+    public init(description: String? = nil, action: BlockActionMetadata? = nil) {
+        self.description = description
+        self.action = action
+    }
+}
+
+public struct BlockCreatorAPIInfo: Codable, Equatable, Sendable {
+    public let methods: [String: BlockMethodAPIInfo]?
+    public let keys: [BlockKeyBinding]?
+
+    public init(methods: [String: BlockMethodAPIInfo]? = nil, keys: [BlockKeyBinding]? = nil) {
+        self.methods = methods
+        self.keys = keys
+    }
+}
+
+public struct DescribeBlockResponse: Codable, Equatable, Sendable {
+    public let block_id: String?
+    public let creator_name: String?
+    public let flavor: String?
+    public let api: BlockCreatorAPIInfo?
+
+    public init(
+        block_id: String? = nil,
+        creator_name: String? = nil,
+        flavor: String? = nil,
+        api: BlockCreatorAPIInfo? = nil
+    ) {
+        self.block_id = block_id
+        self.creator_name = creator_name
+        self.flavor = flavor
+        self.api = api
+    }
+}
+
+public struct KeymapActionKey: Codable, Equatable, Sendable {
+    public let key: String
+    public let args: [String: JSONValue]?
+    public let title: String?
+
+    public init(key: String, args: [String: JSONValue]? = nil, title: String? = nil) {
+        self.key = key
+        self.args = args
+        self.title = title
+    }
+}
+
+public struct KeymapActionEntry: Codable, Equatable, Sendable {
+    public let name: String
+    public let kind: String?
+    public let title: String?
+    public let description: String?
+    public let category: String?
+    public let keywords: String?
+    public let repeats: Bool?
+    public let source: String?
+    public let keys: [KeymapActionKey]?
+
+    public init(
+        name: String,
+        kind: String? = nil,
+        title: String? = nil,
+        description: String? = nil,
+        category: String? = nil,
+        keywords: String? = nil,
+        repeats: Bool? = nil,
+        source: String? = nil,
+        keys: [KeymapActionKey]? = nil
+    ) {
+        self.name = name
+        self.kind = kind
+        self.title = title
+        self.description = description
+        self.category = category
+        self.keywords = keywords
+        self.repeats = repeats
+        self.source = source
+        self.keys = keys
+    }
+}
+
+public struct KeymapBindingEntry: Codable, Equatable, Sendable {
+    public let keys: [String]
+    public let action: String
+    public let args: [String: JSONValue]?
+    public let source: String?
+    public let mode: String?
+    public let block_type: String?
+
+    public init(
+        keys: [String],
+        action: String,
+        args: [String: JSONValue]? = nil,
+        source: String? = nil,
+        mode: String? = nil,
+        block_type: String? = nil
+    ) {
+        self.keys = keys
+        self.action = action
+        self.args = args
+        self.source = source
+        self.mode = mode
+        self.block_type = block_type
+    }
+}
+
+public struct KeymapConfigInfo: Codable, Equatable, Sendable {
+    public let path: String?
+    public let exists: Bool?
+    public let generation: Int?
+    public let instance_id: String?
+    public let hash: String?
+
+    public init(
+        path: String? = nil,
+        exists: Bool? = nil,
+        generation: Int? = nil,
+        instance_id: String? = nil,
+        hash: String? = nil
+    ) {
+        self.path = path
+        self.exists = exists
+        self.generation = generation
+        self.instance_id = instance_id
+        self.hash = hash
+    }
+}
+
+public struct ClientKeymapResponse: Codable, Equatable, Sendable {
+    public let bindings: [KeymapBindingEntry]
+    public let actions: [KeymapActionEntry]?
+    public let config: KeymapConfigInfo?
+
+    public init(
+        bindings: [KeymapBindingEntry],
+        actions: [KeymapActionEntry]? = nil,
+        config: KeymapConfigInfo? = nil
+    ) {
+        self.bindings = bindings
+        self.actions = actions
+        self.config = config
+    }
+}
+
+public struct ClientInspectResponse: Codable, Equatable, Sendable {
+    public let actions: [KeymapActionEntry]?
+
+    public init(actions: [KeymapActionEntry]? = nil) {
+        self.actions = actions
+    }
 }
 
 // MARK: - API Rev 64: Block Creators, Open Claims, Open Items, Viewer & Drag-Drop
@@ -406,19 +794,22 @@ public struct BlockCreatorInfo: Codable, Equatable, Sendable {
     public let description: String?
     public let host_id: String?
     public let flavors: [BlockCreatorFlavorInfo]
+    public let api: BlockCreatorAPIInfo?
 
     public init(
         name: String,
         title: String? = nil,
         description: String? = nil,
         host_id: String? = nil,
-        flavors: [BlockCreatorFlavorInfo]
+        flavors: [BlockCreatorFlavorInfo],
+        api: BlockCreatorAPIInfo? = nil
     ) {
         self.name = name
         self.title = title
         self.description = description
         self.host_id = host_id
         self.flavors = flavors
+        self.api = api
     }
 }
 
