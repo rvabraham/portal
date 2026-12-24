@@ -101,3 +101,29 @@ func TestRev69Viewer30Actions(t *testing.T) {
 		t.Fatalf("expected >= 20 shortcuts, got %d", len(acts))
 	}
 }
+
+func TestViewerFilterValidatesTextBeforeConflict(t *testing.T) {
+	cr := NewCreator()
+	impl, err := cr.Create("com.superlogical.viewer.file", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := impl.Start(context.Background(), "block:vfilter"); err != nil {
+		t.Fatal(err)
+	}
+	defer impl.Close("request")
+
+	// Empty object on a viewer with no list must fail schema validation before conflict.
+	if _, err := impl.Method(context.Background(), "filter", json.RawMessage(`{}`)); err == nil {
+		t.Fatal("expected bad_request error for filter {}")
+	} else if got, want := err.Error(), `validating input: validating root: required: missing properties: ["text"]`; got != want {
+		t.Fatalf("unexpected error for filter {}: got %q, want %q", got, want)
+	}
+
+	// Empty string text is valid per schema and then reaches conflict: no list to filter.
+	if _, err := impl.Method(context.Background(), "filter", json.RawMessage(`{"text":""}`)); err == nil {
+		t.Fatal("expected conflict error for filter {\"text\":\"\"} with no list")
+	} else if got, want := err.Error(), "no list to filter"; got != want {
+		t.Fatalf("unexpected error for empty list filter: got %q, want %q", got, want)
+	}
+}

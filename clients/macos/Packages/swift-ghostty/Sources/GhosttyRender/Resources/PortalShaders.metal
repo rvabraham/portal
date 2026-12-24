@@ -95,12 +95,20 @@ vertex QuadOut portal_rect_vertex(
 ) {
     ColorRectInstance inst = instances[iid];
     float2 corner = unitQuadCorner(vid);
-    float2 px = inst.rect.xy + corner * inst.rect.zw;
+    float2 origin = inst.rect.xy;
+    float2 rectSize = inst.rect.zw;
+    if ((vp.flags & FLAG_AUTOMATIC_PADDING) != 0u && inst.extra > 0.5 && inst.extra < 1.5) {
+        origin = floor(origin);
+    }
+    if ((vp.flags & FLAG_NO_SELECTION) != 0u && inst.extra > 1.5) {
+        rectSize = float2(0.0);
+    }
+    float2 px = origin + corner * rectSize;
 
     QuadOut out;
     out.position = float4(toNDC(px, vp.viewportSize), 0.0, 1.0);
-    out.localPos = corner * inst.rect.zw;
-    out.size = inst.rect.zw;
+    out.localPos = corner * rectSize;
+    out.size = rectSize;
     out.color = inst.color;
     out.cornerRadius = inst.cornerRadius;
     out.style = inst.style;

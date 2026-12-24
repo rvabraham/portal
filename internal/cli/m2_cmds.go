@@ -1100,14 +1100,20 @@ func newActionsCmd(gf *GlobalFlags) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			type actionKeyEntry struct {
+				Key   string          `json:"key"`
+				Args  json.RawMessage `json:"args,omitempty"`
+				Title string          `json:"title,omitempty"`
+			}
 			type actionEntry struct {
-				Name        string          `json:"name"`
-				Kind        string          `json:"kind"`
-				Title       string          `json:"title,omitempty"`
-				Description string          `json:"description,omitempty"`
-				Category    string          `json:"category,omitempty"`
-				Keywords    string          `json:"keywords,omitempty"`
-				Args        json.RawMessage `json:"args,omitempty"`
+				Name        string           `json:"name"`
+				Kind        string           `json:"kind"`
+				Title       string           `json:"title,omitempty"`
+				Description string           `json:"description,omitempty"`
+				Category    string           `json:"category,omitempty"`
+				Keywords    string           `json:"keywords,omitempty"`
+				Args        json.RawMessage  `json:"args,omitempty"`
+				Keys        []actionKeyEntry `json:"keys,omitempty"`
 			}
 			var actions []actionEntry
 			for _, cr := range crs {
@@ -1123,9 +1129,23 @@ func newActionsCmd(gf *GlobalFlags) *cobra.Command {
 							Keywords    string `json:"keywords"`
 						} `json:"actions"`
 					} `json:"methods"`
+					Keys []struct {
+						Key    string          `json:"key"`
+						Action string          `json:"action"`
+						Args   json.RawMessage `json:"args,omitempty"`
+						Title  string          `json:"title,omitempty"`
+					} `json:"keys"`
 				}
 				if json.Unmarshal(cr.API, &parsed) != nil {
 					continue
+				}
+				keysByAction := map[string][]actionKeyEntry{}
+				for _, k := range parsed.Keys {
+					keysByAction[k.Action] = append(keysByAction[k.Action], actionKeyEntry{
+						Key:   k.Key,
+						Args:  k.Args,
+						Title: k.Title,
+					})
 				}
 				var names []string
 				for n := range parsed.Methods {
@@ -1140,6 +1160,10 @@ func newActionsCmd(gf *GlobalFlags) *cobra.Command {
 							if an == "" {
 								an = n
 							}
+							ks := keysByAction[an]
+							if len(ks) == 0 {
+								ks = keysByAction[n]
+							}
 							actions = append(actions, actionEntry{
 								Name:        cr.Name + "." + an,
 								Kind:        "block",
@@ -1147,6 +1171,7 @@ func newActionsCmd(gf *GlobalFlags) *cobra.Command {
 								Description: a.Description,
 								Category:    a.Category,
 								Keywords:    a.Keywords,
+								Keys:        ks,
 							})
 						}
 					} else {
@@ -1155,6 +1180,7 @@ func newActionsCmd(gf *GlobalFlags) *cobra.Command {
 							Kind:        "block",
 							Description: m.Description,
 							Args:        m.InputSchema,
+							Keys:        keysByAction[n],
 						})
 					}
 				}

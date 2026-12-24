@@ -479,7 +479,7 @@ final class PortalM9Tests: XCTestCase {
             XCTAssertEqual(store.updateConfig.channel, channel)
             XCTAssertEqual(store.updateConfig.activeFeedURL, channel.feedURL)
             XCTAssertEqual(settings.string(for: "app.version.update.channel"), channel.rawValue)
-            XCTAssertTrue(channel.feedURL.contains("/\(channel.rawValue)/appcast.xml"))
+            XCTAssertTrue(channel.feedURL.hasPrefix("https://api.github.com/repos/rvabraham/portal/"))
         }
 
         // SettingsStore direct sync also updates PortalStore channel.

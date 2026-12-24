@@ -2,12 +2,13 @@ import ClientCore
 import Foundation
 
 /// Manages locating, installing, and launching the bundled Go `portal` server
-/// helper binary using the versioned `Versions/Current` app layout.
+/// helper bundle placed directly in `Contents/Helpers/PortalServer.app` so
+/// macOS `codesign --verify --deep --strict` validates cleanly.
 public actor BundledServerManager {
     public static let helperDirectoryRelativePath =
-        "Contents/Helpers/Versions/Current/PortalServer.app/Contents/MacOS"
+        "Contents/Helpers/PortalServer.app/Contents/MacOS"
     public static let helperRelativePath =
-        "Contents/Helpers/Versions/Current/PortalServer.app/Contents/MacOS/portal"
+        "Contents/Helpers/PortalServer.app/Contents/MacOS/portal"
     public static let bundledHelperNames = [
         "portal",
         "portaldev",

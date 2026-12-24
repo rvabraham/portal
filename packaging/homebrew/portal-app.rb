@@ -11,7 +11,17 @@ cask "portal-app" do
   depends_on arch: :arm64
 
   app "Portal.app"
-  binary "#{appdir}/Portal.app/Contents/Helpers/Versions/Current/PortalServer.app/Contents/MacOS/portal"
+  binary "#{appdir}/Portal.app/Contents/Helpers/PortalServer.app/Contents/MacOS/portal"
+
+  postflight do
+    system_command "/usr/bin/xattr", args: ["-cr", "#{appdir}/Portal.app"], must_succeed: false
+  end
+
+  caveats <<~EOS
+    Portal.app is ad-hoc signed and requires no Apple Developer ID.
+    If macOS quarantines a manually downloaded DMG copy, run:
+      xattr -cr /Applications/Portal.app
+  EOS
 
   zap trash: [
     "~/Library/Application Support/dev.portal.app",

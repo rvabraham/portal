@@ -298,13 +298,19 @@ struct PreferencesView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Feed URL: \(controller.store.updateConfig.activeFeedURL)")
                             .font(.system(.caption, design: .monospaced))
-                        Text("Channel: \(controller.store.updateConfig.channel.rawValue) · Automation: \(controller.store.updateConfig.automation.rawValue) · Signed feeds required")
+                        Text("Channel: \(controller.store.updateConfig.channel.rawValue) · Automation: \(controller.store.updateConfig.automation.rawValue) · SHA-256 verified")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
                     Button("Check Now") {
                         _ = controller.dispatcher.dispatch("client.update.check", source: .menu)
+                        let cfg = controller.store.updateConfig
+                        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0-preview.1"
+                        Task { @MainActor in
+                            let result = await UpdateChecker.checkLatestRelease(config: cfg, currentVersion: version)
+                            controller.store.lastStatusMessage = result.message
+                        }
                     }
                     .accessibilityIdentifier("portal.preferences.checkUpdates")
                 }

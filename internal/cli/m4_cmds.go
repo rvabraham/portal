@@ -583,55 +583,60 @@ func newM4MicrophoneCmd(gf *GlobalFlags) *cobra.Command {
 		},
 	}
 
+	var micInstallFrom string
+	micInstallCmd := &cobra.Command{
+		Use:   "install [DRIVER_BUNDLE]",
+		Short: "Install the ad-hoc-signed Portal Microphone CoreAudio HAL driver (degrades to pipe_source if missing or invalid)",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if runtime.GOOS != "darwin" {
+				fmt.Fprintln(cmd.ErrOrStderr(), "Portal Microphone CoreAudio HAL driver applies only to macOS; using pipe_source fallback.")
+				return printJSON(audio.ProbePlatformAudio())
+			}
+			src := micInstallFrom
+			if src == "" && len(args) > 0 {
+				src = args[0]
+			}
+			if src == "" {
+				src = defaultMacDriverCandidate()
+			}
+			if src == "" {
+				fmt.Fprintln(cmd.ErrOrStderr(), "Portal Microphone.driver bundle not found; degrading to pipe_source backend.")
+				return printJSON(map[string]any{
+					"installed": false,
+					"backend":   "pipe_source",
+					"reason":    "driver_bundle_not_found",
+					"status":    audio.ProbePlatformAudio(),
+				})
+			}
+			if err := verifyMacDriverSignature(src); err != nil {
+				fmt.Fprintf(cmd.ErrOrStderr(), "Portal Microphone.driver at %s failed signature verification (%v); degrading gracefully to pipe_source backend.\n", src, err)
+				return printJSON(map[string]any{
+					"installed": false,
+					"backend":   "pipe_source",
+					"source":    src,
+					"reason":    "driver_invalid_signature",
+					"detail":    err.Error(),
+				})
+			}
+			dst := "/Library/Audio/Plug-Ins/HAL/Portal Microphone.driver"
+			cp := exec.CommandContext(cmd.Context(), "ditto", src, dst)
+			if out, err := cp.CombinedOutput(); err != nil {
+				return fmt.Errorf("install driver to %s: %w (%s)", dst, err, strings.TrimSpace(string(out)))
+			}
+			return printJSON(map[string]any{
+				"installed": true,
+				"backend":   "coreaudio_driver",
+				"path":      dst,
+			})
+		},
+	}
+	micInstallCmd.Flags().StringVar(&micInstallFrom, "from", "", "install the driver bundle at PATH instead of the one in Portal Server's bundle")
+
 	cmd.AddCommand(
 		statusCmd,
 		accessCmd,
-		&cobra.Command{
-			Use:   "install [DRIVER_BUNDLE]",
-			Short: "Install the signed Portal Microphone CoreAudio HAL driver (degrades to pipe_source if unsigned)",
-			Args:  cobra.MaximumNArgs(1),
-			RunE: func(cmd *cobra.Command, args []string) error {
-				if runtime.GOOS != "darwin" {
-					fmt.Fprintln(cmd.ErrOrStderr(), "Portal Microphone CoreAudio HAL driver applies only to macOS; using pipe_source fallback.")
-					return printJSON(audio.ProbePlatformAudio())
-				}
-				src := ""
-				if len(args) > 0 {
-					src = args[0]
-				} else {
-					src = defaultMacDriverCandidate()
-				}
-				if src == "" {
-					fmt.Fprintln(cmd.ErrOrStderr(), "Portal Microphone.driver bundle not found; degrading to pipe_source backend (see R13).")
-					return printJSON(map[string]any{
-						"installed": false,
-						"backend":   "pipe_source",
-						"reason":    "driver_bundle_not_found",
-						"status":    audio.ProbePlatformAudio(),
-					})
-				}
-				if err := verifyMacDriverSignature(src); err != nil {
-					fmt.Fprintf(cmd.ErrOrStderr(), "Portal Microphone.driver at %s is not Developer ID signed (%v); degrading gracefully to pipe_source backend (R13).\n", src, err)
-					return printJSON(map[string]any{
-						"installed": false,
-						"backend":   "pipe_source",
-						"source":    src,
-						"reason":    "driver_unsigned",
-						"detail":    err.Error(),
-					})
-				}
-				dst := "/Library/Audio/Plug-Ins/HAL/Portal Microphone.driver"
-				cp := exec.CommandContext(cmd.Context(), "ditto", src, dst)
-				if out, err := cp.CombinedOutput(); err != nil {
-					return fmt.Errorf("install driver to %s: %w (%s)", dst, err, strings.TrimSpace(string(out)))
-				}
-				return printJSON(map[string]any{
-					"installed": true,
-					"backend":   "coreaudio_driver",
-					"path":      dst,
-				})
-			},
-		},
+		micInstallCmd,
 		&cobra.Command{
 			Use:   "remove",
 			Short: "Remove the Portal Microphone CoreAudio HAL driver if installed",
@@ -955,14 +960,6 @@ func verifyMacDriverSignature(bundlePath string) error {
 	out, err := exec.Command("codesign", "--verify", "--deep", "--strict", bundlePath).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("codesign verify failed: %s", strings.TrimSpace(string(out)))
-	}
-	info, err := exec.Command("codesign", "-dv", "--verbose=2", bundlePath).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("codesign inspect failed: %s", strings.TrimSpace(string(info)))
-	}
-	s := string(info)
-	if strings.Contains(s, "Signature=adhoc") || !strings.Contains(s, "Authority=Developer ID") {
-		return fmt.Errorf("bundle lacks Apple Developer ID authority")
 	}
 	return nil
 }

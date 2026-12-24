@@ -1,0 +1,253 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.1.0-preview.2)"
+        required: true
+        type: string
+      publish:
+        description: "Create GitHub Release with uploaded artifacts"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  meta:
+    name: Resolve release version
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.ver.outputs.tag }}
+      version: ${{ steps.ver.outputs.version }}
+      prerelease: ${{ steps.ver.outputs.prerelease }}
+      publish: ${{ steps.ver.outputs.publish }}
+    steps:
+      - id: ver
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+            PUB="${{ inputs.publish }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+            PUB="true"
+          fi
+          VERSION="${TAG#v}"
+          if echo "$TAG" | grep -q "-"; then
+            PRE="true"
+          else
+            PRE="false"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRE" >> "$GITHUB_OUTPUT"
+          echo "publish=$PUB" >> "$GITHUB_OUTPUT"
+          echo "Resolved tag=$TAG version=$VERSION prerelease=$PRE publish=$PUB"
+
+  build-linux-amd64:
+    name: Build portal-linux-amd64.tar.gz
+    runs-on: ubuntu-latest
+    needs: meta
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Cache libghostty-vt & Zig
+        uses: actions/cache@v4
+        with:
+          path: |
+            third_party/libghostty-vt/build/linux_amd64
+            ~/.cache/portal/toolchains
+            ~/.cache/portal/downloads
+          key: vt-linux-amd64-${{ hashFiles('third_party/libghostty-vt/VERSION', 'third_party/libghostty-vt/SHA256SUMS', 'third_party/libghostty-vt/build.sh') }}
+
+      - name: Install system build deps
+        run: sudo apt-get update && sudo apt-get install -y pkg-config xz-utils libpam0g-dev
+
+      - name: Bootstrap libghostty-vt
+        run: ./scripts/bootstrap-linux.sh
+
+      - name: Build binaries
+        run: ./scripts/build.sh
+
+      - name: Package portal-linux-amd64.tar.gz
+        run: |
+          STAGE="$RUNNER_TEMP/dist-linux"
+          OUT="$RUNNER_TEMP/release-linux"
+          mkdir -p "$STAGE" "$OUT"
+          for bin in portal portaldev portal-net-tailscale portal-net-pair; do
+            install -m 0755 "bin/${bin}" "$STAGE/${bin}"
+          done
+          cp LICENSE "$STAGE/LICENSE"
+          tar -czf "$OUT/portal-linux-amd64.tar.gz" -C "$STAGE" .
+          ls -lh "$OUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-amd64
+          path: ${{ runner.temp }}/release-linux/portal-linux-amd64.tar.gz
+          retention-days: 1
+
+  build-macos-arm64:
+    name: Build ad-hoc Portal-${{ needs.meta.outputs.version }}-arm64.dmg & tarball
+    runs-on: macos-15
+    needs: meta
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Cache libghostty-vt & Zig
+        uses: actions/cache@v4
+        with:
+          path: |
+            third_party/libghostty-vt/build/darwin_arm64
+            ~/.cache/portal/toolchains
+            ~/.cache/portal/downloads
+          key: vt-darwin-arm64-${{ hashFiles('third_party/libghostty-vt/VERSION', 'third_party/libghostty-vt/SHA256SUMS', 'third_party/libghostty-vt/build.sh') }}
+
+      - name: Ensure pkg-config and xcodegen are available
+        run: |
+          command -v pkg-config >/dev/null || brew install pkg-config
+          command -v xcodegen >/dev/null || brew install xcodegen
+
+      - name: Bootstrap libghostty-vt (darwin_arm64)
+        run: ./scripts/bootstrap-macos.sh
+
+      - name: Build Go binaries
+        run: ./scripts/build.sh
+
+      - name: Package ad-hoc-signed portal-darwin-arm64.tar.gz
+        run: |
+          STAGE="$RUNNER_TEMP/dist-darwin"
+          OUT="$RUNNER_TEMP/release-macos"
+          mkdir -p "$STAGE" "$OUT"
+          for bin in portal portaldev portal-net-tailscale portal-net-pair; do
+            install -m 0755 "bin/${bin}" "$STAGE/${bin}"
+            codesign --force --sign - "$STAGE/${bin}"
+            codesign --verify --strict "$STAGE/${bin}"
+          done
+          cp LICENSE "$STAGE/LICENSE"
+          tar -czf "$OUT/portal-darwin-arm64.tar.gz" -C "$STAGE" .
+
+      - name: Stage static CGhosttyVT XCFramework
+        run: |
+          chmod +x clients/macos/scripts/build-xcframework.sh
+          ./clients/macos/scripts/build-xcframework.sh arm64
+
+      - name: Cache SwiftPM dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            clients/macos/Packages/PortalCore/.build
+            clients/macos/Packages/swift-ghostty/.build
+          key: spm-macos15-${{ hashFiles('clients/macos/Packages/*/Package.swift') }}
+          restore-keys: |
+            spm-macos15-
+
+      - name: Build Portal.app (Release, arm64, zero Developer ID required)
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          cd clients/macos
+          xcodegen generate
+          xcodebuild \
+            -project Portal.xcodeproj \
+            -scheme Portal \
+            -configuration Release \
+            -destination 'platform=macOS,arch=arm64' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            MARKETING_VERSION="${VERSION%%-*}" \
+            build
+
+      - name: Stage helpers, HAL driver, ad-hoc sign & package DMG
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          APP="$RUNNER_TEMP/DerivedData/Build/Products/Release/Portal.app"
+          test -d "$APP"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" "$APP/Contents/Info.plist"
+
+          SERVER_APP="$APP/Contents/Helpers/PortalServer.app"
+          mkdir -p "$SERVER_APP/Contents/MacOS"
+          for bin in portal portaldev portal-net-tailscale portal-net-pair; do
+            install -m 0755 "${{ github.workspace }}/bin/${bin}" "$SERVER_APP/Contents/MacOS/${bin}"
+          done
+
+          chmod +x clients/macos/Helpers/PortalMicrophoneDriver/build.sh
+          ./clients/macos/Helpers/PortalMicrophoneDriver/build.sh "$RUNNER_TEMP/hal-driver"
+          cp -R "$RUNNER_TEMP/hal-driver/Portal Microphone.driver" "$APP/Contents/Resources/Portal Microphone.driver"
+
+          chmod +x scripts/package-macos-dmg.sh
+          ./scripts/package-macos-dmg.sh "$APP" "$VERSION" "$RUNNER_TEMP/release-macos"
+          ls -lh "$RUNNER_TEMP/release-macos"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos-arm64
+          path: |
+            ${{ runner.temp }}/release-macos/Portal-${{ needs.meta.outputs.version }}-arm64.dmg
+            ${{ runner.temp }}/release-macos/portal-darwin-arm64.tar.gz
+          retention-days: 1
+
+  publish-release:
+    name: Compute SHA256SUMS and publish GitHub Release
+    runs-on: ubuntu-latest
+    needs: [meta, build-linux-amd64, build-macos-arm64]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/artifacts
+          merge-multiple: true
+
+      - name: Generate and verify SHA256SUMS
+        run: |
+          cd "$RUNNER_TEMP/artifacts"
+          ls -lh
+          sha256sum Portal-*-arm64.dmg portal-darwin-arm64.tar.gz portal-linux-amd64.tar.gz > SHA256SUMS
+          cat SHA256SUMS
+          sha256sum -c SHA256SUMS
+
+      - name: Publish GitHub Release
+        if: needs.meta.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.meta.outputs.tag }}
+          PRERELEASE: ${{ needs.meta.outputs.prerelease }}
+        run: |
+          cd "$RUNNER_TEMP/artifacts"
+          PRE_FLAG=""
+          if [ "$PRERELEASE" = "true" ]; then
+            PRE_FLAG="--prerelease"
+          fi
+          gh release create "$TAG" \
+            Portal-*-arm64.dmg \
+            portal-darwin-arm64.tar.gz \
+            portal-linux-amd64.tar.gz \
+            SHA256SUMS \
+            --repo "${{ github.repository }}" \
+            --title "Portal ${TAG}" \
+            --generate-notes \
+            $PRE_FLAG || gh release upload "$TAG" \
+              Portal-*-arm64.dmg \
+              portal-darwin-arm64.tar.gz \
+              portal-linux-amd64.tar.gz \
+              SHA256SUMS \
+              --repo "${{ github.repository }}" \
+              --clobber

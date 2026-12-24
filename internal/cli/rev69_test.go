@@ -2,6 +2,8 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
+	"io"
 	"os"
 	"strings"
 	"testing"
@@ -60,5 +62,75 @@ func TestRev69ResolveShadowedHost(t *testing.T) {
 	resolveShadowedHost(gf3, &local3, "block")
 	if gf3.Host != "" || local3 != "peer1" {
 		t.Fatalf("expected subcommand --host to remain local, got gf=%q local=%q", gf3.Host, local3)
+	}
+}
+
+func TestRev69ActionsJSONKeysAndMicrophoneFromFlag(t *testing.T) {
+	// Capture os.Stdout because printJSON writes to stdout directly.
+	// Drain the pipe concurrently so output larger than the pipe buffer never blocks.
+	origStdout := os.Stdout
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stdout = w
+	outCh := make(chan []byte, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		data, rerr := io.ReadAll(r)
+		outCh <- data
+		errCh <- rerr
+	}()
+
+	root := NewRootCommand()
+	root.SetArgs([]string{"actions", "--json"})
+	execErr := root.Execute()
+	_ = w.Close()
+	os.Stdout = origStdout
+
+	out := <-outCh
+	readErr := <-errCh
+	_ = r.Close()
+	if execErr != nil {
+		t.Fatalf("actions --json failed: %v", execErr)
+	}
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	var parsed struct {
+		Actions []struct {
+			Name string `json:"name"`
+			Keys []struct {
+				Key   string `json:"key"`
+				Title string `json:"title"`
+			} `json:"keys"`
+		} `json:"actions"`
+	}
+	if err := json.Unmarshal(out, &parsed); err != nil {
+		t.Fatalf("invalid actions --json output: %v", err)
+	}
+	if len(parsed.Actions) != 84 {
+		t.Fatalf("expected 84 actions, got %d", len(parsed.Actions))
+	}
+	withKeys := 0
+	for _, a := range parsed.Actions {
+		if len(a.Keys) > 0 {
+			withKeys++
+		}
+	}
+	if withKeys != 49 {
+		t.Fatalf("expected 49 actions with keys projected, got %d", withKeys)
+	}
+
+	var helpBuf bytes.Buffer
+	root = NewRootCommand()
+	root.SetOut(&helpBuf)
+	root.SetErr(&helpBuf)
+	root.SetArgs([]string{"microphone", "install", "--help"})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("microphone install --help failed: %v", err)
+	}
+	if !strings.Contains(helpBuf.String(), "--from") {
+		t.Fatalf("microphone install --help missing --from flag:\n%s", helpBuf.String())
 	}
 }
