@@ -1,0 +1,19 @@
+{
+  "name": "select_last",
+  "description": "Show the last file in the list. The list holds the items that the viewer was given, or the contents of an archive or folder. The call returns before the file has loaded. It fails with the error code conflict if there is no list, or no file to move to.",
+  "invoke": {
+    "method": "com.superlogical.viewer.select_last"
+  },
+  "args_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "validation_notes": [
+    "Call it as `com.superlogical.viewer.select_last` with `session_id`, `block_id`, and this method's own arguments under `args`."
+  ],
+  "creator": "com.superlogical.viewer"
+}

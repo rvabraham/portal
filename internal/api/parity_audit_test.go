@@ -18,16 +18,16 @@ func TestAll138OracleMethodsRegisteredAndRouted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AllMethodNames: %v", err)
 	}
-	if len(all) != 138 {
-		t.Fatalf("expected 138 methods, got %d", len(all))
+	if len(all) != 170 {
+		t.Fatalf("expected 170 methods, got %d", len(all))
 	}
 
 	core, err := schema.CoreMethodNames()
 	if err != nil {
 		t.Fatalf("CoreMethodNames: %v", err)
 	}
-	if len(core) != 84 {
-		t.Fatalf("expected 84 core methods, got %d", len(core))
+	if len(core) != 86 {
+		t.Fatalf("expected 86 core methods, got %d", len(core))
 	}
 
 	srv := server.New(server.Config{StateDir: t.TempDir()}, server.NewRegistry())

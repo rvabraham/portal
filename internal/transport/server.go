@@ -18,6 +18,7 @@ import (
 
 	"github.com/rvabraham/portal/internal/auth"
 	"github.com/rvabraham/portal/internal/brand"
+	"github.com/rvabraham/portal/internal/pairing"
 	"github.com/rvabraham/portal/internal/protocol"
 	"github.com/rvabraham/portal/internal/protocol/schema"
 	"github.com/rvabraham/portal/internal/server"
@@ -41,6 +42,7 @@ type Listener struct {
 	endpoint   string
 	isNetwork  bool
 	policy     *auth.Enforcer
+	guests     *pairing.GuestPool
 }
 
 // SetPolicy installs a device policy enforcer on the listener.
@@ -101,6 +103,7 @@ func newListener(ln net.Listener, sockPath, endpoint string, srv *server.Server,
 		ln:         ln,
 		socketPath: sockPath,
 		endpoint:   endpoint,
+		guests:     pairing.NewGuestPool(),
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc(protocol.ControlPath, l.handleControl)
@@ -108,6 +111,8 @@ func newListener(ln net.Listener, sockPath, endpoint string, srv *server.Server,
 	mux.HandleFunc(protocol.HelpPath, l.handleHelp)
 	mux.HandleFunc(protocol.LLMSTxtPath, l.handleLLMSTxt)
 	mux.HandleFunc(protocol.LLMSHTMLPath, l.handleLLMSHTML)
+	mux.HandleFunc(GuestKeyPath, l.handleGuestKey)
+	mux.HandleFunc(GuestDialPath, l.handleGuestDial)
 
 	l.httpServer = &http.Server{
 		Handler: mux,
@@ -147,6 +152,9 @@ func (l *Listener) Serve() error {
 
 // Close shuts down the listener and removes its Unix socket file if any.
 func (l *Listener) Close() error {
+	if l.guests != nil {
+		l.guests.Close()
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	err := l.httpServer.Shutdown(ctx)
@@ -158,6 +166,10 @@ func (l *Listener) Close() error {
 
 func (l *Listener) handleControl(w http.ResponseWriter, r *http.Request) {
 	principal := principalFromRequest(r, l.srv.Config())
+	if principal.Kind == "guest" {
+		http.Error(w, "guests may only access /api/data", http.StatusForbidden)
+		return
+	}
 	if l.policy != nil {
 		isNet := l.isNetwork || auth.IsNetworkPrincipal(principal)
 		if dec := l.policy.AllowConnection(principal, isNet); !dec.Allowed {
@@ -219,6 +231,10 @@ func (l *Listener) handleData(w http.ResponseWriter, r *http.Request) {
 }
 
 func (l *Listener) handleHelp(w http.ResponseWriter, r *http.Request) {
+	if principalFromRequest(r, l.srv.Config()).Kind == "guest" {
+		http.Error(w, "guests may only access /api/data", http.StatusForbidden)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	payload, err := schema.HTTPHelpPayload()
 	if err != nil {
@@ -235,11 +251,19 @@ func (l *Listener) handleHelp(w http.ResponseWriter, r *http.Request) {
 }
 
 func (l *Listener) handleLLMSTxt(w http.ResponseWriter, r *http.Request) {
+	if principalFromRequest(r, l.srv.Config()).Kind == "guest" {
+		http.Error(w, "guests may only access /api/data", http.StatusForbidden)
+		return
+	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	_, _ = w.Write([]byte(schema.RenderLLMSTxt()))
 }
 
 func (l *Listener) handleLLMSHTML(w http.ResponseWriter, r *http.Request) {
+	if principalFromRequest(r, l.srv.Config()).Kind == "guest" {
+		http.Error(w, "guests may only access /api/data", http.StatusForbidden)
+		return
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_, _ = w.Write([]byte(schema.RenderLLMSHTML()))
 }

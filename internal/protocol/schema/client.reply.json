@@ -56,7 +56,7 @@
     "A reply that sets both `result` and `error`, or neither, fails with `bad_request`. For a call with no result, send `\"result\": null`.",
     "For a call that failed, use the code and message the other server returned, or explain why you couldn't make the call. The waiting action sees only the message.",
     "For an action you didn't perform, set `error.code` to `not_supported`, `refused`, or `internal`. The client that sent `client.perform` gets that code unchanged. An empty code is sent as `internal`.",
-    "If `error.message` is longer than 4096 bytes, the server shortens it and ends it with an ellipsis (…). The reply is still accepted.",
+    "If `error.message` is longer than 4096 bytes, the server shortens it and ends it with an ellipsis (\u2026). The reply is still accepted.",
     "A reply runs as soon as it arrives. It doesn't wait behind this connection's earlier `client.key` and `client.action` requests, because a `client.action` request that is waiting for the reply holds that line.",
     "A `call_id` that nothing is waiting for fails with `not_found`. That includes a call that was already answered and one that timed out."
   ]

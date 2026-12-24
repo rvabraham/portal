@@ -1,6 +1,6 @@
 {
   "name": "focus_history.reverse",
-  "description": "Step back through the focus changes the calling principal made.",
+  "description": "The former name of server.focus_history.reverse, which new code should call instead. Both do the same thing.",
   "invoke": {
     "method": "focus_history.reverse"
   },

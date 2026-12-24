@@ -1,0 +1,79 @@
+{
+  "name": "shortcuts",
+  "description": "List what a person can do in the block now, and the keys for it.",
+  "invoke": {
+    "method": "com.superlogical.viewer.shortcuts"
+  },
+  "args_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "actions": {
+        "type": [
+          "null",
+          "array"
+        ],
+        "items": {
+          "type": "object",
+          "properties": {
+            "method": {
+              "type": "string",
+              "description": "The method that performs the action."
+            },
+            "args": {
+              "type": "object",
+              "description": "The arguments to call the method with. Left out if the action supplies none, even if the method requires some."
+            },
+            "title": {
+              "type": "string",
+              "description": "What the action does, in a few words."
+            },
+            "description": {
+              "type": "string",
+              "description": "What the action does, in more detail."
+            },
+            "category": {
+              "type": "string",
+              "description": "A heading that groups related actions."
+            },
+            "keys": {
+              "type": [
+                "null",
+                "array"
+              ],
+              "items": {
+                "type": "string"
+              },
+              "description": "The keys that perform the action now, such as r or ctrl+c."
+            },
+            "checked": {
+              "type": "boolean",
+              "description": "True if the action turns something on or off, and it is on now."
+            },
+            "disabled_reason": {
+              "type": "string",
+              "description": "Why the action cannot run now. Left out if it can run."
+            }
+          },
+          "required": [
+            "method",
+            "title"
+          ],
+          "additionalProperties": false
+        },
+        "description": "What a person can do in the block now. An action can be listed more than once, with different arguments."
+      }
+    },
+    "required": [
+      "actions"
+    ],
+    "additionalProperties": false
+  },
+  "validation_notes": [
+    "Call it as `com.superlogical.viewer.shortcuts` with `session_id`, `block_id`, and this method's own arguments under `args`."
+  ],
+  "creator": "com.superlogical.viewer"
+}

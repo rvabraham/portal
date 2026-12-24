@@ -1,0 +1,19 @@
+{
+  "name": "close",
+  "description": "Close the viewer, and with it the block.",
+  "invoke": {
+    "method": "com.superlogical.viewer.close"
+  },
+  "args_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "validation_notes": [
+    "Call it as `com.superlogical.viewer.close` with `session_id`, `block_id`, and this method's own arguments under `args`."
+  ],
+  "creator": "com.superlogical.viewer"
+}

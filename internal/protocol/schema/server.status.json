@@ -125,7 +125,7 @@
         "properties": {
           "state": {
             "type": "string",
-            "description": "'off' (no device is paired and no pairing window is open), 'starting' (coming online), or 'on' (paired devices can connect). Treat a value you don't know as 'starting'."
+            "description": "'off' (no device is paired, no guest is admitted, and no pairing window is open), 'starting' (coming online), or 'on' (paired devices can connect). Treat a value you don't know as 'starting'."
           },
           "error": {
             "type": "string",
@@ -140,7 +140,7 @@
             "properties": {
               "device_id": {
                 "type": "string",
-                "description": "Identifies the device that asked, such as nodekey:2de6…. Pass it to server.pairing.confirm or server.pairing.reject."
+                "description": "Identifies the device that asked, such as nodekey:2de6\u2026. Pass it to server.pairing.confirm or server.pairing.reject."
               },
               "name": {
                 "type": "string",
@@ -173,7 +173,7 @@
               "properties": {
                 "id": {
                   "type": "string",
-                  "description": "Identifies the device, such as nodekey:7a10…. Pass it to server.pairing.remove."
+                  "description": "Identifies the device, such as nodekey:7a10\u2026. Pass it to server.pairing.remove."
                 },
                 "name": {
                   "type": "string",
@@ -194,6 +194,40 @@
               "additionalProperties": false
             },
             "description": "The paired devices, oldest first. Left out when there are none."
+          },
+          "guests": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "description": "Identifies the device, such as nodekey:7a10\u2026."
+                },
+                "client_id": {
+                  "type": "string",
+                  "description": "The client the guest stands for. It is a client of the server that admitted the guest, not of this one."
+                },
+                "admitted_at": {
+                  "type": "string",
+                  "description": "When the guest was admitted, as an RFC 3339 timestamp."
+                },
+                "connected": {
+                  "type": "boolean",
+                  "description": "True while the guest has a connection to the server open. Left out when it has none."
+                }
+              },
+              "required": [
+                "id",
+                "client_id",
+                "admitted_at"
+              ],
+              "additionalProperties": false
+            },
+            "description": "The devices that server.pairing.admit let in without pairing, oldest first. Left out when there are none."
           }
         },
         "description": "The status of pairing: whether paired devices can reach the server, a device that is asking to pair, and the paired devices. Present only when the server can pair and the caller connected through the server's Unix socket or named pipe, where pairing is managed.",
@@ -224,7 +258,7 @@
           },
           "hash": {
             "type": "string",
-            "description": "Identifies the keymap the configuration produced in this load, as a SHA-256 in lowercase hexadecimal. A load that produces the same keymap has the same hash. Empty if there's no file."
+            "description": "Identifies the server's part of every client's keymap, as a SHA-256 in lowercase hexadecimal. It covers the configuration file, and the actions and default keys of the server's block types. It matches config.hash in client.keymap."
           }
         },
         "description": "The configuration file the server loaded most recently. Always present, even when there is no file.",
@@ -798,7 +832,7 @@
   "response_example": "{\n  \"pid\": 1234,\n  \"instance_id\": \"7d7e9aca-9a92-41b1-b849-418e76d8f84b\",\n  \"host_id\": \"0e9d6c1f-4a3b-4a52-9c85-2f6d3f6f2f10\",\n  \"started_at\": \"2026-08-13T12:00:00Z\",\n  \"exit_empty\": false,\n  \"session_count\": 2,\n  \"tailscale\": {\n    \"state\": \"running\",\n    \"dns_name\": \"rex.tail1234.ts.net\",\n    \"account\": {\n      \"login_name\": \"alice@example.com\"\n    },\n    \"tailnet_name\": \"Superlogical\",\n    \"allow_tailnet_members\": false,\n    \"https\": {\n      \"state\": \"available\",\n      \"url\": \"https://rex.tail1234.ts.net\"\n    }\n  },\n  \"pairing\": {\n    \"state\": \"on\",\n    \"open_until\": \"2026-11-29T17:07:31Z\",\n    \"request\": {\n      \"device_id\": \"nodekey:2de6d32549084995e0bd5c6a8c0f5b6f6c2f5a8e0d4b7a1c9e3f2a6b8d0c4e71\",\n      \"name\": \"Jack's iPhone\",\n      \"code\": \"493817\",\n      \"requested_at\": \"2026-11-29T17:03:12Z\"\n    },\n    \"devices\": [\n      {\n        \"id\": \"nodekey:7a109845690c9307f1bd670b7e174241b8d395740237fe34abd5d20f010b9d26\",\n        \"name\": \"laptop\",\n        \"paired_at\": \"2026-11-28T09:12:40Z\",\n        \"connected\": true\n      }\n    ]\n  },\n  \"config\": {\n    \"generation\": 3,\n    \"hash\": \"a3f1c0de5b7e2a94c6d8f0e1b2a3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5\"\n  }\n}",
   "validation_notes": [
     "Two servers report the same `host_id` only when they see the same files, as two servers run by one user on one machine usually do. If the values differ, or either one is missing, assume the servers don't share files. The value means nothing else.",
-    "`config` describes the last load of the configuration file. Its `generation` and `hash` match the `config` of a `client.keymap` result taken at the same moment.",
+    "`config.generation` counts the loads of the configuration file. `config.hash` covers what the last load produced and the actions and default keys of the server's block types. Both match the `config` of a `client.keymap` result taken at the same moment.",
     "A client that saved a keymap can compare `config.hash` and `instance_id` with the values it saved. If either differs, call `client.keymap` again.",
     "Later changes to `tailscale` arrive as `tailscale_status_changed` events, which only connections that called `session.attach_all` or `session.bootstrap` receive.",
     "`pairing` appears only for a caller that connected through the server's Unix socket or named pipe, because only those callers may manage pairing. Every other caller, such as one over built-in Tailscale or a paired device, gets no `pairing`, just as on a server that can't pair devices. No event reports changes to it, so call `server.status` again to see them. It never holds the pairing link."

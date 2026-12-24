@@ -69,3 +69,7 @@ func errInternal(err error) error {
 func ErrTimeout(msg string) error {
 	return &APIError{Status: http.StatusGatewayTimeout, Code: "timeout", Message: msg}
 }
+
+func ErrBlockedByDevicePolicy(msg string) error {
+	return &APIError{Status: http.StatusForbidden, Code: "blocked_by_device_policy", Message: msg}
+}

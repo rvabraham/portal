@@ -108,6 +108,24 @@ type FlavorInfo struct {
 type CreatorAPI struct {
 	Methods []CreatorMethod
 	Events  map[string]json.RawMessage // name -> event schema
+	Keys    []CreatorKey
+}
+
+// CreatorActionMeta describes a user-performable block action.
+type CreatorActionMeta struct {
+	Title       string `json:"title"`
+	Description string `json:"description,omitempty"`
+	Category    string `json:"category,omitempty"`
+	Keywords    string `json:"keywords,omitempty"`
+	Repeats     bool   `json:"repeats,omitempty"`
+}
+
+// CreatorKey describes a default key binding advertised by a block type.
+type CreatorKey struct {
+	Key    string          `json:"key"`
+	Action string          `json:"action"`
+	Args   json.RawMessage `json:"args,omitempty"`
+	Title  string          `json:"title"`
 }
 
 // CreatorMethod describes a block method for help.all and describe.
@@ -117,6 +135,7 @@ type CreatorMethod struct {
 	Invoke      string // full method name
 	ArgsSchema  json.RawMessage
 	OutSchema   json.RawMessage
+	Action      *CreatorActionMeta
 }
 
 // Registry holds the server's creators.

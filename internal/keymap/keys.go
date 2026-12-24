@@ -311,3 +311,158 @@ func snakeToPhysicalCode(s string) string {
 	}
 	return ""
 }
+
+// BlockTypeKeyFromChord converts a canonical chord (e.g. "shift+g", "cmd+k",
+// "escape", "pageup") to the rev 69 block-type key format ("G", "super+k", "esc",
+// "pgup"). Returns false when the chord cannot be represented in that format
+// (such as "shift+/").
+func BlockTypeKeyFromChord(chord string) (string, bool) {
+	if chord == "" {
+		return "", false
+	}
+	if chord == "+" {
+		return "+", true
+	}
+	var mods int
+	var keyPart string
+	if strings.HasSuffix(chord, "++") {
+		keyPart = "+"
+		modStr := chord[:len(chord)-2]
+		if modStr != "" {
+			for _, tok := range strings.Split(modStr, "+") {
+				bit, ok := parseMod(tok)
+				if !ok {
+					return "", false
+				}
+				mods |= bit
+			}
+		}
+	} else {
+		toks := strings.Split(chord, "+")
+		keyPart = toks[len(toks)-1]
+		for _, tok := range toks[:len(toks)-1] {
+			bit, ok := parseMod(tok)
+			if !ok {
+				return "", false
+			}
+			mods |= bit
+		}
+	}
+	if keyPart == "" {
+		return "", false
+	}
+	// Physical code positions like [KeyJ] stay intact with "super" instead of "cmd".
+	if strings.HasPrefix(keyPart, "[") && strings.HasSuffix(keyPart, "]") {
+		return formatBlockTypeChord(mods, keyPart), true
+	}
+	// Named keys mapped to rev 69 short names.
+	switch keyPart {
+	case "escape":
+		return formatBlockTypeChord(mods, "esc"), true
+	case "pageup":
+		return formatBlockTypeChord(mods, "pgup"), true
+	case "pagedown":
+		return formatBlockTypeChord(mods, "pgdown"), true
+	}
+	if _, isNamed := namedKeys[keyPart]; isNamed {
+		return formatBlockTypeChord(mods, keyPart), true
+	}
+	if utf8.RuneCountInString(keyPart) == 1 {
+		r, _ := utf8.DecodeRuneInString(keyPart)
+		if r >= 'a' && r <= 'z' && mods&ModShift != 0 {
+			mods &^= ModShift
+			return formatBlockTypeChord(mods, strings.ToUpper(keyPart)), true
+		}
+		if r >= 'A' && r <= 'Z' && mods&ModShift != 0 {
+			mods &^= ModShift
+			return formatBlockTypeChord(mods, keyPart), true
+		}
+		// Shifted punctuation like "shift+/" cannot be written unambiguously as a block-type key.
+		if mods&ModShift != 0 {
+			return "", false
+		}
+		return formatBlockTypeChord(mods, keyPart), true
+	}
+	return "", false
+}
+
+func formatBlockTypeChord(mods int, key string) string {
+	var parts []string
+	if mods&ModCtrl != 0 {
+		parts = append(parts, "ctrl")
+	}
+	if mods&ModAlt != 0 {
+		parts = append(parts, "alt")
+	}
+	if mods&ModShift != 0 {
+		parts = append(parts, "shift")
+	}
+	if mods&ModCmd != 0 {
+		parts = append(parts, "super")
+	}
+	parts = append(parts, key)
+	return strings.Join(parts, "+")
+}
+
+// LegacyKeyFromBlockType converts a rev 69 block-type key (e.g. "G", "super+k",
+// "esc", "pgup") back to the pre-rev-69 chord format ("shift+g", "cmd+k",
+// "escape", "pageup"). Returns false when the key cannot be represented in the
+// legacy format (for example shifted symbols like "?").
+func LegacyKeyFromBlockType(k string) (string, bool) {
+	if k == "" {
+		return "", false
+	}
+	if k == "+" {
+		return "+", true
+	}
+	var mods int
+	var keyPart string
+	if strings.HasSuffix(k, "++") {
+		keyPart = "+"
+		modStr := k[:len(k)-2]
+		if modStr != "" {
+			for _, tok := range strings.Split(modStr, "+") {
+				bit, ok := parseMod(tok)
+				if !ok {
+					return "", false
+				}
+				mods |= bit
+			}
+		}
+	} else {
+		toks := strings.Split(k, "+")
+		keyPart = toks[len(toks)-1]
+		for _, tok := range toks[:len(toks)-1] {
+			bit, ok := parseMod(tok)
+			if !ok {
+				return "", false
+			}
+			mods |= bit
+		}
+	}
+	if utf8.RuneCountInString(keyPart) == 1 {
+		r, _ := utf8.DecodeRuneInString(keyPart)
+		if r >= 'A' && r <= 'Z' {
+			mods |= ModShift
+			return formatChord(mods, strings.ToLower(keyPart)), true
+		}
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			return formatChord(mods, keyPart), true
+		}
+		// Unshifted ASCII punctuation representable in legacy chord notation.
+		switch r {
+		case '-', '=', '[', ']', '\\', ';', '\'', '`', ',', '.', '/':
+			return formatChord(mods, keyPart), true
+		default:
+			return "", false
+		}
+	}
+	if canon, ok := namedKeys[strings.ToLower(keyPart)]; ok {
+		return formatChord(mods, canon), true
+	}
+	if m := physicalCodeRe.FindStringSubmatch(keyPart); m != nil && knownPhysicalCodes[m[1]] {
+		return formatChord(mods, "["+m[1]+"]"), true
+	}
+	return "", false
+}
+

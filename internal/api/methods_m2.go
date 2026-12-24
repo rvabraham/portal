@@ -364,6 +364,7 @@ func (r *Router) handleM2(ctx context.Context, srv *server.Server, conn *server.
 		if err != nil {
 			return nil, true, err
 		}
+		srv.RecordFocus(conn.ClientID(), sess.ID, "", bid)
 		return map[string]any{"block_id": bid, "revision": rev}, true, nil
 
 	case "session.focus_next_pane":
@@ -379,6 +380,7 @@ func (r *Router) handleM2(ctx context.Context, srv *server.Server, conn *server.
 		if err != nil {
 			return nil, true, err
 		}
+		srv.RecordFocus(conn.ClientID(), sess.ID, "", bid)
 		return map[string]any{"block_id": bid, "revision": rev}, true, nil
 
 	case "session.focus_previous_pane":
@@ -394,6 +396,7 @@ func (r *Router) handleM2(ctx context.Context, srv *server.Server, conn *server.
 		if err != nil {
 			return nil, true, err
 		}
+		srv.RecordFocus(conn.ClientID(), sess.ID, "", bid)
 		return map[string]any{"block_id": bid, "revision": rev}, true, nil
 
 	case "session.focus_next_window":
@@ -409,6 +412,7 @@ func (r *Router) handleM2(ctx context.Context, srv *server.Server, conn *server.
 		if err != nil {
 			return nil, true, err
 		}
+		srv.RecordSessionActiveFocus(conn.ClientID(), sess)
 		return map[string]any{"window_id": wid, "revision": rev}, true, nil
 
 	case "session.focus_previous_window":
@@ -424,14 +428,38 @@ func (r *Router) handleM2(ctx context.Context, srv *server.Server, conn *server.
 		if err != nil {
 			return nil, true, err
 		}
+		srv.RecordSessionActiveFocus(conn.ClientID(), sess)
 		return map[string]any{"window_id": wid, "revision": rev}, true, nil
 
-	case "focus_history.reverse":
-		sid, wid, bid, err := srv.FocusHistoryReverse(conn.ClientID())
+	case "focus_history.reverse", "server.focus_history.reverse":
+		var req struct {
+			SessionID    string  `json:"session_id"`
+			NotSessionID string  `json:"not_session_id"`
+			WindowID     string  `json:"window_id"`
+			NotWindowID  string  `json:"not_window_id"`
+			Cursor       *uint64 `json:"cursor"`
+		}
+		if len(payload) > 0 {
+			if err := json.Unmarshal(payload, &req); err != nil {
+				return nil, true, server.ErrBadRequest("input: decoding: " + err.Error())
+			}
+		}
+		if req.SessionID != "" {
+			if _, err := r.requireSessionAccess(srv, conn, req.SessionID); err != nil {
+				return nil, true, err
+			}
+		}
+		res, err := srv.FocusHistoryReverseOpts(conn.ClientID(), server.FocusHistoryReverseOptions{
+			SessionID:    req.SessionID,
+			NotSessionID: req.NotSessionID,
+			WindowID:     req.WindowID,
+			NotWindowID:  req.NotWindowID,
+			Cursor:       req.Cursor,
+		})
 		if err != nil {
 			return nil, true, err
 		}
-		return map[string]any{"session_id": sid, "window_id": wid, "block_id": bid}, true, nil
+		return res, true, nil
 
 	// ---- block.event ----
 	case "block.event":
@@ -655,7 +683,8 @@ func (r *Router) schemaHelpAll() map[string]any {
 	return doc
 }
 
-func (r *Router) schemaCreatorList(srv *server.Server) map[string]any {
+func (r *Router) schemaCreatorList(srv *server.Server, conn *server.Conn) map[string]any {
+	hideRev69 := conn != nil && conn.APIRevision() > 0 && conn.APIRevision() < 69
 	crs, err := schema.Creators()
 	if err != nil {
 		return map[string]any{"creators": []any{}}
@@ -665,13 +694,17 @@ func (r *Router) schemaCreatorList(srv *server.Server) map[string]any {
 	out := make([]map[string]any, 0, len(crs))
 	for _, c := range crs {
 		seen[c.Name] = true
+		apiRaw := c.API
+		if hideRev69 {
+			apiRaw = stripCreatorAPIKeys(apiRaw)
+		}
 		out = append(out, map[string]any{
 			"name":        c.Name,
 			"title":       c.Title,
 			"description": c.Description,
 			"host_id":     hostID,
 			"flavors":     c.Flavors,
-			"api":         c.API,
+			"api":         apiRaw,
 		})
 	}
 	// Include dynamically registered plugin and Lua creators with full open claims.
@@ -720,11 +753,21 @@ func (r *Router) schemaCreatorList(srv *server.Server) map[string]any {
 			if len(md.OutSchema) > 0 {
 				mm["output_schema"] = md.OutSchema
 			}
+			if !hideRev69 && md.Action != nil {
+				mm["action"] = md.Action
+			}
 			methods[md.Name] = mm
 		}
 		events := capi.Events
 		if events == nil {
 			events = map[string]json.RawMessage{}
+		}
+		apiObj := map[string]any{
+			"methods": methods,
+			"events":  events,
+		}
+		if !hideRev69 && len(capi.Keys) > 0 {
+			apiObj["keys"] = capi.Keys
 		}
 		out = append(out, map[string]any{
 			"name":        cr.Name(),
@@ -732,11 +775,35 @@ func (r *Router) schemaCreatorList(srv *server.Server) map[string]any {
 			"description": cr.Description(),
 			"host_id":     hostID,
 			"flavors":     flavors,
-			"api": map[string]any{
-				"methods": methods,
-				"events":  events,
-			},
+			"api":         apiObj,
 		})
 	}
 	return map[string]any{"creators": out}
+}
+
+func stripCreatorAPIKeys(raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 {
+		return raw
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return raw
+	}
+	delete(m, "keys")
+	if methodsRaw, ok := m["methods"]; ok {
+		var methods map[string]map[string]json.RawMessage
+		if err := json.Unmarshal(methodsRaw, &methods); err == nil {
+			for k := range methods {
+				delete(methods[k], "action")
+			}
+			if b, err := json.Marshal(methods); err == nil {
+				m["methods"] = b
+			}
+		}
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		return raw
+	}
+	return b
 }

@@ -50,10 +50,12 @@ func (c *Creator) API() server.CreatorAPI {
 	var parsed struct {
 		Events  map[string]json.RawMessage `json:"events"`
 		Methods map[string]struct {
-			Description  string          `json:"description"`
-			InputSchema  json.RawMessage `json:"input_schema"`
-			OutputSchema json.RawMessage `json:"output_schema"`
+			Description  string                    `json:"description"`
+			InputSchema  json.RawMessage           `json:"input_schema"`
+			OutputSchema json.RawMessage           `json:"output_schema"`
+			Action       *server.CreatorActionMeta `json:"action"`
 		} `json:"methods"`
+		Keys []server.CreatorKey `json:"keys"`
 	}
 	if err := json.Unmarshal(cr.API, &parsed); err != nil {
 		return api
@@ -64,9 +66,10 @@ func (c *Creator) API() server.CreatorAPI {
 	for name, m := range parsed.Methods {
 		api.Methods = append(api.Methods, server.CreatorMethod{
 			Name: name, Description: m.Description, Invoke: brand.CreatorFS + "." + name,
-			ArgsSchema: m.InputSchema, OutSchema: m.OutputSchema,
+			ArgsSchema: m.InputSchema, OutSchema: m.OutputSchema, Action: m.Action,
 		})
 	}
+	api.Keys = parsed.Keys
 	return api
 }
 

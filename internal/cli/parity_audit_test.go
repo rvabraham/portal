@@ -83,16 +83,16 @@ func TestAllOracleCommandsExist(t *testing.T) {
 			t.Errorf("missing CLI command path %q", path)
 		}
 	}
-	// bash, zsh, fish, powershell are handled via completion ValidArgs.
+	// bash, fish, nu, powershell, zsh are registered as real completion subcommands.
 	for _, c := range root.Commands() {
 		if c.Name() == "completion" {
-			valid := map[string]bool{}
-			for _, a := range c.ValidArgs {
-				valid[a] = true
+			subs := map[string]bool{}
+			for _, sc := range c.Commands() {
+				subs[sc.Name()] = true
 			}
-			for _, sh := range []string{"bash", "zsh", "fish", "powershell"} {
-				if !valid[sh] {
-					t.Errorf("completion missing ValidArg %q", sh)
+			for _, sh := range []string{"bash", "fish", "nu", "powershell", "zsh"} {
+				if !subs[sh] {
+					t.Errorf("completion missing subcommand %q", sh)
 				}
 			}
 		}

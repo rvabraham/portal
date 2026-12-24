@@ -107,6 +107,7 @@ func addM2Commands(root *cobra.Command, gf *GlobalFlags) {
 				Args:  cobra.MaximumNArgs(1),
 				RunE: func(cmd *cobra.Command, args []string) error {
 					_ = winNewJSON
+					resolveShadowedHost(gf, &winNewHost, "window")
 					blk := map[string]any{"flavor": brand.FlavorTerminalShell}
 					if winNewCwd != "" {
 						blk["cwd"] = winNewCwd
@@ -267,6 +268,7 @@ func addM2Commands(root *cobra.Command, gf *GlobalFlags) {
 				Short: "Create a new block",
 				Args:  cobra.RangeArgs(1, 2),
 				RunE: func(cmd *cobra.Command, args []string) error {
+					resolveShadowedHost(gf, &blockNewHost, "block")
 					ctx, cancel := context.WithTimeout(cmd.Context(), gf.Timeout)
 					defer cancel()
 					c, err := gf.dial(ctx)
@@ -1794,6 +1796,37 @@ func newServerLogsCmd(gf *GlobalFlags) *cobra.Command {
 
 func newServerTailscaleCmd(gf *GlobalFlags) *cobra.Command {
 	return newM4ServerTailscaleCmd(gf)
+}
+
+func resolveShadowedHost(gf *GlobalFlags, localHost *string, subcmd string) {
+	if gf.Host != "" || *localHost == "" {
+		return
+	}
+	v := *localHost
+	if strings.HasPrefix(v, "unix://") || strings.HasPrefix(v, "tcp://") ||
+		strings.HasPrefix(v, "http://") || strings.HasPrefix(v, "https://") ||
+		strings.HasPrefix(v, "named_pipe://") {
+		gf.Host = v
+		*localHost = ""
+		return
+	}
+	// If --host appeared before the subcommand token in os.Args, it was meant
+	// for the root persistent --host flag rather than the local block/window flag.
+	subIdx, hostIdx := -1, -1
+	for i := 1; i < len(os.Args); i++ {
+		arg := os.Args[i]
+		if hostIdx < 0 && (arg == "--host" || strings.HasPrefix(arg, "--host=")) {
+			hostIdx = i
+		}
+		if subIdx < 0 && arg == subcmd {
+			subIdx = i
+			break
+		}
+	}
+	if hostIdx >= 0 && subIdx >= 0 && hostIdx < subIdx {
+		gf.Host = v
+		*localHost = ""
+	}
 }
 
 func writeNushellCompletion(root *cobra.Command, w io.Writer) error {

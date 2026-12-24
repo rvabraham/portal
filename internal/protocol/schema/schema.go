@@ -1,5 +1,5 @@
-// Package schema embeds the verbatim JSON schemas for all 138 API methods
-// (84 core + 54 block) and the 6 block creator metadata definitions.
+// Package schema embeds the verbatim JSON schemas for all 170 API methods
+// (86 core + 84 block) and the 6 block creator metadata definitions.
 package schema
 
 import (
@@ -515,16 +515,18 @@ func RenderLLMSTxt() string {
 	fmt.Fprintf(&b, "# Portal Server API Reference (API revision %d)\n\n", brand.APIRevision)
 	fmt.Fprintf(&b, "Portal is wire-compatible with %s (API revisions %d..%d).\n\n", brand.RexVersion, brand.APIMinRevision, brand.APIRevision)
 	b.WriteString("## HTTP & WebSocket Endpoints\n\n")
-	b.WriteString("- `GET /api/help` — full JSON API schema document (all 138 methods)\n")
+	b.WriteString("- `GET /api/help` — full JSON API schema document (all 170 methods)\n")
 	b.WriteString("- `GET /llms.txt` — this plain-text reference\n")
 	b.WriteString("- `GET /llms.html` — HTML version of this reference\n")
+	b.WriteString("- `GET /api/pairing/guest?name=...` — local-only guest nodekey lookup/creation\n")
+	b.WriteString("- `GET /api/pairing/guest/dial?name=...` — local-only guest tunnel upgrade (`Rex-Pairing-Address`, `rex.bytes.v1`)\n")
 	fmt.Fprintf(&b, "- `WS /api/control` — subprotocol `%s` (JSON control channel)\n", brand.SubprotocolControl)
 	fmt.Fprintf(&b, "- `WS /api/data` — subprotocols `%s`, `%s` (binary data streams)\n\n", brand.SubprotocolTerminal, brand.SubprotocolBytes)
 
 	b.WriteString("## Protocol Summary\n\n")
 	b.WriteString("### Control Channel (`rex.control.v1`)\n")
 	b.WriteString("- First message: JSON `hello` within 5s, string request IDs (`control-1`, ...).\n")
-	b.WriteString("- Ordered methods: `block.close`, `block.event`, `client.action`, `client.key`, `client.undo_close`, `focus_history.reverse`, and all `session.*` layout/focus/move/zoom/ownership methods.\n")
+	b.WriteString("- Ordered methods: `block.close`, `block.event`, `client.action`, `client.key`, `client.undo_close`, `focus_history.reverse`, `server.focus_history.reverse`, and all `session.*` layout/focus/move/zoom/ownership methods.\n")
 	b.WriteString("- Idempotency: `idempotency_key` (<=128B, 5 min TTL) on `session.create`, `session.new_window`, `session.new_split`, `session.new_layer`, `session.new_block`.\n")
 	b.WriteString("- Undo: `undoable_for_secs` (0..600) on close methods; `client.undo_close` restores the newest closed item.\n")
 	b.WriteString("- Keepalive: server ping every 120s, 60s wait, 3 misses -> close 1001 `keepalive timeout`.\n\n")

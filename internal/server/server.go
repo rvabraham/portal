@@ -65,6 +65,7 @@ type Server struct {
 	undo         []*undoEntry
 	hosts        map[string]HostEntry
 	focusHist    map[string][]focusPoint
+	focusSeq     uint64
 	pendingCalls *pendingCallStore
 
 	registry *Registry

@@ -63,6 +63,7 @@ type Host interface {
 // BindingRecord holds a binding created by rex.bind.
 type BindingRecord struct {
 	Key    string
+	RawKey string
 	Mode   string
 	Keys   []string
 	Action string
@@ -805,6 +806,7 @@ func (r *Runtime) KeymapLayer(name string) keymap.Layer {
 			Args:   b.Args,
 			Source: b.Source,
 			Mode:   b.Mode,
+			RawKey: b.RawKey,
 		})
 	}
 	return layer
@@ -939,6 +941,7 @@ func (r *Runtime) registerBindings(rex *glua.LTable) {
 		target := L.Get(2)
 		rec := BindingRecord{
 			Key:    strings.Join(keys, ">"),
+			RawKey: strings.TrimSpace(string(keyStr)),
 			Mode:   mode,
 			Keys:   keys,
 			Source: src,

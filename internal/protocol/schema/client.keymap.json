@@ -49,6 +49,33 @@
             "source": {
               "type": "string",
               "description": "Where the action is defined, as file:line, such as init.lua:12. Left out when there's no location, as for every action a client declares."
+            },
+            "keys": {
+              "type": [
+                "null",
+                "array"
+              ],
+              "items": {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "string",
+                    "description": "The key to press, such as r, G, ? or ctrl+f. The case of a letter matters. The format is the same as for a binding with a block_type."
+                  },
+                  "args": {
+                    "description": "The arguments that this key performs the action with, as a JSON object. Left out if it passes none."
+                  },
+                  "title": {
+                    "type": "string",
+                    "description": "What this key does, such as Show as Hex. If it is left out, the title of the action says it."
+                  }
+                },
+                "required": [
+                  "key"
+                ],
+                "additionalProperties": false
+              },
+              "description": "The keys that perform the action in a block. These are the default keys of the block, with the changes that the user's configuration makes. If there is room to show only one, use the first. Only the actions of block types have it, and only in the reply to client.keymap. It has no key sequences and no keys in modes, which are only in bindings. Left out if there are none, and by older servers."
             }
           },
           "required": [
@@ -90,7 +117,7 @@
                     "items": {
                       "type": "string"
                     },
-                    "description": "The keys that trigger the binding, such as cmd+k, or cmd+[KeyK] for a key by its position. A key sequence has one element per key, in the order pressed."
+                    "description": "The keys that trigger the binding, such as cmd+k, or cmd+[KeyK] for a key by its position. A key sequence has one element per key, in the order pressed. If block_type is set, this is one key in a different format. It is the character that the key types, such as G, ? or super+k, so G and g are different keys. It can also be a position, such as super+[KeyK]."
                   },
                   "action": {
                     "type": "string",
@@ -106,6 +133,10 @@
                   "mode": {
                     "type": "string",
                     "description": "The mode the binding belongs to, such as resize. The binding applies only while that mode is active. Left out for a binding outside every mode."
+                  },
+                  "block_type": {
+                    "type": "string",
+                    "description": "The block type that the binding belongs to, such as com.superlogical.fs. The server matches the key and performs the action, so a client must not. If a block of this type has focus, send the key to the block as if it had no binding, and ignore the bindings that follow. Otherwise, go on to the next binding. Left out for all other bindings, and by older servers. Ignored in a request."
                   }
                 },
                 "required": [
@@ -186,7 +217,7 @@
                     "items": {
                       "type": "string"
                     },
-                    "description": "The keys that trigger the binding, such as cmd+k, or cmd+[KeyK] for a key by its position. A key sequence has one element per key, in the order pressed."
+                    "description": "The keys that trigger the binding, such as cmd+k, or cmd+[KeyK] for a key by its position. A key sequence has one element per key, in the order pressed. If block_type is set, this is one key in a different format. It is the character that the key types, such as G, ? or super+k, so G and g are different keys. It can also be a position, such as super+[KeyK]."
                   },
                   "action": {
                     "type": "string",
@@ -202,6 +233,10 @@
                   "mode": {
                     "type": "string",
                     "description": "The mode the binding belongs to, such as resize. The binding applies only while that mode is active. Left out for a binding outside every mode."
+                  },
+                  "block_type": {
+                    "type": "string",
+                    "description": "The block type that the binding belongs to, such as com.superlogical.fs. The server matches the key and performs the action, so a client must not. If a block of this type has focus, send the key to the block as if it had no binding, and ignore the bindings that follow. Otherwise, go on to the next binding. Left out for all other bindings, and by older servers. Ignored in a request."
                   }
                 },
                 "required": [
@@ -276,7 +311,7 @@
               "items": {
                 "type": "string"
               },
-              "description": "The keys that trigger the binding, such as cmd+k, or cmd+[KeyK] for a key by its position. A key sequence has one element per key, in the order pressed."
+              "description": "The keys that trigger the binding, such as cmd+k, or cmd+[KeyK] for a key by its position. A key sequence has one element per key, in the order pressed. If block_type is set, this is one key in a different format. It is the character that the key types, such as G, ? or super+k, so G and g are different keys. It can also be a position, such as super+[KeyK]."
             },
             "action": {
               "type": "string",
@@ -292,6 +327,10 @@
             "mode": {
               "type": "string",
               "description": "The mode the binding belongs to, such as resize. The binding applies only while that mode is active. Left out for a binding outside every mode."
+            },
+            "block_type": {
+              "type": "string",
+              "description": "The block type that the binding belongs to, such as com.superlogical.fs. The server matches the key and performs the action, so a client must not. If a block of this type has focus, send the key to the block as if it had no binding, and ignore the bindings that follow. Otherwise, go on to the next binding. Left out for all other bindings, and by older servers. Ignored in a request."
             }
           },
           "required": [
@@ -385,6 +424,33 @@
             "source": {
               "type": "string",
               "description": "Where the action is defined, as file:line, such as init.lua:12. Left out when there's no location, as for every action a client declares."
+            },
+            "keys": {
+              "type": [
+                "null",
+                "array"
+              ],
+              "items": {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "string",
+                    "description": "The key to press, such as r, G, ? or ctrl+f. The case of a letter matters. The format is the same as for a binding with a block_type."
+                  },
+                  "args": {
+                    "description": "The arguments that this key performs the action with, as a JSON object. Left out if it passes none."
+                  },
+                  "title": {
+                    "type": "string",
+                    "description": "What this key does, such as Show as Hex. If it is left out, the title of the action says it."
+                  }
+                },
+                "required": [
+                  "key"
+                ],
+                "additionalProperties": false
+              },
+              "description": "The keys that perform the action in a block. These are the default keys of the block, with the changes that the user's configuration makes. If there is room to show only one, use the first. Only the actions of block types have it, and only in the reply to client.keymap. It has no key sequences and no keys in modes, which are only in bindings. Left out if there are none, and by older servers."
             }
           },
           "required": [
@@ -457,7 +523,7 @@
           },
           "hash": {
             "type": "string",
-            "description": "Identifies the keymap the configuration produced in this load, as a SHA-256 in lowercase hexadecimal. A load that produces the same keymap has the same hash. Empty if there's no file."
+            "description": "Identifies the server's part of your keymap, as a SHA-256 in lowercase hexadecimal. It covers the configuration file, and the actions and default keys of the server's block types. If hash and instance_id are the same as before, a keymap you kept is current."
           }
         },
         "description": "The configuration file the keymap came from. Present even when the file doesn't exist, so you can tell the user where to create it.",
@@ -503,12 +569,14 @@
     "The server warns about a `client.mode.enter` binding whose `name` argument isn't a mode in the keymap, and about a declared mode with nothing bound in it.",
     "An empty request returns the bindings of the configuration file and this client's scripts, without checking for unknown actions or wrong arguments.",
     "When `actions` isn't empty, the server adds its own actions before checking: those the configuration file defines with `rex.action`, every block method, and every block action. A binding to one of these is never reported as unknown.",
-    "A binding with wrong arguments is kept, with a warning. A binding to a block method must pass arguments that match the method's input schema, and passing none counts as `{}`. A binding to a block action, or to a method with no input schema, must pass no arguments.",
+    "A binding with wrong arguments is kept, with a warning. A binding to a block method must pass arguments that match the method's input schema, and passing none counts as `{}`. A binding to a block action, or to a method with no input schema, must pass no arguments. There is one exception: if a block action has the same name as its method, a binding with a `block_type` can pass arguments that match the method's input schema.",
     "A binding to an action from the configuration file must match the `args` schema the action declares, if it declares one. The client's own actions aren't checked, because the client checks their arguments itself.",
     "`actions` in the result lists the configuration file's actions in the order it defines them, then each creator's methods and block actions, sorted by creator and then by method name. It doesn't repeat the actions you sent.",
     "A block method in `actions` has no `title`, and its `args` is its input schema. Bind it, but don't show it in a menu. A block action has a `title` and no `args`.",
     "`server_actions` changes only what `actions` lists in the result, not which actions bindings are checked against.",
     "To show a diagnostic next to the binding it's about, match its `action`, `key`, and `mode` to the binding's.",
-    "A client can keep using a stored result while its request is unchanged and `config.instance_id` and `config.hash` both match. Call this method again after every `client.set_script` call, and after every `keymap_changed` event whose `hash` differs from the stored one."
+    "A client can keep using a stored result while its request is unchanged and `config.instance_id` and `config.hash` both match. Call this method again after every `client.set_script` call, and after every `keymap_changed` event whose `hash` differs from the stored one.",
+    "`config.hash` covers the actions and default keys of the server's block types as well as the configuration file. If a plugin changes them, for example by adding a block type, you receive a `keymap_changed` event.",
+    "If a `keymap_changed` event arrives while you wait for a result, compare its `hash` with the result's `config.hash`. If they differ, the result may be out of date, so call this method again."
   ]
 }

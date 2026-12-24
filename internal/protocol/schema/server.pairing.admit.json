@@ -1,0 +1,58 @@
+{
+  "name": "server.pairing.admit",
+  "description": "Let a device open a client's data streams straight on the server that runs a block, without pairing it.",
+  "invoke": {
+    "method": "server.pairing.admit"
+  },
+  "input_schema": {
+    "type": "object",
+    "properties": {
+      "device_id": {
+        "type": "string",
+        "description": "The public key the device will connect with, such as nodekey:2de6\u2026. Make a new key for each server."
+      },
+      "session_id": {
+        "type": "string",
+        "description": "With block_id, a block that runs on another server. The call is passed on to that server. Leave both out to admit the device on this server, for the client in the request's forwarded_for."
+      },
+      "block_id": {
+        "type": "string",
+        "description": "The block whose server should admit the device. Set it with session_id."
+      }
+    },
+    "required": [
+      "device_id"
+    ],
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "properties": {
+      "address": {
+        "type": "string",
+        "description": "The pairing address of the server that admitted the device. Dial it with the key in device_id. Keep it secret and don't log it."
+      }
+    },
+    "required": [
+      "address"
+    ],
+    "additionalProperties": false
+  },
+  "request_example": "{\n  \"device_id\": \"nodekey:2de6d32549084995e0bd5c6a8c0f5b6f6c2f5a8e0d4b7a1c9e3f2a6b8d0c4e71\",\n  \"session_id\": \"session:<uuid>\",\n  \"block_id\": \"block:<uuid>\"\n}",
+  "response_example": "{\"address\": \"rxAQEgNyZXgtcmVsYXktYS5leGFtcGxlLmNvbTo0NDM\"}",
+  "validation_notes": [
+    "`device_id` is the public half of a key that the device makes for this purpose. Make a new key for each server you ask through.",
+    "`session_id` and `block_id` name a block that runs on another server. The call is passed on to that server, which lets the device in and answers with its pairing `address`. The connection must be able to use the session, as for any session method.",
+    "Keep `address` secret, and don't log it or save it. It holds keys that the other server keeps from strangers, as a pairing link does, though it has no token and can't be used to ask to pair.",
+    "Dial `address` with the key, as for a server the device is paired with. The guest can open `/api/data` there and nothing else. It can present the tickets that `data.connect` gives the calling client for blocks on that server. A ticket for another client is refused.",
+    "The other server drops a guest that has had no data stream connected for five minutes. Call again to come back. Calling again is always safe.",
+    "After a reconnect that gave the client a new `client_id`, call again with the same key. The streams the guest opened under the old ID end at once.",
+    "If the block runs on the server that was called, the call fails with `not_supported`. Open the block's data streams on the connection you have.",
+    "Leave out `session_id` and `block_id` only when passing the call on for a client. The server that is called then admits the device itself, for the client in the frame's `forwarded_for`. Without a `forwarded_for` that call fails with `bad_request`. Set both members or neither.",
+    "If the other server's pairing isn't running, the call starts it. That can take up to 30 seconds. If it can't come online, the call fails with `timeout` after 30 seconds, or sooner with `conflict`.",
+    "If the key is already paired with the other server, or another caller admitted it, the call fails with `conflict`. Make a new key.",
+    "If `device_id` is missing or isn't a device ID, the call fails with `bad_request`.",
+    "If the other server can't pair devices, the call fails with `not_supported`. If its device policy turns pairing off, the call fails with `blocked_by_device_policy`.",
+    "Whenever the call fails, open the stream on the connection you have, as before."
+  ]
+}
