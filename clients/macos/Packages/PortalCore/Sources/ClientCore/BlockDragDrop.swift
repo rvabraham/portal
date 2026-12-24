@@ -608,7 +608,45 @@ public struct PaneDropZone: Equatable, Sendable {
     }
 }
 
+public struct DroppedText: Equatable, Sendable {
+    public let text: String
+    public let mime: String
+    public let name: String?
+
+    public init(text: String, mime: String = "text/plain", name: String? = nil) {
+        self.text = text
+        self.mime = mime
+        self.name = name
+    }
+
+    public var utf8ByteCount: Int { text.utf8.count }
+
+    public func toDragDropItem() -> DragDropItem {
+        DragDropItem(
+            kind: mime,
+            name: name,
+            mime: mime,
+            size: Int64(text.utf8.count),
+            data: Data(text.utf8).base64EncodedString()
+        )
+    }
+
+    public func toPreparedItem() throws -> DragDropItem {
+        let raw = Data(text.utf8)
+        if raw.count > BlockDrop.maxInlineBytes {
+            throw BlockDropError.inlineDataLimitExceeded(
+                totalBytes: raw.count,
+                limitBytes: BlockDrop.maxInlineBytes
+            )
+        }
+        return toDragDropItem()
+    }
+}
+
 public extension BlockDrop {
+    /// Accepted drop claims for `com.superlogical.terminal.shell` at API rev 69.
+    static let shellDropTypes: [String] = PortalProtocol.terminalShellDropTypes
+
     /// Returns a POSIX shell-safe argument for dropping a file path into a terminal pane.
     /// Simple safe paths like `./dunes.jpg` are left unquoted to match Rex's demo output.
     static func shellQuotePath(_ path: String) -> String {

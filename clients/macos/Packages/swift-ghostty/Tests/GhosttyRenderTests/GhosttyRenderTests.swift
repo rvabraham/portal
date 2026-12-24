@@ -362,4 +362,62 @@ final class GhosttyRenderTests: XCTestCase {
         XCTAssertTrue(parser.snapshot().placements.isEmpty)
         XCTAssertTrue(parser.snapshot().assets.isEmpty)
     }
+
+    func testRex2521RenderFlagsAndAutomaticPaddingHeuristic() {
+        XCTAssertEqual(TerminalRenderFlags.automaticPadding, 512)
+        XCTAssertEqual(TerminalRenderFlags.noSelection, 1024)
+
+        let baseBG = VTColorRGB(r: 13, g: 16, b: 23)
+        let accent = VTColorRGB(r: 255, g: 80, b: 60)
+        let panel = VTColorRGB(r: 30, g: 38, b: 52)
+        let fg = VTColorRGB(r: 230, g: 235, b: 245)
+
+        let singleAccentRow = VTRenderRow(viewportY: 0, dirty: false, cells: [
+            VTRenderCell(col: 0, text: " ", codepoint: 32, foreground: fg, background: accent),
+            VTRenderCell(col: 1, text: "a", codepoint: 97, foreground: fg, background: panel),
+            VTRenderCell(col: 2, text: "b", codepoint: 98, foreground: fg, background: panel),
+        ])
+        let plainRow = VTRenderRow(viewportY: 1, dirty: false, cells: [
+            VTRenderCell(col: 0, text: " ", codepoint: 32, foreground: fg, background: baseBG),
+            VTRenderCell(col: 1, text: "c", codepoint: 99, foreground: fg, background: baseBG),
+            VTRenderCell(col: 2, text: "d", codepoint: 100, foreground: fg, background: baseBG),
+        ])
+
+        // Non-continuing single-column accent should NOT bleed into left padding.
+        XCTAssertEqual(
+            MetalTerminalRenderer.resolveAutomaticPaddingColor(rowIndex: 0, isLeftEdge: true, rows: [singleAccentRow, plainRow]),
+            panel
+        )
+
+        // Vertically continuing edge column SHOULD preserve its color.
+        let continuedAccentRow = VTRenderRow(viewportY: 1, dirty: false, cells: [
+            VTRenderCell(col: 0, text: " ", codepoint: 32, foreground: fg, background: accent),
+            VTRenderCell(col: 1, text: "c", codepoint: 99, foreground: fg, background: panel),
+            VTRenderCell(col: 2, text: "d", codepoint: 100, foreground: fg, background: panel),
+        ])
+        XCTAssertEqual(
+            MetalTerminalRenderer.resolveAutomaticPaddingColor(rowIndex: 0, isLeftEdge: true, rows: [singleAccentRow, continuedAccentRow]),
+            accent
+        )
+
+        let cursor = VTRenderCursor(visibleInViewport: true, x: 0, y: 0, visible: true, blinking: false)
+        let noSelFrame = VTRenderFrame(cols: 3, rows: 2, background: baseBG, foreground: fg, cursorColor: fg, cursor: cursor, palette: [], rowData: [plainRow])
+        let noSelFlags = MetalTerminalRenderer.computeRenderFlags(for: [
+            PaneSurfaceDescriptor(frame: noSelFrame, bounds: CGRect(x: 0, y: 0, width: 100, height: 100), automaticPadding: true)
+        ])
+        XCTAssertEqual(noSelFlags, TerminalRenderFlags.automaticPadding | TerminalRenderFlags.noSelection)
+
+        let selRow = VTRenderRow(viewportY: 0, dirty: false, cells: [
+            VTRenderCell(col: 0, text: "x", codepoint: 120, foreground: fg, background: baseBG, selected: true),
+        ])
+        let selFrame = VTRenderFrame(cols: 1, rows: 1, background: baseBG, foreground: fg, cursorColor: fg, cursor: cursor, palette: [], rowData: [selRow])
+        let selFlags = MetalTerminalRenderer.computeRenderFlags(for: [
+            PaneSurfaceDescriptor(frame: selFrame, bounds: CGRect(x: 0, y: 0, width: 100, height: 100), automaticPadding: false)
+        ])
+        XCTAssertEqual(selFlags, 0)
+
+        let uniforms = ViewportUniforms(viewportSize: SIMD2<Float>(100, 100), time: 0, flags: noSelFlags)
+        XCTAssertEqual(MemoryLayout<ViewportUniforms>.stride, 16)
+        XCTAssertEqual(uniforms.flags, TerminalRenderFlags.automaticPadding | TerminalRenderFlags.noSelection)
+    }
 }

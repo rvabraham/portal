@@ -50,13 +50,15 @@ final class ClientCoreTests: XCTestCase {
     }
 
     func testAPIRevisionCompatibilityOracle() {
-        XCTAssertEqual(PortalProtocol.apiRevision, 65)
+        XCTAssertEqual(PortalProtocol.apiRevision, 69)
         XCTAssertTrue(APIRevisionLog.isCompatible(serverMin: 0, serverMax: 57))
         XCTAssertTrue(APIRevisionLog.isCompatible(serverMin: 40, serverMax: 57))
         XCTAssertTrue(APIRevisionLog.isCompatible(serverMin: 0, serverMax: 64))
         XCTAssertTrue(APIRevisionLog.isCompatible(serverMin: 58, serverMax: 64))
         XCTAssertTrue(APIRevisionLog.isCompatible(serverMin: 0, serverMax: 65))
         XCTAssertTrue(APIRevisionLog.isCompatible(serverMin: 64, serverMax: 65))
+        XCTAssertTrue(APIRevisionLog.isCompatible(serverMin: 0, serverMax: 69))
+        XCTAssertTrue(APIRevisionLog.isCompatible(serverMin: 65, serverMax: 69))
         XCTAssertFalse(APIRevisionLog.isCompatible(serverMin: 900, serverMax: 999))
         XCTAssertNotNil(APIRevisionLog.compatibilityError(serverMin: 900, serverMax: 999))
     }

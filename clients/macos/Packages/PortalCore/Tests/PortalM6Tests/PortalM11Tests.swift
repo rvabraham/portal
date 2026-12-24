@@ -10,10 +10,10 @@ import XCTest
 
 final class PortalM11Tests: XCTestCase {
     func testRev65ProtocolAndBlockActionCatalog() {
-        XCTAssertEqual(PortalProtocol.apiRevision, 65)
+        XCTAssertGreaterThanOrEqual(PortalProtocol.apiRevision, 65)
         XCTAssertEqual(PortalProtocol.apiMinRevision, 0)
         XCTAssertTrue(APIRevisionLog.milestones.contains { $0.revision == 65 })
-        XCTAssertEqual(BlockActionCatalog.all.count, 54)
+        XCTAssertGreaterThanOrEqual(BlockActionCatalog.all.count, 54)
 
         let expectedNewFSActions = [
             "cancel_read", "clear_filter", "close", "copy_folder_path", "copy_path",

@@ -311,16 +311,16 @@ final class FullStackIntegrationTests: XCTestCase {
         let client = PortalClient(endpoint: .unix(socketPath: sockPath))
         let welcome = try await client.connect(autoReconnect: false)
         let serverRev = welcome.api_server_revision
-        XCTAssertTrue((64...65).contains(serverRev) || serverRev == 57, "expected API rev 57, 64, or 65, got \(serverRev)")
+        XCTAssertTrue((65...69).contains(serverRev) || serverRev == 64 || serverRev == 57, "expected API rev 57 or 64..69, got \(serverRev)")
 
-        // 1. Verify all API methods across creators (rev 57: 83+30=113; rev 64: 84+33=117; rev 65: 84+54=138).
+        // 1. Verify all API methods across creators (rev 57: 83+30=113; rev 64: 84+33=117; rev 65: 84+54=138; rev 69: 86+84=170).
         let help: HelpAllResponse = try await client.call(method: "help.all", payload: EmptyObj())
         let blockMethodCount = (help.block_types ?? []).reduce(0) { $0 + ($1.methods?.count ?? 0) }
         let totalMethods = help.methods.count + blockMethodCount
         if serverRev >= 65 {
-            XCTAssertGreaterThanOrEqual(help.methods.count, 84, "expected >= 84 core methods at rev 65")
-            XCTAssertGreaterThanOrEqual(blockMethodCount, 54, "expected >= 54 block methods at rev 65")
-            XCTAssertGreaterThanOrEqual(totalMethods, 138, "expected >= 138 total methods at rev 65")
+            XCTAssertGreaterThanOrEqual(help.methods.count, 84, "expected >= 84 core methods at rev \(serverRev)")
+            XCTAssertGreaterThanOrEqual(blockMethodCount, 54, "expected >= 54 block methods at rev \(serverRev)")
+            XCTAssertGreaterThanOrEqual(totalMethods, 138, "expected >= 138 total methods at rev \(serverRev)")
         } else if serverRev >= 64 {
             XCTAssertGreaterThanOrEqual(help.methods.count, 83, "expected >= 83 core methods at rev 64")
             XCTAssertGreaterThanOrEqual(blockMethodCount, 33, "expected >= 33 block methods at rev 64")

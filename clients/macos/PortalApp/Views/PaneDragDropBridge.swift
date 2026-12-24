@@ -191,7 +191,7 @@ final class PaneInteractiveHostNSView: NSView, NSDraggingSource {
             surfaceView.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
 
-        registerForDraggedTypes([.fileURL, .portalDragItems, .portalPaneDrag])
+        registerForDraggedTypes([.fileURL, .string, .portalDragItems, .portalPaneDrag])
     }
 
     @available(*, unavailable)
@@ -253,6 +253,10 @@ final class PaneInteractiveHostNSView: NSView, NSDraggingSource {
             controller?.store.activeDropTargetPaneID = paneID
             return .copy
         }
+        if pb.canReadObject(forClasses: [NSString.self], options: nil) {
+            controller?.store.activeDropTargetPaneID = paneID
+            return .copy
+        }
         return []
     }
 
@@ -268,6 +272,10 @@ final class PaneInteractiveHostNSView: NSView, NSDraggingSource {
             return .copy
         }
         if pb.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) {
+            controller?.store.activeDropTargetPaneID = paneID
+            return .copy
+        }
+        if pb.canReadObject(forClasses: [NSString.self], options: nil) {
             controller?.store.activeDropTargetPaneID = paneID
             return .copy
         }
@@ -306,6 +314,11 @@ final class PaneInteractiveHostNSView: NSView, NSDraggingSource {
         if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
            !urls.isEmpty {
             controller?.handleDroppedFiles(urls, onto: paneID, at: cell)
+            return true
+        }
+
+        if let text = pb.string(forType: .string), !text.isEmpty {
+            controller?.handleDroppedText(DroppedText(text: text), onto: paneID, at: cell)
             return true
         }
 

@@ -1113,6 +1113,45 @@ public final class AppController: PortalAutomationBridge {
         transferTasks[batchID] = task
     }
 
+    public func handleDroppedText(_ dropped: DroppedText, onto targetBlockID: String? = nil, at cell: DropCell? = nil) {
+        guard !dropped.text.isEmpty else { return }
+        let resolvedBlockID = targetBlockID ?? store.activeWindow?.splitTree.focusedPaneID
+        guard let targetHostID = store.activeHostID,
+              let targetSessionID = store.activeSessionID,
+              let blockID = resolvedBlockID,
+              let client = clients[targetHostID] else {
+            store.lastStatusMessage = "Connect to a host to drop text"
+            return
+        }
+
+        let targetBlock = store.activeWindow?.blocks[blockID]
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                if targetBlock?.isTerminalShell == true {
+                    try await client.terminalInput(
+                        sessionID: targetSessionID,
+                        blockID: blockID,
+                        parts: [.paste(dropped.text)]
+                    )
+                    self.store.lastStatusMessage = "Pasted \(dropped.utf8ByteCount) byte(s)"
+                } else {
+                    let item = try dropped.toPreparedItem()
+                    _ = try await client.blockDrop(
+                        sessionID: targetSessionID,
+                        blockID: blockID,
+                        at: cell,
+                        items: [item]
+                    )
+                    self.store.lastStatusMessage = "Dropped text (\(dropped.utf8ByteCount) B)"
+                }
+            } catch {
+                self.lastError = error.localizedDescription
+                self.store.lastStatusMessage = "Text drop failed: \(error.localizedDescription)"
+            }
+        }
+    }
+
     private func updateTransferPhase(id: String, phase: FileUploadState.Phase) {
         if let idx = store.activeUploads.firstIndex(where: { $0.id == id }) {
             store.activeUploads[idx].phase = phase

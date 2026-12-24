@@ -261,7 +261,30 @@ public enum DefaultKeymap {
         KeybindingEntry(id: 133, key: "cmd+ctrl+down", action: "pane.resize.down", summary: "resizes pane down"),
     ]
 
+    /// Supplementary copy-mode bindings introduced in Rex 1.0.2-2521 without altering the 133-row base table.
+    public static let copyModeSupplementaryEntries: [KeybindingEntry] = [
+        KeybindingEntry(
+            id: 134,
+            key: "%",
+            action: "pane.copy_mode.move",
+            summary: "jumps to the matching bracket",
+            scope: .copyMode,
+            args: ["to": "matching_bracket"]
+        ),
+        KeybindingEntry(
+            id: 135,
+            key: "shift+5",
+            action: "pane.copy_mode.move",
+            summary: "jumps to the matching bracket",
+            scope: .copyMode,
+            args: ["to": "matching_bracket"]
+        ),
+    ]
+
     public static func resolve(_ chord: KeyChord, context: KeymapContext = KeymapContext()) -> KeybindingEntry? {
+        if context.copyMode, let hit = copyModeSupplementaryEntries.first(where: { $0.chord == chord }) {
+            return hit
+        }
         let candidates = entries.filter { $0.chord == chord }
         guard !candidates.isEmpty else { return nil }
 
