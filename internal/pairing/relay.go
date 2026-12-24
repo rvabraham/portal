@@ -44,6 +44,7 @@ type RelayServer struct {
 type relayHost struct {
 	serverKey string
 	hostToken string
+	ready     chan struct{}
 	ws        *websocket.Conn
 	writeMu   sync.Mutex
 	mu        sync.Mutex
@@ -123,37 +124,63 @@ func (r *RelayServer) handleHost(w http.ResponseWriter, req *http.Request) {
 	if hostToken == "" {
 		hostToken = req.URL.Query().Get("host_token")
 	}
-	r.mu.RLock()
+	h := &relayHost{
+		serverKey: serverKey,
+		hostToken: hostToken,
+		ready:     make(chan struct{}),
+		streams:   map[string]*websocket.Conn{},
+	}
+	var reserved bool
+	r.mu.Lock()
 	existing := r.hosts[serverKey]
-	r.mu.RUnlock()
 	if existing != nil && existing.hostToken != "" {
 		if subtle.ConstantTimeCompare([]byte(existing.hostToken), []byte(hostToken)) != 1 {
+			r.mu.Unlock()
 			http.Error(w, "host slot already owned", http.StatusConflict)
 			return
 		}
 	}
+	if existing == nil {
+		// Reserve the slot before Accept sends HTTP 101 so an immediate
+		// client dial waits for the host conn instead of seeing 404.
+		r.hosts[serverKey] = h
+		reserved = true
+	}
+	r.mu.Unlock()
 	ws, err := websocket.Accept(w, req, &websocket.AcceptOptions{InsecureSkipVerify: true})
 	if err != nil {
+		if reserved {
+			r.mu.Lock()
+			if r.hosts[serverKey] == h {
+				delete(r.hosts, serverKey)
+			}
+			r.mu.Unlock()
+			close(h.ready)
+		}
 		return
 	}
 	ws.SetReadLimit(4 << 20)
-	h := &relayHost{
-		serverKey: serverKey,
-		hostToken: hostToken,
-		ws:        ws,
-		streams:   map[string]*websocket.Conn{},
-	}
+	h.mu.Lock()
+	h.ws = ws
+	h.mu.Unlock()
 	r.mu.Lock()
-	if old := r.hosts[serverKey]; old != nil {
+	if old := r.hosts[serverKey]; old != nil && old != h {
 		if old.hostToken != "" && subtle.ConstantTimeCompare([]byte(old.hostToken), []byte(hostToken)) != 1 {
 			r.mu.Unlock()
+			close(h.ready)
 			_ = ws.Close(websocket.StatusPolicyViolation, "host slot already owned")
 			return
 		}
-		_ = old.ws.Close(websocket.StatusGoingAway, "replaced")
+		old.mu.Lock()
+		oldWS := old.ws
+		old.mu.Unlock()
+		if oldWS != nil {
+			_ = oldWS.Close(websocket.StatusGoingAway, "replaced")
+		}
 	}
 	r.hosts[serverKey] = h
 	r.mu.Unlock()
+	close(h.ready)
 	defer func() {
 		r.mu.Lock()
 		if r.hosts[serverKey] == h {
@@ -213,6 +240,26 @@ func (r *RelayServer) handleClient(kind string) http.HandlerFunc {
 		h := r.hosts[serverKey]
 		r.mu.RUnlock()
 		if h == nil {
+			http.Error(w, "server offline", http.StatusNotFound)
+			return
+		}
+		if h.ready != nil {
+			t := time.NewTimer(2 * time.Second)
+			select {
+			case <-h.ready:
+			case <-req.Context().Done():
+				t.Stop()
+				return
+			case <-t.C:
+				http.Error(w, "server offline", http.StatusNotFound)
+				return
+			}
+			t.Stop()
+		}
+		h.mu.Lock()
+		readyWS := h.ws
+		h.mu.Unlock()
+		if readyWS == nil {
 			http.Error(w, "server offline", http.StatusNotFound)
 			return
 		}
