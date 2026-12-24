@@ -11,7 +11,7 @@ cask "portal-app" do
   depends_on arch: :arm64
 
   app "Portal.app"
-  binary "#{appdir}/Portal.app/Contents/Helpers/Versions/Current/PortalServer.app/Contents/MacOS/portal"
+  binary "#{appdir}/Portal.app/Contents/Helpers/PortalServer.app/Contents/MacOS/portal"
 
   postflight do
     system_command "/usr/bin/xattr", args: ["-cr", "#{appdir}/Portal.app"], must_succeed: false

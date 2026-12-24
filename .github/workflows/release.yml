@@ -184,12 +184,11 @@ jobs:
           test -d "$APP"
           /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION}" "$APP/Contents/Info.plist"
 
-          HELPERS="$APP/Contents/Helpers/Versions"
-          mkdir -p "$HELPERS/1.0/PortalServer.app/Contents/MacOS"
+          SERVER_APP="$APP/Contents/Helpers/PortalServer.app"
+          mkdir -p "$SERVER_APP/Contents/MacOS"
           for bin in portal portaldev portal-net-tailscale portal-net-pair; do
-            install -m 0755 "${{ github.workspace }}/bin/${bin}" "$HELPERS/1.0/PortalServer.app/Contents/MacOS/${bin}"
+            install -m 0755 "${{ github.workspace }}/bin/${bin}" "$SERVER_APP/Contents/MacOS/${bin}"
           done
-          ln -sfn "1.0" "$HELPERS/Current"
 
           chmod +x clients/macos/Helpers/PortalMicrophoneDriver/build.sh
           ./clients/macos/Helpers/PortalMicrophoneDriver/build.sh "$RUNNER_TEMP/hal-driver"

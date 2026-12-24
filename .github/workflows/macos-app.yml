@@ -143,14 +143,14 @@ jobs:
           APP="$RUNNER_TEMP/DerivedData/Build/Products/Release/Portal.app"
           test -d "$APP"
 
-          HELPERS="$APP/Contents/Helpers/Versions"
-          mkdir -p "$HELPERS/1.0/PortalServer.app/Contents/MacOS"
+          SERVER_APP="$APP/Contents/Helpers/PortalServer.app"
+          mkdir -p "$SERVER_APP/Contents/MacOS"
           for bin in portal portaldev portal-net-tailscale portal-net-pair; do
             test -x "${{ github.workspace }}/bin/${bin}"
-            cp "${{ github.workspace }}/bin/${bin}" "$HELPERS/1.0/PortalServer.app/Contents/MacOS/${bin}"
-            chmod +x "$HELPERS/1.0/PortalServer.app/Contents/MacOS/${bin}"
+            cp "${{ github.workspace }}/bin/${bin}" "$SERVER_APP/Contents/MacOS/${bin}"
+            chmod +x "$SERVER_APP/Contents/MacOS/${bin}"
           done
-          cat > "$HELPERS/1.0/PortalServer.app/Contents/Info.plist" << 'EOF'
+          cat > "$SERVER_APP/Contents/Info.plist" << 'EOF'
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
@@ -178,7 +178,6 @@ jobs:
           </dict>
           </plist>
           EOF
-          ln -sfn "1.0" "$HELPERS/Current"
 
           echo "=== Build and ad-hoc sign clean-room CoreAudio HAL driver ==="
           chmod +x clients/macos/Helpers/PortalMicrophoneDriver/build.sh
@@ -190,9 +189,9 @@ jobs:
 
           echo "=== Ad-hoc sign Portal.app inside-out and strictly verify ==="
           for bin in portal portaldev portal-net-tailscale portal-net-pair; do
-            codesign --force --sign - "$HELPERS/1.0/PortalServer.app/Contents/MacOS/${bin}"
+            codesign --force --sign - "$SERVER_APP/Contents/MacOS/${bin}"
           done
-          codesign --force --sign - "$HELPERS/1.0/PortalServer.app"
+          codesign --force --sign - "$SERVER_APP"
           codesign --force --deep --sign - "$APP/Contents/PlugIns/PortalDockTile.docktileplugin"
           codesign --force --deep --sign - "$APP/Contents/Resources/Portal Microphone.driver"
           codesign --force --deep --sign - "$APP"
@@ -255,7 +254,7 @@ jobs:
           M_APP="$MOUNT_DIR/Portal.app"
           codesign --verify --deep --strict --verbose=2 "$M_APP"
           for bin in portal portaldev portal-net-tailscale portal-net-pair; do
-            codesign --verify --strict --verbose=2 "$M_APP/Contents/Helpers/Versions/Current/PortalServer.app/Contents/MacOS/${bin}"
+            codesign --verify --strict --verbose=2 "$M_APP/Contents/Helpers/PortalServer.app/Contents/MacOS/${bin}"
           done
           codesign --verify --deep --strict --verbose=2 "$M_APP/Contents/PlugIns/PortalDockTile.docktileplugin"
           codesign --verify --deep --strict --verbose=2 "$M_APP/Contents/Resources/Portal Microphone.driver"
@@ -269,7 +268,7 @@ jobs:
           done
 
           echo "=== Live Portal.app (from mounted ad-hoc DMG) attached to bundled Go server proof ==="
-          PORTAL_SRV="$M_APP/Contents/Helpers/Versions/Current/PortalServer.app/Contents/MacOS/portal"
+          PORTAL_SRV="$M_APP/Contents/Helpers/PortalServer.app/Contents/MacOS/portal"
           "$PORTAL_SRV" version
           TMP_RUN="$RUNNER_TEMP/portal-live-smoke"
           mkdir -p "$TMP_RUN"

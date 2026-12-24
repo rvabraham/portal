@@ -29,10 +29,8 @@ STAGE_APP="${STAGE_DIR}/Portal.app"
 ln -s /Applications "${STAGE_DIR}/Applications"
 
 echo "=== Ad-hoc signing Portal.app inside-out ==="
-HELPERS_DIR="${STAGE_APP}/Contents/Helpers/Versions/1.0/PortalServer.app/Contents/MacOS"
-if [ ! -d "${HELPERS_DIR}" ]; then
-    HELPERS_DIR="${STAGE_APP}/Contents/Helpers/Versions/Current/PortalServer.app/Contents/MacOS"
-fi
+SERVER_APP="${STAGE_APP}/Contents/Helpers/PortalServer.app"
+HELPERS_DIR="${SERVER_APP}/Contents/MacOS"
 if [ -d "${HELPERS_DIR}" ]; then
     for bin in "${HELPERS_DIR}"/*; do
         if [ -f "${bin}" ] && [ -x "${bin}" ]; then
@@ -41,7 +39,6 @@ if [ -d "${HELPERS_DIR}" ]; then
     done
 fi
 
-SERVER_APP="${STAGE_APP}/Contents/Helpers/Versions/1.0/PortalServer.app"
 if [ -d "${SERVER_APP}" ]; then
     if [ ! -f "${SERVER_APP}/Contents/Info.plist" ]; then
         cat > "${SERVER_APP}/Contents/Info.plist" <<EOF
@@ -113,7 +110,7 @@ test -L "${MOUNT_DIR}/Applications"
 echo "=== Verifying ad-hoc signatures inside mounted DMG ==="
 codesign --verify --deep --strict --verbose=2 "${MOUNTED_APP}"
 
-HELPERS="${MOUNTED_APP}/Contents/Helpers/Versions/Current/PortalServer.app/Contents/MacOS"
+HELPERS="${MOUNTED_APP}/Contents/Helpers/PortalServer.app/Contents/MacOS"
 for bin in portal portaldev portal-net-tailscale portal-net-pair; do
     test -x "${HELPERS}/${bin}" || { echo "missing helper binary in DMG: ${bin}" >&2; exit 1; }
     codesign --verify --strict --verbose=2 "${HELPERS}/${bin}"
