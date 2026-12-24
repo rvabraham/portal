@@ -148,7 +148,6 @@ public actor PortalClient {
     private var reconnectToken: String?
     private var clientID: String?
     private var serverRevision: Int = PortalProtocol.apiRevision
-    public var currentServerRevision: Int { serverRevision }
     private var serverFeatures: [String] = []
     private var shouldAutoReconnect = false
     private var reconnectAttempt = 0
