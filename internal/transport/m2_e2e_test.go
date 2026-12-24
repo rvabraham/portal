@@ -109,8 +109,8 @@ func TestM2API138MethodsAndC17C18Live(t *testing.T) {
 	for _, bt := range ha.BlockTypes {
 		blockCount += len(bt.Methods)
 	}
-	if len(ha.Methods) != 84 || blockCount != 54 {
-		t.Fatalf("expected 84 core + 54 block methods, got %d + %d", len(ha.Methods), blockCount)
+	if len(ha.Methods) != 86 || blockCount != 84 {
+		t.Fatalf("expected 86 core + 84 block methods, got %d + %d", len(ha.Methods), blockCount)
 	}
 
 	// block_creator.list returns 6 creators.

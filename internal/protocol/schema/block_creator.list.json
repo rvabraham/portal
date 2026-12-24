@@ -155,6 +155,39 @@
                       "output_schema": {
                         "description": "A JSON Schema for the method's result."
                       },
+                      "action": {
+                        "type": [
+                          "null",
+                          "object"
+                        ],
+                        "properties": {
+                          "title": {
+                            "type": "string",
+                            "description": "The name to show people, such as Go to Folder."
+                          },
+                          "description": {
+                            "type": "string",
+                            "description": "A sentence about what the action does."
+                          },
+                          "category": {
+                            "type": "string",
+                            "description": "A group of related actions, such as Pane."
+                          },
+                          "keywords": {
+                            "type": "string",
+                            "description": "More words to search for the action by, separated by spaces."
+                          },
+                          "repeats": {
+                            "type": "boolean",
+                            "description": "True if holding the key down should run the action again, as holding an arrow key does."
+                          }
+                        },
+                        "description": "Describes the method to people, if it is an action that they can perform. Left out if the method is meant only for programs, and by older servers.",
+                        "required": [
+                          "title"
+                        ],
+                        "additionalProperties": false
+                      },
                       "actions": {
                         "type": [
                           "null",
@@ -202,6 +235,39 @@
                     },
                     "additionalProperties": false
                   }
+                },
+                "keys": {
+                  "type": [
+                    "null",
+                    "array"
+                  ],
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "key": {
+                        "type": "string",
+                        "description": "The key to press. This is the character that the key types, such as r, G or ?, or a name, such as enter, space or pgdown. Modifiers come first, as in ctrl+c or ctrl+alt+x. They are ctrl, alt, shift and super. The case of a letter matters. If you can't read a key, skip the entry and keep the others."
+                      },
+                      "action": {
+                        "type": "string",
+                        "description": "The name of the action that the key performs, which is the short name of the method it calls. If you don't know the method, skip the entry and keep the others."
+                      },
+                      "args": {
+                        "description": "The arguments the method is called with when the key is pressed. Left out when the key supplies none. If the method requires some, the block can ask the person for them."
+                      },
+                      "title": {
+                        "type": "string",
+                        "description": "What the key does, such as Show as Hex."
+                      }
+                    },
+                    "required": [
+                      "key",
+                      "action",
+                      "title"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "description": "The default keys of the blocks. The block handles them itself. If several entries have the same key, pressing it performs the first one whose action applies at that moment. Left out when there are none, and by older servers."
                 }
               },
               "description": "The methods and events that this creator's blocks provide.",

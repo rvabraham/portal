@@ -1,0 +1,19 @@
+{
+  "name": "previous_view",
+  "description": "Show the file in the previous view that can show it. Before the first view comes the last one. The call returns before the view has loaded. It fails with the error code conflict if no other view can show the file, or if the viewer has not found the type of the file yet.",
+  "invoke": {
+    "method": "com.superlogical.viewer.previous_view"
+  },
+  "args_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "validation_notes": [
+    "Call it as `com.superlogical.viewer.previous_view` with `session_id`, `block_id`, and this method's own arguments under `args`."
+  ],
+  "creator": "com.superlogical.viewer"
+}

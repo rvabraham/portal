@@ -262,6 +262,25 @@ func (rt *Runtime) installAPI() {
 				}
 			})
 		}
+		var actionHints []luaActionHint
+		if at, ok := tbl.RawGetString("actionhints").(*glua.LTable); ok {
+			for i := 1; i <= at.Len(); i++ {
+				if ht, ok := at.RawGetInt(i).(*glua.LTable); ok {
+					h := luaActionHint{
+						Method:      tblStr(ht, "method"),
+						Key:         tblStr(ht, "key"),
+						Title:       tblStr(ht, "title"),
+						Description: tblStr(ht, "description"),
+						Category:    tblStr(ht, "category"),
+						When:        tblStr(ht, "when"),
+						WhenFn:      tblFn(ht, "when"),
+					}
+					if h.Method != "" || h.Title != "" {
+						actionHints = append(actionHints, h)
+					}
+				}
+			}
+		}
 		renderFn := tblFn(tbl, "render")
 		if renderFn == nil {
 			renderFn = tblFn(tbl, "draw")
@@ -286,6 +305,7 @@ func (rt *Runtime) installAPI() {
 			onKeyFn:     tblFn(tbl, "on_key"),
 			onEventFn:   tblFn(tbl, "on_event"),
 			onOpenFn:    tblFn(tbl, "on_open"),
+			actionHints: actionHints,
 			autosave:    autosave,
 		}
 		if cr.title == "" {
@@ -471,6 +491,16 @@ func (rt *Runtime) Call(ctx context.Context, blockID, method string, args any) (
 	return rt.srv.CallBlockMethod(ctx, sess, blockID, method, raw)
 }
 
+type luaActionHint struct {
+	Method      string
+	Key         string
+	Title       string
+	Description string
+	Category    string
+	When        string
+	WhenFn      *glua.LFunction
+}
+
 type luaCreator struct {
 	rt          *Runtime
 	name        string
@@ -486,7 +516,41 @@ type luaCreator struct {
 	onKeyFn     *glua.LFunction
 	onEventFn   *glua.LFunction
 	onOpenFn    *glua.LFunction
+	actionHints []luaActionHint
 	autosave    bool
+}
+
+// evalActionWhen evaluates a Lua block actionhint's `when` predicate against state.
+// Supports either a Lua predicate function `when = function(state) ... end` or a
+// simple field expression (`"flag"`, `"!flag"`, `"mode == 'edit'"`).
+func evalActionWhen(L *glua.LState, state *glua.LTable, h luaActionHint) bool {
+	if h.WhenFn != nil {
+		if err := L.CallByParam(glua.P{Fn: h.WhenFn, NRet: 1, Protect: true}, state); err != nil {
+			return false
+		}
+		res := L.Get(-1)
+		L.Pop(1)
+		return glua.LVAsBool(res)
+	}
+	expr := strings.TrimSpace(h.When)
+	if expr == "" || state == nil {
+		return true
+	}
+	if strings.HasPrefix(expr, "!") {
+		key := strings.TrimSpace(expr[1:])
+		return !glua.LVAsBool(state.RawGetString(key))
+	}
+	if idx := strings.Index(expr, "=="); idx > 0 {
+		key := strings.TrimSpace(expr[:idx])
+		want := strings.Trim(strings.TrimSpace(expr[idx+2:]), `"'`)
+		return state.RawGetString(key).String() == want
+	}
+	if idx := strings.Index(expr, "!="); idx > 0 {
+		key := strings.TrimSpace(expr[:idx])
+		want := strings.Trim(strings.TrimSpace(expr[idx+2:]), `"'`)
+		return state.RawGetString(key).String() != want
+	}
+	return glua.LVAsBool(state.RawGetString(expr))
 }
 
 func (c *luaCreator) Name() string        { return c.name }
@@ -802,6 +866,33 @@ func (b *luaBlock) Method(ctx context.Context, name string, args json.RawMessage
 			b.renderLocked()
 		}
 		return map[string]any{}, nil
+
+	case "shortcuts":
+		if _, overridden := b.cr.methods["shortcuts"]; !overridden && len(b.cr.actionHints) > 0 {
+			b.cr.rt.mu.Lock()
+			defer b.cr.rt.mu.Unlock()
+			actions := make([]map[string]any, 0, len(b.cr.actionHints))
+			for _, h := range b.cr.actionHints {
+				if !evalActionWhen(b.cr.rt.L, b.state, h) {
+					continue
+				}
+				entry := map[string]any{"title": h.Title}
+				if h.Method != "" {
+					entry["method"] = h.Method
+				}
+				if h.Description != "" {
+					entry["description"] = h.Description
+				}
+				if h.Category != "" {
+					entry["category"] = h.Category
+				}
+				if h.Key != "" {
+					entry["keys"] = []string{h.Key}
+				}
+				actions = append(actions, entry)
+			}
+			return map[string]any{"actions": actions}, nil
+		}
 	}
 
 	b.cr.rt.mu.Lock()

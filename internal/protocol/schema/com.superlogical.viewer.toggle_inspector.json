@@ -1,0 +1,19 @@
+{
+  "name": "toggle_inspector",
+  "description": "Show the details of the file next to the main pane, or hide them if they are shown. If the block is too narrow, the details appear once there is room. The call fails with the error code conflict if the viewer is empty.",
+  "invoke": {
+    "method": "com.superlogical.viewer.toggle_inspector"
+  },
+  "args_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "validation_notes": [
+    "Call it as `com.superlogical.viewer.toggle_inspector` with `session_id`, `block_id`, and this method's own arguments under `args`."
+  ],
+  "creator": "com.superlogical.viewer"
+}

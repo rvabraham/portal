@@ -2938,6 +2938,42 @@
     ],
     "methods": [
       {
+        "name": "clear_filter",
+        "description": "Remove the filter, and show the whole list again. The call fails with the error code conflict if the list has no filter.",
+        "invoke": {
+          "method": "com.superlogical.viewer.clear_filter"
+        },
+        "args_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "output_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "validation_notes": [
+          "Call it as `com.superlogical.viewer.clear_filter` with `session_id`, `block_id`, and this method's own arguments under `args`."
+        ]
+      },
+      {
+        "name": "close",
+        "description": "Close the viewer, and with it the block.",
+        "invoke": {
+          "method": "com.superlogical.viewer.close"
+        },
+        "args_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "output_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "validation_notes": [
+          "Call it as `com.superlogical.viewer.close` with `session_id`, `block_id`, and this method's own arguments under `args`."
+        ]
+      },
+      {
         "name": "drop",
         "description": "Tells the block that items were dropped on the cell at. Leave at out for a drop with no position, such as a paste. The output is empty when the block needs nothing more. An error with the code refused means the block declined the items, and its message says why. Call it only on a block whose flavor lists drop.",
         "invoke": {
@@ -3055,6 +3091,105 @@
         ]
       },
       {
+        "name": "filter",
+        "description": "Show only the names in the list that contain the given text. If the list was hidden, this also shows it. The file on the screen does not change, even if its name does not match. The filter stays until clear_filter is called or the viewer gets another list. The call fails with the error code conflict if there is no list.",
+        "invoke": {
+          "method": "com.superlogical.viewer.filter"
+        },
+        "args_schema": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string",
+              "description": "The text that a name must contain to stay in the list. Case does not matter. To show every name again, call clear_filter."
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "additionalProperties": false
+        },
+        "output_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "validation_notes": [
+          "Call it as `com.superlogical.viewer.filter` with `session_id`, `block_id`, and this method's own arguments under `args`."
+        ]
+      },
+      {
+        "name": "go_parent",
+        "description": "Go back from a file to the archive or folder that it is in. The call fails with the error code conflict if the viewer has not gone into an archive or folder.",
+        "invoke": {
+          "method": "com.superlogical.viewer.go_parent"
+        },
+        "args_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "output_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "validation_notes": [
+          "Call it as `com.superlogical.viewer.go_parent` with `session_id`, `block_id`, and this method's own arguments under `args`."
+        ]
+      },
+      {
+        "name": "half_page_down",
+        "description": "Scroll down half a page. The call fails with the error code conflict if there is nothing to scroll, or while a view is loading.",
+        "invoke": {
+          "method": "com.superlogical.viewer.half_page_down"
+        },
+        "args_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "output_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "validation_notes": [
+          "Call it as `com.superlogical.viewer.half_page_down` with `session_id`, `block_id`, and this method's own arguments under `args`."
+        ]
+      },
+      {
+        "name": "half_page_up",
+        "description": "Scroll up half a page. The call fails with the error code conflict if there is nothing to scroll, or while a view is loading.",
+        "invoke": {
+          "method": "com.superlogical.viewer.half_page_up"
+        },
+        "args_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "output_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "validation_notes": [
+          "Call it as `com.superlogical.viewer.half_page_up` with `session_id`, `block_id`, and this method's own arguments under `args`."
+        ]
+      },
+      {
+        "name": "next_view",
+        "description": "Show the file in the next view that can show it. After the last view comes the first one. The call returns before the view has loaded. It fails with the error code conflict if no other view can show the file, or if the viewer has not found the type of the file yet.",
+        "invoke": {
+          "method": "com.superlogical.viewer.next_view"
+        },
+        "args_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "output_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "validation_notes": [
+          "Call it as `com.superlogical.viewer.next_view` with `session_id`, `block_id`, and this method's own arguments under `args`."
+        ]
+      },
+      {
         "name": "open",
         "description": "Shows items in the block, starting with the one at index. The output is empty if the block accepts them. It sets declined if another block should be tried instead. An error with the code refused means the block can't show them, and its message says why. Call it only on a block whose flavor lists open.",
         "invoke": {
@@ -3121,6 +3256,489 @@
         },
         "validation_notes": [
           "Call it as `com.superlogical.viewer.open` with `session_id`, `block_id`, and this method's own arguments under `args`."
+        ]
+      },
+      {
+        "name": "open_entry",
+        "description": "Go into the archive or folder on the screen, and show one of the files in it. That is the file that was shown last, or the first one. The call returns before the file has loaded. It fails with the error code conflict if there is nothing to go into, and with the error code refused if the archive or folder is itself inside another one.",
+        "invoke": {
+          "method": "com.superlogical.viewer.open_entry"
+        },
+        "args_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "output_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "validation_notes": [
+          "Call it as `com.superlogical.viewer.open_entry` with `session_id`, `block_id`, and this method's own arguments under `args`."
+        ]
+      },
+      {
+        "name": "page_down",
+        "description": "Scroll down one page. The call fails with the error code conflict if there is nothing to scroll, or while a view is loading.",
+        "invoke": {
+          "method": "com.superlogical.viewer.page_down"
+        },
+        "args_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "output_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "validation_notes": [
+          "Call it as `com.superlogical.viewer.page_down` with `session_id`, `block_id`, and this method's own arguments under `args`."
+        ]
+      },
+      {
+        "name": "page_up",
+        "description": "Scroll up one page. The call fails with the error code conflict if there is nothing to scroll, or while a view is loading.",
+        "invoke": {
+          "method": "com.superlogical.viewer.page_up"
+        },
+        "args_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "output_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "validation_notes": [
+          "Call it as `com.superlogical.viewer.page_up` with `session_id`, `block_id`, and this method's own arguments under `args`."
+        ]
+      },
+      {
+        "name": "previous_view",
+        "description": "Show the file in the previous view that can show it. Before the first view comes the last one. The call returns before the view has loaded. It fails with the error code conflict if no other view can show the file, or if the viewer has not found the type of the file yet.",
+        "invoke": {
+          "method": "com.superlogical.viewer.previous_view"
+        },
+        "args_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "output_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "validation_notes": [
+          "Call it as `com.superlogical.viewer.previous_view` with `session_id`, `block_id`, and this method's own arguments under `args`."
+        ]
+      },
+      {
+        "name": "reload",
+        "description": "Read the file again. This also finds its type again, in case the file has changed. The view keeps its position. The call returns before the file has loaded. It fails with the error code conflict if there is no file to read.",
+        "invoke": {
+          "method": "com.superlogical.viewer.reload"
+        },
+        "args_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "output_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "validation_notes": [
+          "Call it as `com.superlogical.viewer.reload` with `session_id`, `block_id`, and this method's own arguments under `args`."
+        ]
+      },
+      {
+        "name": "scroll_down",
+        "description": "Scroll down one row. The call fails with the error code conflict if there is nothing to scroll, or while a view is loading.",
+        "invoke": {
+          "method": "com.superlogical.viewer.scroll_down"
+        },
+        "args_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "output_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "validation_notes": [
+          "Call it as `com.superlogical.viewer.scroll_down` with `session_id`, `block_id`, and this method's own arguments under `args`."
+        ]
+      },
+      {
+        "name": "scroll_left",
+        "description": "Scroll half the width of the pane to the left. The call fails with the error code conflict if there is nothing to scroll, or while a view is loading.",
+        "invoke": {
+          "method": "com.superlogical.viewer.scroll_left"
+        },
+        "args_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "output_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "validation_notes": [
+          "Call it as `com.superlogical.viewer.scroll_left` with `session_id`, `block_id`, and this method's own arguments under `args`."
+        ]
+      },
+      {
+        "name": "scroll_right",
+        "description": "Scroll half the width of the pane to the right. The call fails with the error code conflict if there is nothing to scroll, or while a view is loading.",
+        "invoke": {
+          "method": "com.superlogical.viewer.scroll_right"
+        },
+        "args_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "output_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "validation_notes": [
+          "Call it as `com.superlogical.viewer.scroll_right` with `session_id`, `block_id`, and this method's own arguments under `args`."
+        ]
+      },
+      {
+        "name": "scroll_to_bottom",
+        "description": "Go to the end of the file. The call fails with the error code conflict if there is nothing to scroll, or while a view is loading.",
+        "invoke": {
+          "method": "com.superlogical.viewer.scroll_to_bottom"
+        },
+        "args_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "output_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "validation_notes": [
+          "Call it as `com.superlogical.viewer.scroll_to_bottom` with `session_id`, `block_id`, and this method's own arguments under `args`."
+        ]
+      },
+      {
+        "name": "scroll_to_top",
+        "description": "Go to the start of the file. The call fails with the error code conflict if there is nothing to scroll, or while a view is loading.",
+        "invoke": {
+          "method": "com.superlogical.viewer.scroll_to_top"
+        },
+        "args_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "output_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "validation_notes": [
+          "Call it as `com.superlogical.viewer.scroll_to_top` with `session_id`, `block_id`, and this method's own arguments under `args`."
+        ]
+      },
+      {
+        "name": "scroll_up",
+        "description": "Scroll up one row. The call fails with the error code conflict if there is nothing to scroll, or while a view is loading.",
+        "invoke": {
+          "method": "com.superlogical.viewer.scroll_up"
+        },
+        "args_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "output_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "validation_notes": [
+          "Call it as `com.superlogical.viewer.scroll_up` with `session_id`, `block_id`, and this method's own arguments under `args`."
+        ]
+      },
+      {
+        "name": "select_first",
+        "description": "Show the first file in the list. The list holds the items that the viewer was given, or the contents of an archive or folder. The call returns before the file has loaded. It fails with the error code conflict if there is no list, or no file to move to.",
+        "invoke": {
+          "method": "com.superlogical.viewer.select_first"
+        },
+        "args_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "output_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "validation_notes": [
+          "Call it as `com.superlogical.viewer.select_first` with `session_id`, `block_id`, and this method's own arguments under `args`."
+        ]
+      },
+      {
+        "name": "select_last",
+        "description": "Show the last file in the list. The list holds the items that the viewer was given, or the contents of an archive or folder. The call returns before the file has loaded. It fails with the error code conflict if there is no list, or no file to move to.",
+        "invoke": {
+          "method": "com.superlogical.viewer.select_last"
+        },
+        "args_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "output_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "validation_notes": [
+          "Call it as `com.superlogical.viewer.select_last` with `session_id`, `block_id`, and this method's own arguments under `args`."
+        ]
+      },
+      {
+        "name": "select_next",
+        "description": "Show the next file in the list. The list holds the items that the viewer was given, or the contents of an archive or folder. The call returns before the file has loaded. It fails with the error code conflict if there is no list, or no file to move to.",
+        "invoke": {
+          "method": "com.superlogical.viewer.select_next"
+        },
+        "args_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "output_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "validation_notes": [
+          "Call it as `com.superlogical.viewer.select_next` with `session_id`, `block_id`, and this method's own arguments under `args`."
+        ]
+      },
+      {
+        "name": "select_previous",
+        "description": "Show the previous file in the list. The list holds the items that the viewer was given, or the contents of an archive or folder. The call returns before the file has loaded. It fails with the error code conflict if there is no list, or no file to move to.",
+        "invoke": {
+          "method": "com.superlogical.viewer.select_previous"
+        },
+        "args_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "output_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "validation_notes": [
+          "Call it as `com.superlogical.viewer.select_previous` with `session_id`, `block_id`, and this method's own arguments under `args`."
+        ]
+      },
+      {
+        "name": "shortcuts",
+        "description": "List what a person can do in the block now, and the keys for it.",
+        "invoke": {
+          "method": "com.superlogical.viewer.shortcuts"
+        },
+        "args_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "output_schema": {
+          "type": "object",
+          "properties": {
+            "actions": {
+              "type": [
+                "null",
+                "array"
+              ],
+              "items": {
+                "type": "object",
+                "properties": {
+                  "method": {
+                    "type": "string",
+                    "description": "The method that performs the action."
+                  },
+                  "args": {
+                    "type": "object",
+                    "description": "The arguments to call the method with. Left out if the action supplies none, even if the method requires some."
+                  },
+                  "title": {
+                    "type": "string",
+                    "description": "What the action does, in a few words."
+                  },
+                  "description": {
+                    "type": "string",
+                    "description": "What the action does, in more detail."
+                  },
+                  "category": {
+                    "type": "string",
+                    "description": "A heading that groups related actions."
+                  },
+                  "keys": {
+                    "type": [
+                      "null",
+                      "array"
+                    ],
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "The keys that perform the action now, such as r or ctrl+c."
+                  },
+                  "checked": {
+                    "type": "boolean",
+                    "description": "True if the action turns something on or off, and it is on now."
+                  },
+                  "disabled_reason": {
+                    "type": "string",
+                    "description": "Why the action cannot run now. Left out if it can run."
+                  }
+                },
+                "required": [
+                  "method",
+                  "title"
+                ],
+                "additionalProperties": false
+              },
+              "description": "What a person can do in the block now. An action can be listed more than once, with different arguments."
+            }
+          },
+          "required": [
+            "actions"
+          ],
+          "additionalProperties": false
+        },
+        "validation_notes": [
+          "Call it as `com.superlogical.viewer.shortcuts` with `session_id`, `block_id`, and this method's own arguments under `args`."
+        ]
+      },
+      {
+        "name": "show_view",
+        "description": "Show the file in the view with the given name. The call returns before the view has loaded. It fails with the error code conflict if the view cannot show the file, or if the viewer has not found the type of the file yet.",
+        "invoke": {
+          "method": "com.superlogical.viewer.show_view"
+        },
+        "args_schema": {
+          "type": "object",
+          "properties": {
+            "view": {
+              "type": "string",
+              "description": "The view to show: image, table, json, archive, folder, text, hex or info."
+            }
+          },
+          "required": [
+            "view"
+          ],
+          "additionalProperties": false
+        },
+        "output_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "validation_notes": [
+          "Call it as `com.superlogical.viewer.show_view` with `session_id`, `block_id`, and this method's own arguments under `args`."
+        ]
+      },
+      {
+        "name": "toggle_header",
+        "description": "Use the first row of a table as the header, or as data. The call fails with the error code conflict if the view on the screen does not have this setting, or while a view is loading.",
+        "invoke": {
+          "method": "com.superlogical.viewer.toggle_header"
+        },
+        "args_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "output_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "validation_notes": [
+          "Call it as `com.superlogical.viewer.toggle_header` with `session_id`, `block_id`, and this method's own arguments under `args`."
+        ]
+      },
+      {
+        "name": "toggle_hex",
+        "description": "Show the bytes of the file in the hex view. If the hex view is on the screen already, go back to the view that was shown before it. The call returns before the view has loaded. It fails with the error code conflict if the hex view cannot show the file, or if the viewer has not found the type of the file yet.",
+        "invoke": {
+          "method": "com.superlogical.viewer.toggle_hex"
+        },
+        "args_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "output_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "validation_notes": [
+          "Call it as `com.superlogical.viewer.toggle_hex` with `session_id`, `block_id`, and this method's own arguments under `args`."
+        ]
+      },
+      {
+        "name": "toggle_inspector",
+        "description": "Show the details of the file next to the main pane, or hide them if they are shown. If the block is too narrow, the details appear once there is room. The call fails with the error code conflict if the viewer is empty.",
+        "invoke": {
+          "method": "com.superlogical.viewer.toggle_inspector"
+        },
+        "args_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "output_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "validation_notes": [
+          "Call it as `com.superlogical.viewer.toggle_inspector` with `session_id`, `block_id`, and this method's own arguments under `args`."
+        ]
+      },
+      {
+        "name": "toggle_line_numbers",
+        "description": "Show or hide the line numbers. The call fails with the error code conflict if the view on the screen does not have this setting, or while a view is loading.",
+        "invoke": {
+          "method": "com.superlogical.viewer.toggle_line_numbers"
+        },
+        "args_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "output_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "validation_notes": [
+          "Call it as `com.superlogical.viewer.toggle_line_numbers` with `session_id`, `block_id`, and this method's own arguments under `args`."
+        ]
+      },
+      {
+        "name": "toggle_navigator",
+        "description": "Show the list of files next to the main pane, or hide it if it is shown. If the block is too narrow, the list appears once there is room. The call fails with the error code conflict if there is no list, or if the list is already waiting for room.",
+        "invoke": {
+          "method": "com.superlogical.viewer.toggle_navigator"
+        },
+        "args_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "output_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "validation_notes": [
+          "Call it as `com.superlogical.viewer.toggle_navigator` with `session_id`, `block_id`, and this method's own arguments under `args`."
+        ]
+      },
+      {
+        "name": "toggle_wrap",
+        "description": "Turn line wrapping on or off. The call fails with the error code conflict if the view on the screen does not have this setting, or while a view is loading.",
+        "invoke": {
+          "method": "com.superlogical.viewer.toggle_wrap"
+        },
+        "args_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "output_schema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "validation_notes": [
+          "Call it as `com.superlogical.viewer.toggle_wrap` with `session_id`, `block_id`, and this method's own arguments under `args`."
         ]
       }
     ]

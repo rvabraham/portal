@@ -626,11 +626,12 @@ func (s *Server) recordFocusLocked(clientID, sessionID, windowID, blockID string
 	if s.focusHist == nil {
 		s.focusHist = map[string][]focusPoint{}
 	}
-	pt := focusPoint{sessionID: sessionID, windowID: windowID, blockID: blockID}
 	h := s.focusHist[clientID]
-	if len(h) > 0 && h[len(h)-1] == pt {
+	if len(h) > 0 && h[len(h)-1].sessionID == sessionID && h[len(h)-1].windowID == windowID && h[len(h)-1].blockID == blockID {
 		return
 	}
+	s.focusSeq++
+	pt := focusPoint{sessionID: sessionID, windowID: windowID, blockID: blockID, seq: s.focusSeq}
 	h = append(h, pt)
 	if len(h) > 64 {
 		h = h[len(h)-64:]
@@ -638,41 +639,139 @@ func (s *Server) recordFocusLocked(clientID, sessionID, windowID, blockID string
 	s.focusHist[clientID] = h
 }
 
+// RecordFocus records a client's focus position on the shared focus history stack.
+func (s *Server) RecordFocus(clientID, sessionID, windowID, blockID string) {
+	if clientID == "" || blockID == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if windowID == "" {
+		if sess, ok := s.sessions[sessionID]; ok {
+			if b, ok := sess.blockByID(blockID); ok && b.Window != nil {
+				windowID = *b.Window
+			}
+		}
+	}
+	s.recordFocusLocked(clientID, sessionID, windowID, blockID)
+}
+
+// RecordSessionActiveFocus records the currently active window's focused block for clientID.
+func (s *Server) RecordSessionActiveFocus(clientID string, sess *Session) {
+	if clientID == "" || sess == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if sess.ActiveWindow == nil {
+		return
+	}
+	w, ok := sess.windowByID(*sess.ActiveWindow)
+	if !ok || w.Focused == nil {
+		return
+	}
+	s.recordFocusLocked(clientID, sess.ID, w.ID, *w.Focused)
+}
+
 type focusPoint struct {
 	sessionID string
 	windowID  string
 	blockID   string
+	seq       uint64
+}
+
+// FocusHistoryReverseOptions filters which focus history entries may be visited.
+type FocusHistoryReverseOptions struct {
+	SessionID    string
+	NotSessionID string
+	WindowID     string
+	NotWindowID  string
+	Cursor       *uint64
+}
+
+// FocusHistoryReverseResult describes the result of server.focus_history.reverse.
+type FocusHistoryReverseResult struct {
+	Reversed  bool   `json:"reversed"`
+	Cursor    *uint64 `json:"cursor,omitempty"`
+	SessionID string `json:"session_id,omitempty"`
+	WindowID  string `json:"window_id,omitempty"`
+	BlockID   string `json:"block_id,omitempty"`
 }
 
 // FocusHistoryReverse steps back to the previous focused block for clientID.
 func (s *Server) FocusHistoryReverse(clientID string) (sessionID, windowID, blockID string, err error) {
+	res, err := s.FocusHistoryReverseOpts(clientID, FocusHistoryReverseOptions{})
+	if err != nil {
+		return "", "", "", err
+	}
+	if !res.Reversed {
+		return "", "", "", errNotFound("no focus history")
+	}
+	return res.SessionID, res.WindowID, res.BlockID, nil
+}
+
+// FocusHistoryReverseOpts steps backward through clientID's focus history with optional filters.
+func (s *Server) FocusHistoryReverseOpts(clientID string, opts FocusHistoryReverseOptions) (FocusHistoryReverseResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	h := s.focusHist[clientID]
-	if len(h) < 2 {
-		return "", "", "", errNotFound("no focus history")
+	if len(h) == 0 {
+		return FocusHistoryReverseResult{Reversed: false}, nil
 	}
-	h = h[:len(h)-1]
-	pt := h[len(h)-1]
-	s.focusHist[clientID] = h
-	sess, ok := s.sessions[pt.sessionID]
-	if !ok {
-		return "", "", "", errSessionNotFound(pt.sessionID)
+
+	startIdx := len(h) - 2
+	if opts.Cursor != nil {
+		// Step backward strictly before the supplied cursor.
+		startIdx = -1
+		for i := len(h) - 1; i >= 0; i-- {
+			if h[i].seq < *opts.Cursor {
+				startIdx = i
+				break
+			}
+		}
 	}
-	w, ok := sess.windowByID(pt.windowID)
-	if !ok {
-		return "", "", "", errNotFound("window not found: " + pt.windowID)
+
+	for i := startIdx; i >= 0; i-- {
+		pt := h[i]
+		if opts.SessionID != "" && pt.sessionID != opts.SessionID {
+			continue
+		}
+		if opts.NotSessionID != "" && pt.sessionID == opts.NotSessionID {
+			continue
+		}
+		if opts.WindowID != "" && pt.windowID != opts.WindowID {
+			continue
+		}
+		if opts.NotWindowID != "" && pt.windowID == opts.NotWindowID {
+			continue
+		}
+		sess, ok := s.sessions[pt.sessionID]
+		if !ok {
+			continue
+		}
+		w, ok := sess.windowByID(pt.windowID)
+		if !ok {
+			continue
+		}
+		if _, ok := sess.blockByID(pt.blockID); !ok {
+			continue
+		}
+		wid, bid := w.ID, pt.blockID
+		sess.ActiveWindow = &wid
+		w.Focused = &bid
+		rev := sess.nextRevision()
+		s.emitSessionLocked(sess.ID, "active_window_changed", map[string]any{"window_id": wid}, false)
+		s.emitSessionLocked(sess.ID, "session_view_changed", map[string]any{"revision": rev}, false)
+		cur := pt.seq
+		return FocusHistoryReverseResult{
+			Reversed:  true,
+			Cursor:    &cur,
+			SessionID: sess.ID,
+			WindowID:  wid,
+			BlockID:   bid,
+		}, nil
 	}
-	if _, ok := sess.blockByID(pt.blockID); !ok {
-		return "", "", "", errBlockNotFound(pt.blockID)
-	}
-	wid, bid := w.ID, pt.blockID
-	sess.ActiveWindow = &wid
-	w.Focused = &bid
-	rev := sess.nextRevision()
-	s.emitSessionLocked(sess.ID, "active_window_changed", map[string]any{"window_id": wid}, false)
-	s.emitSessionLocked(sess.ID, "session_view_changed", map[string]any{"revision": rev}, false)
-	return sess.ID, wid, bid, nil
+	return FocusHistoryReverseResult{Reversed: false}, nil
 }
 
 // FocusCyclePane moves focus delta (+1 next, -1 previous) among tiled panes in the active window.

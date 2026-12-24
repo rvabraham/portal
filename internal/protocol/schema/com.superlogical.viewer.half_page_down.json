@@ -1,0 +1,19 @@
+{
+  "name": "half_page_down",
+  "description": "Scroll down half a page. The call fails with the error code conflict if there is nothing to scroll, or while a view is loading.",
+  "invoke": {
+    "method": "com.superlogical.viewer.half_page_down"
+  },
+  "args_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "validation_notes": [
+    "Call it as `com.superlogical.viewer.half_page_down` with `session_id`, `block_id`, and this method's own arguments under `args`."
+  ],
+  "creator": "com.superlogical.viewer"
+}

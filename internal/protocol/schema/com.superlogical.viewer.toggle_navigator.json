@@ -1,0 +1,19 @@
+{
+  "name": "toggle_navigator",
+  "description": "Show the list of files next to the main pane, or hide it if it is shown. If the block is too narrow, the list appears once there is room. The call fails with the error code conflict if there is no list, or if the list is already waiting for room.",
+  "invoke": {
+    "method": "com.superlogical.viewer.toggle_navigator"
+  },
+  "args_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "validation_notes": [
+    "Call it as `com.superlogical.viewer.toggle_navigator` with `session_id`, `block_id`, and this method's own arguments under `args`."
+  ],
+  "creator": "com.superlogical.viewer"
+}

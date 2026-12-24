@@ -62,7 +62,7 @@ func (c *Creator) Flavors() []server.FlavorInfo {
 			}
 		}`),
 		UI:   []string{"terminal"},
-		Drop: []string{"file", "directory"},
+		Drop: []string{"file", "directory", "text/plain"},
 	}}
 }
 
@@ -95,10 +95,22 @@ func (c *Creator) API() server.CreatorAPI {
 				OutSchema:  json.RawMessage(`{"type":"object"}`)},
 			{Name: "clear", Description: "Clear the terminal screen and scrollback.", Invoke: brand.CreatorTerminal + ".clear",
 				ArgsSchema: json.RawMessage(`{"type":"object"}`),
-				OutSchema:  json.RawMessage(`{"type":"object"}`)},
+				OutSchema:  json.RawMessage(`{"type":"object"}`),
+				Action: &server.CreatorActionMeta{
+					Title:       "Clear Terminal",
+					Description: "Clear the screen and scrollback, keeping the current line.",
+					Category:    "Pane",
+					Keywords:    "terminal clear screen scrollback erase cmd+k ctrl+l",
+				}},
 			{Name: "reset", Description: "Reset the terminal state.", Invoke: brand.CreatorTerminal + ".reset",
 				ArgsSchema: json.RawMessage(`{"type":"object"}`),
-				OutSchema:  json.RawMessage(`{"type":"object"}`)},
+				OutSchema:  json.RawMessage(`{"type":"object"}`),
+				Action: &server.CreatorActionMeta{
+					Title:       "Reset Terminal",
+					Description: "Return the terminal to its starting state and clear the screen and scrollback.",
+					Category:    "Pane",
+					Keywords:    "terminal reset clear scrollback emulator can ris",
+				}},
 		},
 		Events: map[string]json.RawMessage{
 			"title_changed":   json.RawMessage(`{"type":"object"}`),

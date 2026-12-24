@@ -46,7 +46,11 @@ func (r *Router) Handle(ctx context.Context, srv *server.Server, conn *server.Co
 
 	switch method {
 	case "server.status":
-		return srv.Status(), nil
+		st := srv.Status()
+		if conn != nil && conn.APIRevision() > 0 && conn.APIRevision() < 66 {
+			st.Pairing = stripPairingGuests(st.Pairing)
+		}
+		return st, nil
 	case "server.version":
 		return r.serverVersion(), nil
 	case "server.whoami":
@@ -123,7 +127,7 @@ func (r *Router) Handle(ctx context.Context, srv *server.Server, conn *server.Co
 	case "block.method":
 		return r.blockMethod(ctx, srv, conn, payload)
 	case "block_creator.list":
-		return r.schemaCreatorList(srv), nil
+		return r.schemaCreatorList(srv, conn), nil
 
 	case "client.list":
 		return map[string]any{"clients": srv.ClientRecords()}, nil
@@ -309,9 +313,13 @@ func (r *Router) sessionBootstrap(srv *server.Server, conn *server.Conn, payload
 		Session sessionEntry        `json:"session"`
 		View    server.ViewResponse `json:"view"`
 	}
+	st := srv.Status()
+	if conn != nil && conn.APIRevision() > 0 && conn.APIRevision() < 66 {
+		st.Pairing = stripPairingGuests(st.Pairing)
+	}
 	resp := map[string]any{
 		"client_id":     conn.ClientID(),
-		"server_status": srv.Status(),
+		"server_status": st,
 		"attach_all":    map[string]any{"sessions": entries},
 	}
 
@@ -618,6 +626,7 @@ func (r *Router) sessionFocusBlock(srv *server.Server, conn *server.Conn, payloa
 	if err != nil {
 		return nil, err
 	}
+	srv.RecordFocus(conn.ClientID(), sess.ID, "", req.BlockID)
 	return map[string]any{"revision": rev}, nil
 }
 
@@ -637,6 +646,7 @@ func (r *Router) sessionFocusWindow(srv *server.Server, conn *server.Conn, paylo
 	if err != nil {
 		return nil, err
 	}
+	srv.RecordSessionActiveFocus(conn.ClientID(), sess)
 	return map[string]any{"revision": rev}, nil
 }
 
@@ -824,11 +834,41 @@ func (r *Router) sessionDescribeBlock(srv *server.Server, conn *server.Conn, pay
 	if err != nil {
 		return nil, err
 	}
+	hideRev69 := conn != nil && conn.APIRevision() > 0 && conn.APIRevision() < 69
 	for _, b := range srv.ListBlocks(sess).Blocks {
 		if b.BlockID == req.BlockID {
 			out := map[string]any{"block": b}
 			if cr, ok := schema.CreatorByName(b.CreatorName); ok && len(cr.API) > 0 {
-				out["api"] = cr.API
+				apiRaw := cr.API
+				if hideRev69 {
+					apiRaw = stripCreatorAPIKeys(apiRaw)
+				}
+				out["api"] = apiRaw
+			} else if cr, ok := srv.Registry().Creator(b.CreatorName); ok {
+				capi := cr.API()
+				methods := map[string]any{}
+				for _, md := range capi.Methods {
+					mm := map[string]any{"description": md.Description}
+					if len(md.ArgsSchema) > 0 {
+						mm["input_schema"] = md.ArgsSchema
+					}
+					if len(md.OutSchema) > 0 {
+						mm["output_schema"] = md.OutSchema
+					}
+					if !hideRev69 && md.Action != nil {
+						mm["action"] = md.Action
+					}
+					methods[md.Name] = mm
+				}
+				events := capi.Events
+				if events == nil {
+					events = map[string]json.RawMessage{}
+				}
+				apiObj := map[string]any{"methods": methods, "events": events}
+				if !hideRev69 && len(capi.Keys) > 0 {
+					apiObj["keys"] = capi.Keys
+				}
+				out["api"] = apiObj
 			}
 			return out, nil
 		}
@@ -997,7 +1037,38 @@ func (r *Router) clientInspect(srv *server.Server, conn *server.Conn, payload []
 	if !ok {
 		return nil, server.ErrNotFound(fmt.Sprintf("client %s not found", id))
 	}
-	return map[string]any{"client": rec}, nil
+	out := map[string]any{"client": rec}
+	if r.cfgMgr != nil {
+		if acts := r.cfgMgr.ClientActions(id); len(acts) > 0 {
+			if conn != nil && conn.APIRevision() > 0 && conn.APIRevision() < 69 {
+				for i := range acts {
+					acts[i].Keys = nil
+				}
+			}
+			out["actions"] = acts
+		}
+	}
+	return out, nil
+}
+
+func stripPairingGuests(v any) any {
+	if v == nil {
+		return nil
+	}
+	switch p := v.(type) {
+	case pairing.Status:
+		p.Guests = nil
+		return p
+	case *pairing.Status:
+		if p == nil {
+			return nil
+		}
+		cp := *p
+		cp.Guests = nil
+		return &cp
+	default:
+		return v
+	}
 }
 
 func (r *Router) clientSetLabel(srv *server.Server, conn *server.Conn, payload []byte) (any, error) {

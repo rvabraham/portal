@@ -184,7 +184,7 @@
             "properties": {
               "state": {
                 "type": "string",
-                "description": "'off' (no device is paired and no pairing window is open), 'starting' (coming online), or 'on' (paired devices can connect). Treat a value you don't know as 'starting'."
+                "description": "'off' (no device is paired, no guest is admitted, and no pairing window is open), 'starting' (coming online), or 'on' (paired devices can connect). Treat a value you don't know as 'starting'."
               },
               "error": {
                 "type": "string",
@@ -199,7 +199,7 @@
                 "properties": {
                   "device_id": {
                     "type": "string",
-                    "description": "Identifies the device that asked, such as nodekey:2de6…. Pass it to server.pairing.confirm or server.pairing.reject."
+                    "description": "Identifies the device that asked, such as nodekey:2de6\u2026. Pass it to server.pairing.confirm or server.pairing.reject."
                   },
                   "name": {
                     "type": "string",
@@ -232,7 +232,7 @@
                   "properties": {
                     "id": {
                       "type": "string",
-                      "description": "Identifies the device, such as nodekey:7a10…. Pass it to server.pairing.remove."
+                      "description": "Identifies the device, such as nodekey:7a10\u2026. Pass it to server.pairing.remove."
                     },
                     "name": {
                       "type": "string",
@@ -253,6 +253,40 @@
                   "additionalProperties": false
                 },
                 "description": "The paired devices, oldest first. Left out when there are none."
+              },
+              "guests": {
+                "type": [
+                  "null",
+                  "array"
+                ],
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "description": "Identifies the device, such as nodekey:7a10\u2026."
+                    },
+                    "client_id": {
+                      "type": "string",
+                      "description": "The client the guest stands for. It is a client of the server that admitted the guest, not of this one."
+                    },
+                    "admitted_at": {
+                      "type": "string",
+                      "description": "When the guest was admitted, as an RFC 3339 timestamp."
+                    },
+                    "connected": {
+                      "type": "boolean",
+                      "description": "True while the guest has a connection to the server open. Left out when it has none."
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "client_id",
+                    "admitted_at"
+                  ],
+                  "additionalProperties": false
+                },
+                "description": "The devices that server.pairing.admit let in without pairing, oldest first. Left out when there are none."
               }
             },
             "description": "The status of pairing: whether paired devices can reach the server, a device that is asking to pair, and the paired devices. Present only when the server can pair and the caller connected through the server's Unix socket or named pipe, where pairing is managed.",
@@ -283,7 +317,7 @@
               },
               "hash": {
                 "type": "string",
-                "description": "Identifies the keymap the configuration produced in this load, as a SHA-256 in lowercase hexadecimal. A load that produces the same keymap has the same hash. Empty if there's no file."
+                "description": "Identifies the server's part of every client's keymap, as a SHA-256 in lowercase hexadecimal. It covers the configuration file, and the actions and default keys of the server's block types. It matches config.hash in client.keymap."
               }
             },
             "description": "The configuration file the server loaded most recently. Always present, even when there is no file.",

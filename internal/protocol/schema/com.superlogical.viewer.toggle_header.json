@@ -1,0 +1,19 @@
+{
+  "name": "toggle_header",
+  "description": "Use the first row of a table as the header, or as data. The call fails with the error code conflict if the view on the screen does not have this setting, or while a view is loading.",
+  "invoke": {
+    "method": "com.superlogical.viewer.toggle_header"
+  },
+  "args_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "validation_notes": [
+    "Call it as `com.superlogical.viewer.toggle_header` with `session_id`, `block_id`, and this method's own arguments under `args`."
+  ],
+  "creator": "com.superlogical.viewer"
+}

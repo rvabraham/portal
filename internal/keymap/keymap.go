@@ -14,11 +14,14 @@ const ForwardAction = "client.key.forward"
 
 // Binding is one key binding in a layer or resolved keymap.
 type Binding struct {
-	Keys   []string        `json:"keys"`
-	Action string          `json:"action"`
-	Args   json.RawMessage `json:"args,omitempty"`
-	Source string          `json:"source,omitempty"`
-	Mode   string          `json:"mode,omitempty"`
+	Keys      []string        `json:"keys"`
+	Action    string          `json:"action"`
+	Args      json.RawMessage `json:"args,omitempty"`
+	Source    string          `json:"source,omitempty"`
+	Mode      string          `json:"mode,omitempty"`
+	BlockType string          `json:"block_type,omitempty"`
+	// RawKey preserves case for single-key block_type bindings (e.g. "G" vs "g").
+	RawKey string `json:"-"`
 }
 
 // Removal removes bindings (or an entire mode when Keys is empty) from lower layers.
@@ -47,6 +50,13 @@ type Layer struct {
 	IsUserConfig bool `json:"-"`
 }
 
+// ActionKey describes a key bound to a block action (API rev 69).
+type ActionKey struct {
+	Key   string          `json:"key"`
+	Args  json.RawMessage `json:"args,omitempty"`
+	Title string          `json:"title,omitempty"`
+}
+
 // ActionSpec describes an action for validation and palette listing.
 type ActionSpec struct {
 	Name        string          `json:"name"`
@@ -58,6 +68,9 @@ type ActionSpec struct {
 	Args        json.RawMessage `json:"args,omitempty"`
 	Repeats     bool            `json:"repeats,omitempty"`
 	Source      string          `json:"source,omitempty"`
+	Keys        []ActionKey     `json:"keys,omitempty"`
+	// BlockType names the owning block creator when this is a rev 69 block action.
+	BlockType string `json:"-"`
 }
 
 // Diagnostic reports a keymap warning or error.
@@ -256,6 +269,7 @@ func Merge(layers []Layer, clientActions, serverActions []ActionSpec) (*Result, 
 				Args:   b.Args,
 				Source: src,
 				Mode:   b.Mode,
+				RawKey: b.RawKey,
 			}
 			if nb.Mode != "" {
 				ensureMode(nb.Mode)
@@ -330,14 +344,85 @@ func Merge(layers []Layer, clientActions, serverActions []ActionSpec) (*Result, 
 		}
 	}
 
-	// Build resolved bindings and mode metadata.
-	modeHasBinding := map[string]bool{}
-	for _, e := range entries {
-		res.Bindings = append(res.Bindings, e.binding)
-		if e.binding.Mode != "" {
-			modeHasBinding[e.binding.Mode] = true
+	// Build block-action index so single-key mode-less bindings to block actions
+	// get tagged with block_type and placed ahead of all other bindings.
+	blockActionByName := map[string]ActionSpec{}
+	for _, a := range serverActions {
+		if a.Kind == "block" && a.BlockType != "" {
+			blockActionByName[a.Name] = a
 		}
 	}
+
+	// Track per-action key additions and removals for ActionSpec.Keys (API rev 69).
+	removedActionKeys := map[string]map[string]bool{}
+	addedActionKeys := map[string][]ActionKey{}
+	for _, layer := range layers {
+		if layer.IsDefaults {
+			continue
+		}
+		for _, rem := range layer.Removals {
+			if rem.Mode != "" || len(rem.Keys) != 1 || rem.Action == "" {
+				continue
+			}
+			if _, isBlock := blockActionByName[rem.Action]; !isBlock {
+				continue
+			}
+			if removedActionKeys[rem.Action] == nil {
+				removedActionKeys[rem.Action] = map[string]bool{}
+			}
+			nk, _ := normalizeKeys(rem.Keys)
+			removedActionKeys[rem.Action][rem.Keys[0]] = true
+			if len(nk) == 1 {
+				removedActionKeys[rem.Action][nk[0]] = true
+				if btk, ok := BlockTypeKeyFromChord(nk[0]); ok {
+					removedActionKeys[rem.Action][btk] = true
+				}
+			}
+		}
+	}
+
+	// Build resolved bindings and mode metadata.
+	modeHasBinding := map[string]bool{}
+	var blockBindings []Binding
+	var otherBindings []Binding
+	for _, e := range entries {
+		b := e.binding
+		if !e.isDefaults && b.Mode == "" && len(b.Keys) == 1 {
+			if spec, ok := blockActionByName[b.Action]; ok {
+				keySrc := b.Keys[0]
+				if b.RawKey != "" {
+					// Preserve uppercase single-letter keys like "G" from init.lua before
+					// chord lowercasing erases the distinction from "g".
+					if len(b.RawKey) == 1 && b.RawKey[0] >= 'A' && b.RawKey[0] <= 'Z' {
+						keySrc = "shift+" + strings.ToLower(b.RawKey)
+					} else if strings.Contains(b.RawKey, "+") {
+						if chord, ok := TryNormalizeChord(b.RawKey); ok {
+							keySrc = chord
+						}
+					}
+				}
+				if btk, rep := BlockTypeKeyFromChord(keySrc); rep {
+					b.BlockType = spec.BlockType
+					b.Keys = []string{btk}
+					b.RawKey = ""
+					addedActionKeys[b.Action] = append(addedActionKeys[b.Action], ActionKey{
+						Key:  btk,
+						Args: b.Args,
+					})
+				}
+			}
+		}
+		if b.BlockType != "" {
+			blockBindings = append(blockBindings, b)
+		} else {
+			otherBindings = append(otherBindings, b)
+		}
+		if b.Mode != "" {
+			modeHasBinding[b.Mode] = true
+		}
+	}
+	res.Bindings = append(res.Bindings, blockBindings...)
+	res.Bindings = append(res.Bindings, otherBindings...)
 
 	if len(modes) > 0 {
 		var modeNames []string
@@ -426,6 +511,39 @@ func Merge(layers []Layer, clientActions, serverActions []ActionSpec) (*Result, 
 		}
 	}
 
+	// Compute effective ActionSpec.Keys for block actions (defaults - removals + bindings).
+	resolvedBlockActions := make([]ActionSpec, 0, len(blockActionByName))
+	if len(serverActions) > 0 {
+		for i := range serverActions {
+			a := serverActions[i]
+			if a.Kind != "block" || a.BlockType == "" {
+				continue
+			}
+			remSet := removedActionKeys[a.Name]
+			var keys []ActionKey
+			seenKey := map[string]bool{}
+			for _, dk := range a.Keys {
+				if remSet[dk.Key] {
+					continue
+				}
+				if nk, ok := TryNormalizeChord(dk.Key); ok && remSet[nk] {
+					continue
+				}
+				keys = append(keys, dk)
+				seenKey[dk.Key] = true
+			}
+			for _, ak := range addedActionKeys[a.Name] {
+				if !seenKey[ak.Key] {
+					keys = append(keys, ak)
+					seenKey[ak.Key] = true
+				}
+			}
+			a.Keys = keys
+			resolvedBlockActions = append(resolvedBlockActions, a)
+		}
+	}
+
+	res.Actions = resolvedBlockActions
 	res.Config.Hash = HashResult(res)
 	return res, nil
 }
@@ -503,18 +621,64 @@ func matchesJSONType(v any, typ string) bool {
 	}
 }
 
-// HashResult returns the deterministic SHA-256 hex digest of resolved bindings and modes.
+// HashResult returns the deterministic SHA-256 hex digest of resolved bindings,
+// modes, and block-type actions/default keys (API rev 69).
 func HashResult(res *Result) string {
+	type hashAction struct {
+		Name        string      `json:"name"`
+		Kind        string      `json:"kind,omitempty"`
+		Title       string      `json:"title,omitempty"`
+		Description string      `json:"description,omitempty"`
+		Category    string      `json:"category,omitempty"`
+		Keywords    string      `json:"keywords,omitempty"`
+		Repeats     bool        `json:"repeats,omitempty"`
+		BlockType   string      `json:"block_type,omitempty"`
+		Keys        []ActionKey `json:"keys,omitempty"`
+	}
+	var blockActs []hashAction
+	for _, a := range res.Actions {
+		if a.Kind == "block" {
+			blockActs = append(blockActs, hashAction{
+				Name:        a.Name,
+				Kind:        a.Kind,
+				Title:       a.Title,
+				Description: a.Description,
+				Category:    a.Category,
+				Keywords:    a.Keywords,
+				Repeats:     a.Repeats,
+				BlockType:   a.BlockType,
+				Keys:        a.Keys,
+			})
+		}
+	}
+	sort.Slice(blockActs, func(i, j int) bool { return blockActs[i].Name < blockActs[j].Name })
 	canon := struct {
 		Bindings []Binding      `json:"bindings"`
 		Modes    []ResolvedMode `json:"modes"`
+		Blocks   []hashAction   `json:"blocks,omitempty"`
 	}{
 		Bindings: res.Bindings,
 		Modes:    res.Modes,
+		Blocks:   blockActs,
 	}
 	b, _ := json.Marshal(canon)
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
+}
+
+// ComputeActionsHash computes the deterministic SHA-256 hex digest over
+// block-type actions and default keys combined with an optional config layer hash.
+func ComputeActionsHash(cfgLayer *Layer, blockActions []ActionSpec) string {
+	var layers []Layer
+	if cfgLayer != nil {
+		layers = append(layers, *cfgLayer)
+	}
+	res, err := Merge(layers, nil, blockActions)
+	if err != nil {
+		sum := sha256.Sum256([]byte("empty"))
+		return hex.EncodeToString(sum[:])
+	}
+	return res.Config.Hash
 }
 
 // FormatTable renders a human-readable `portal keymap` table.

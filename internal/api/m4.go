@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 
 	"github.com/rvabraham/portal/internal/clipboard"
@@ -64,6 +65,9 @@ func (r *Router) handleM4(ctx context.Context, srv *server.Server, conn *server.
 		if err != nil {
 			return nil, true, server.ErrConflict(err.Error())
 		}
+		if conn != nil && conn.APIRevision() > 0 && conn.APIRevision() < 66 {
+			res.Pairing.Guests = nil
+		}
 		return res, true, nil
 
 	case "server.pairing.confirm":
@@ -79,6 +83,9 @@ func (r *Router) handleM4(ctx context.Context, srv *server.Server, conn *server.
 		st, err := r.getPairing().Confirm(req.DeviceID)
 		if err != nil {
 			return nil, true, server.ErrNotFound(err.Error())
+		}
+		if conn != nil && conn.APIRevision() > 0 && conn.APIRevision() < 66 {
+			st.Guests = nil
 		}
 		return pairing.StatusResponse{Pairing: st}, true, nil
 
@@ -96,10 +103,16 @@ func (r *Router) handleM4(ctx context.Context, srv *server.Server, conn *server.
 		if err != nil {
 			return nil, true, server.ErrNotFound(err.Error())
 		}
+		if conn != nil && conn.APIRevision() > 0 && conn.APIRevision() < 66 {
+			st.Guests = nil
+		}
 		return pairing.StatusResponse{Pairing: st}, true, nil
 
 	case "server.pairing.close":
 		st := r.getPairing().CloseWindow()
+		if conn != nil && conn.APIRevision() > 0 && conn.APIRevision() < 66 {
+			st.Guests = nil
+		}
 		return pairing.StatusResponse{Pairing: st}, true, nil
 
 	case "server.pairing.remove":
@@ -113,7 +126,61 @@ func (r *Router) handleM4(ctx context.Context, srv *server.Server, conn *server.
 			return nil, true, server.ErrBadRequest("input: validating: device_id is required")
 		}
 		st := r.getPairing().Remove(req.DeviceID)
+		if conn != nil && conn.APIRevision() > 0 && conn.APIRevision() < 66 {
+			st.Guests = nil
+		}
 		return pairing.StatusResponse{Pairing: st}, true, nil
+
+	case "server.pairing.admit":
+		var req struct {
+			DeviceID  string `json:"device_id"`
+			SessionID string `json:"session_id"`
+			BlockID   string `json:"block_id"`
+		}
+		if err := json.Unmarshal(payload, &req); err != nil {
+			return nil, true, server.ErrBadRequest("input: decoding: " + err.Error())
+		}
+		if req.DeviceID == "" {
+			return nil, true, server.ErrBadRequest("input: validating: device_id is required")
+		}
+		if err := pairing.ValidateNodeKey(req.DeviceID); err != nil {
+			return nil, true, server.ErrBadRequest("input: validating: " + err.Error())
+		}
+		hasSession := req.SessionID != ""
+		hasBlock := req.BlockID != ""
+		if hasSession != hasBlock {
+			return nil, true, server.ErrBadRequest("input: validating: session_id and block_id must be set together")
+		}
+		if hasSession && hasBlock {
+			sess, ok := srv.SessionByID(req.SessionID)
+			if !ok {
+				return nil, true, server.ErrSessionNotFound(req.SessionID)
+			}
+			if !srv.IsAttached(conn, sess.ID) {
+				return nil, true, server.ErrConflict("server.pairing.admit requires session.attach")
+			}
+			if _, ok := srv.BlockByID(sess, req.BlockID); !ok {
+				return nil, true, server.ErrBlockNotFound(req.BlockID)
+			}
+			// Local block: nothing to admit on a peer server.
+			return nil, true, server.ErrNotSupported("block runs on this server; open its data stream on the existing connection")
+		}
+		forwardedFor := server.ForwardedForFromContext(ctx)
+		if forwardedFor == "" {
+			return nil, true, server.ErrBadRequest("input: validating: direct admit requires forwarded_for")
+		}
+		addr, err := r.getPairing().AdmitGuest(req.DeviceID, forwardedFor, nil)
+		if err != nil {
+			switch {
+			case errors.Is(err, pairing.ErrGuestAlreadyPaired),
+				errors.Is(err, pairing.ErrGuestOwnedByOther),
+				errors.Is(err, pairing.ErrGuestShuttingDown):
+				return nil, true, server.ErrConflict(err.Error())
+			default:
+				return nil, true, server.ErrBadRequest(err.Error())
+			}
+		}
+		return map[string]any{"address": addr}, true, nil
 
 	// ---- server.tailscale.* ----
 	case "server.tailscale.enable":

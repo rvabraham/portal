@@ -106,6 +106,18 @@ func newM3KeymapCmd(gf *GlobalFlags) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "keymap",
 		Short: "Show resolved keybindings and diagnostics",
+		Long: `Show resolved keybindings and diagnostics from the server.
+
+Bindings are listed with the top of each key's stack first, which is the order a client tries them
+in. A binding in a mode is listed as the config file writes it, such as resize/left, and applies
+only while a client has that mode active. When there are modes, a table of them follows the
+bindings.
+
+A binding with a block type applies only while a block of that type has focus. It wins over any
+other binding of the same key, so these bindings are listed first. Their keys are the characters
+that you type, so G and g are different keys. The default keys of a block are not listed.
+
+The exit status is 1 if any problem is an error.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, cancel := context.WithTimeout(cmd.Context(), gf.Timeout)
 			defer cancel()

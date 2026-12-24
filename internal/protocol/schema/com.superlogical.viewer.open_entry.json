@@ -1,0 +1,19 @@
+{
+  "name": "open_entry",
+  "description": "Go into the archive or folder on the screen, and show one of the files in it. That is the file that was shown last, or the first one. The call returns before the file has loaded. It fails with the error code conflict if there is nothing to go into, and with the error code refused if the archive or folder is itself inside another one.",
+  "invoke": {
+    "method": "com.superlogical.viewer.open_entry"
+  },
+  "args_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "validation_notes": [
+    "Call it as `com.superlogical.viewer.open_entry` with `session_id`, `block_id`, and this method's own arguments under `args`."
+  ],
+  "creator": "com.superlogical.viewer"
+}

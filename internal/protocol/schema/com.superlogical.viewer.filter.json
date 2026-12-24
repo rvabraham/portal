@@ -1,0 +1,28 @@
+{
+  "name": "filter",
+  "description": "Show only the names in the list that contain the given text. If the list was hidden, this also shows it. The file on the screen does not change, even if its name does not match. The filter stays until clear_filter is called or the viewer gets another list. The call fails with the error code conflict if there is no list.",
+  "invoke": {
+    "method": "com.superlogical.viewer.filter"
+  },
+  "args_schema": {
+    "type": "object",
+    "properties": {
+      "text": {
+        "type": "string",
+        "description": "The text that a name must contain to stay in the list. Case does not matter. To show every name again, call clear_filter."
+      }
+    },
+    "required": [
+      "text"
+    ],
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "validation_notes": [
+    "Call it as `com.superlogical.viewer.filter` with `session_id`, `block_id`, and this method's own arguments under `args`."
+  ],
+  "creator": "com.superlogical.viewer"
+}

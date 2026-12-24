@@ -215,6 +215,33 @@
             "source": {
               "type": "string",
               "description": "Where the action is defined, as file:line, such as init.lua:12. Left out when there's no location, as for every action a client declares."
+            },
+            "keys": {
+              "type": [
+                "null",
+                "array"
+              ],
+              "items": {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "string",
+                    "description": "The key to press, such as r, G, ? or ctrl+f. The case of a letter matters. The format is the same as for a binding with a block_type."
+                  },
+                  "args": {
+                    "description": "The arguments that this key performs the action with, as a JSON object. Left out if it passes none."
+                  },
+                  "title": {
+                    "type": "string",
+                    "description": "What this key does, such as Show as Hex. If it is left out, the title of the action says it."
+                  }
+                },
+                "required": [
+                  "key"
+                ],
+                "additionalProperties": false
+              },
+              "description": "The keys that perform the action in a block. These are the default keys of the block, with the changes that the user's configuration makes. If there is room to show only one, use the first. Only the actions of block types have it, and only in the reply to client.keymap. It has no key sequences and no keys in modes, which are only in bindings. Left out if there are none, and by older servers."
             }
           },
           "required": [

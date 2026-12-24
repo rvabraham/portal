@@ -10,15 +10,15 @@ func TestCatalogCounts117Methods(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CoreMethodNames: %v", err)
 	}
-	if len(core) != 84 {
-		t.Fatalf("expected 84 core methods, got %d", len(core))
+	if len(core) != 86 {
+		t.Fatalf("expected 86 core methods, got %d", len(core))
 	}
 	all, err := AllMethodNames()
 	if err != nil {
 		t.Fatalf("AllMethodNames: %v", err)
 	}
-	if len(all) != 138 {
-		t.Fatalf("expected 138 total methods (84 core + 54 block), got %d", len(all))
+	if len(all) != 170 {
+		t.Fatalf("expected 170 total methods (86 core + 84 block), got %d", len(all))
 	}
 	crs, err := Creators()
 	if err != nil {

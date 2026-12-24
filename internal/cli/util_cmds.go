@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 
 	"github.com/spf13/cobra"
 
@@ -246,24 +245,44 @@ func newVersionCmd(gf *GlobalFlags) *cobra.Command {
 }
 
 func newCompletionCmd(root *cobra.Command) *cobra.Command {
-	return &cobra.Command{
-		Use:       "completion [bash|zsh|fish|powershell]",
+	cmd := &cobra.Command{
+		Use:       "completion [bash|fish|nu|powershell|zsh]",
 		Short:     "Generate shell completion",
-		ValidArgs: []string{"bash", "zsh", "fish", "powershell"},
-		Args:      cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			switch args[0] {
-			case "bash":
-				return root.GenBashCompletion(os.Stdout)
-			case "zsh":
-				return root.GenZshCompletion(os.Stdout)
-			case "fish":
-				return root.GenFishCompletion(os.Stdout, true)
-			case "powershell":
-				return root.GenPowerShellCompletionWithDesc(os.Stdout)
-			default:
-				return fmt.Errorf("unsupported shell %q", args[0])
-			}
-		},
+		ValidArgs: []string{"bash", "fish", "nu", "powershell", "zsh"},
 	}
+	cmd.AddCommand(
+		&cobra.Command{
+			Use:   "bash",
+			Short: "Generate the autocompletion script for bash",
+			Args:  cobra.NoArgs,
+			RunE: func(c *cobra.Command, _ []string) error {
+				return root.GenBashCompletion(c.OutOrStdout())
+			},
+		},
+		&cobra.Command{
+			Use:   "fish",
+			Short: "Generate the autocompletion script for fish",
+			Args:  cobra.NoArgs,
+			RunE: func(c *cobra.Command, _ []string) error {
+				return root.GenFishCompletion(c.OutOrStdout(), true)
+			},
+		},
+		&cobra.Command{
+			Use:   "powershell",
+			Short: "Generate the autocompletion script for powershell",
+			Args:  cobra.NoArgs,
+			RunE: func(c *cobra.Command, _ []string) error {
+				return root.GenPowerShellCompletionWithDesc(c.OutOrStdout())
+			},
+		},
+		&cobra.Command{
+			Use:   "zsh",
+			Short: "Generate the autocompletion script for zsh",
+			Args:  cobra.NoArgs,
+			RunE: func(c *cobra.Command, _ []string) error {
+				return root.GenZshCompletion(c.OutOrStdout())
+			},
+		},
+	)
+	return cmd
 }

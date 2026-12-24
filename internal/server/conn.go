@@ -70,6 +70,27 @@ func jsonUnmarshal(data []byte, v any) error {
 // ClientID returns the connection's client id (after handshake).
 func (c *Conn) ClientID() string { return c.clientID }
 
+type ctxKeyForwardedFor struct{}
+
+// WithForwardedFor attaches a forwarded_for client ID to ctx.
+func WithForwardedFor(ctx context.Context, clientID string) context.Context {
+	if clientID == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, ctxKeyForwardedFor{}, clientID)
+}
+
+// ForwardedForFromContext extracts the forwarded_for client ID from ctx.
+func ForwardedForFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	if v, ok := ctx.Value(ctxKeyForwardedFor{}).(string); ok {
+		return v
+	}
+	return ""
+}
+
 // CurrentSeq returns the last event seq enqueued on this connection.
 func (c *Conn) CurrentSeq() uint64 { return c.seq.Load() }
 
@@ -179,10 +200,11 @@ func (c *Conn) Serve(ctx context.Context) error {
 			return fmt.Errorf("non-utf8 text on control channel")
 		}
 		var env struct {
-			Type    string          `json:"type"`
-			ID      any             `json:"id"`
-			Method  string          `json:"method"`
-			Payload json.RawMessage `json:"payload"`
+			Type         string          `json:"type"`
+			ID           any             `json:"id"`
+			Method       string          `json:"method"`
+			Payload      json.RawMessage `json:"payload"`
+			ForwardedFor string          `json:"forwarded_for"`
 		}
 		if err := jsonUnmarshal(data, &env); err != nil {
 			c.CloseNow(websocket.StatusProtocolError, protocol.ReasonProtocolError)
@@ -197,7 +219,7 @@ func (c *Conn) Serve(ctx context.Context) error {
 				c.CloseNow(websocket.StatusProtocolError, protocol.ReasonProtocolError)
 				return fmt.Errorf("request id is not a string")
 			}
-			c.handleRequest(ctx, idStr, env.Method, env.Payload)
+			c.handleRequest(WithForwardedFor(ctx, env.ForwardedFor), idStr, env.Method, env.Payload)
 		case protocol.TypeAck:
 			var ack protocol.Ack
 			if err := jsonUnmarshal(data, &ack); err == nil && ack.Seq > c.lastAck {
@@ -408,7 +430,7 @@ func isOrderedMethod(method string) bool {
 	}
 	switch method {
 	case "block.close", "block.event", "client.action", "client.key",
-		"client.undo_close", "focus_history.reverse":
+		"client.undo_close", "focus_history.reverse", "server.focus_history.reverse":
 		return true
 	}
 	if len(method) >= 8 && method[:8] == "session." {

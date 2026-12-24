@@ -6,12 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"sort"
 	"strings"
 	"sync/atomic"
 
 	"github.com/rvabraham/portal/internal/blockplugin"
 	"github.com/rvabraham/portal/internal/keymap"
 	"github.com/rvabraham/portal/internal/lua"
+	"github.com/rvabraham/portal/internal/protocol/schema"
 	"github.com/rvabraham/portal/internal/server"
 )
 
@@ -27,28 +29,181 @@ func (r *Router) SetPluginManager(mgr *blockplugin.Manager) {
 	r.plugMgr = mgr
 }
 
-// SyncCreatorActions feeds every registered block creator's methods into cfgMgr
-// so keymap validation recognizes built-in and plugin block methods.
+// SyncCreatorActions feeds every registered block creator's methods, action
+// metadata, and default keys into cfgMgr so keymap validation and hashing cover
+// built-in and plugin block types. Emits keymap_changed without bumping
+// generation when block types change the hash (API rev 69).
 func (r *Router) SyncCreatorActions(srv *server.Server) {
 	if r.cfgMgr == nil || srv == nil {
 		return
 	}
+	type schemaActionEntry struct {
+		Name        string `json:"name"`
+		Title       string `json:"title"`
+		Description string `json:"description"`
+		Category    string `json:"category"`
+		Keywords    string `json:"keywords"`
+		Repeats     bool   `json:"repeats"`
+	}
+	type schemaMethod struct {
+		Description string              `json:"description"`
+		InputSchema json.RawMessage     `json:"input_schema"`
+		Action      *schemaActionEntry  `json:"action"`
+		Actions     []schemaActionEntry `json:"actions"`
+	}
+	type schemaKey struct {
+		Key    string          `json:"key"`
+		Action string          `json:"action"`
+		Args   json.RawMessage `json:"args"`
+		Title  string          `json:"title"`
+	}
+	type schemaAPI struct {
+		Methods map[string]schemaMethod `json:"methods"`
+		Keys    []schemaKey             `json:"keys"`
+	}
+	schemaByCreator := map[string]schemaAPI{}
+	if crs, err := schema.Creators(); err == nil {
+		for _, c := range crs {
+			var api schemaAPI
+			if len(c.API) > 0 && json.Unmarshal(c.API, &api) == nil {
+				schemaByCreator[c.Name] = api
+			}
+		}
+	}
+
 	var specs []keymap.ActionSpec
 	for _, cname := range srv.Registry().Names() {
 		cr, ok := srv.Registry().Creator(cname)
 		if !ok {
 			continue
 		}
-		for _, md := range cr.API().Methods {
-			specs = append(specs, keymap.ActionSpec{
+		capi := cr.API()
+		sapi, hasSchema := schemaByCreator[cname]
+		keysByAction := map[string][]keymap.ActionKey{}
+		for _, k := range capi.Keys {
+			keysByAction[k.Action] = append(keysByAction[k.Action], keymap.ActionKey{
+				Key:   k.Key,
+				Args:  k.Args,
+				Title: k.Title,
+			})
+		}
+		if hasSchema && len(keysByAction) == 0 {
+			for _, k := range sapi.Keys {
+				keysByAction[k.Action] = append(keysByAction[k.Action], keymap.ActionKey{
+					Key:   k.Key,
+					Args:  k.Args,
+					Title: k.Title,
+				})
+			}
+		}
+		seen := map[string]bool{}
+		for _, md := range capi.Methods {
+			seen[md.Name] = true
+			spec := keymap.ActionSpec{
 				Name:        md.Invoke,
 				Kind:        "block",
 				Description: md.Description,
 				Args:        md.ArgsSchema,
-			})
+			}
+			if hasSchema {
+				if sm, ok := sapi.Methods[md.Name]; ok {
+					if sm.Description != "" {
+						spec.Description = sm.Description
+					}
+					if len(sm.InputSchema) > 0 {
+						spec.Args = sm.InputSchema
+					}
+					if len(sm.Actions) > 0 {
+						a := sm.Actions[0]
+						spec.Title = a.Title
+						if a.Description != "" {
+							spec.Description = a.Description
+						}
+						spec.Category = a.Category
+						spec.Keywords = a.Keywords
+						spec.Repeats = a.Repeats
+						spec.Args = nil
+						spec.BlockType = cname
+					} else if sm.Action != nil {
+						spec.BlockType = cname
+					}
+				} else if md.Action != nil {
+					spec.Title = md.Action.Title
+					if md.Action.Description != "" {
+						spec.Description = md.Action.Description
+					}
+					spec.Category = md.Action.Category
+					spec.Keywords = md.Action.Keywords
+					spec.Repeats = md.Action.Repeats
+					spec.BlockType = cname
+				}
+			} else if md.Action != nil {
+				spec.Title = md.Action.Title
+				if md.Action.Description != "" {
+					spec.Description = md.Action.Description
+				}
+				spec.Category = md.Action.Category
+				spec.Keywords = md.Action.Keywords
+				spec.Repeats = md.Action.Repeats
+				spec.BlockType = cname
+			}
+			if ks := keysByAction[md.Name]; len(ks) > 0 {
+				spec.Keys = ks
+				if spec.BlockType == "" {
+					spec.BlockType = cname
+				}
+			}
+			specs = append(specs, spec)
+		}
+		if hasSchema {
+			var extraNames []string
+			for mname := range sapi.Methods {
+				if !seen[mname] {
+					extraNames = append(extraNames, mname)
+				}
+			}
+			sort.Strings(extraNames)
+			for _, mname := range extraNames {
+				sm := sapi.Methods[mname]
+				spec := keymap.ActionSpec{
+					Name:        cname + "." + mname,
+					Kind:        "block",
+					Description: sm.Description,
+					Args:        sm.InputSchema,
+				}
+				if len(sm.Actions) > 0 {
+					a := sm.Actions[0]
+					spec.Title = a.Title
+					if a.Description != "" {
+						spec.Description = a.Description
+					}
+					spec.Category = a.Category
+					spec.Keywords = a.Keywords
+					spec.Repeats = a.Repeats
+					spec.Args = nil
+					spec.BlockType = cname
+				} else if sm.Action != nil {
+					spec.BlockType = cname
+				}
+				if ks := keysByAction[mname]; len(ks) > 0 {
+					spec.Keys = ks
+					if spec.BlockType == "" {
+						spec.BlockType = cname
+					}
+				}
+				specs = append(specs, spec)
+			}
 		}
 	}
-	r.cfgMgr.SetCreatorActions(specs)
+	changed, gen, hash := r.cfgMgr.SetCreatorActions(specs)
+	if changed {
+		srv.EmitControlEvent(map[string]any{
+			"type":        "keymap_changed",
+			"generation":  gen,
+			"hash":        hash,
+			"instance_id": srv.InstanceID(),
+		}, false)
+	}
 }
 
 func (r *Router) handleM3(ctx context.Context, srv *server.Server, conn *server.Conn, method string, payload []byte) (any, bool, error) {
@@ -130,10 +285,24 @@ func (r *Router) handleM3(ctx context.Context, srv *server.Server, conn *server.
 				return nil, true, server.ErrBadRequest("input: decoding: " + err.Error())
 			}
 		}
+		// A server ignores block_type supplied in client.keymap requests.
+		for i := range req.Defaults {
+			for j := range req.Defaults[i].Bindings {
+				req.Defaults[i].Bindings[j].BlockType = ""
+			}
+		}
+		for i := range req.Overrides {
+			for j := range req.Overrides[i].Bindings {
+				req.Overrides[i].Bindings[j].BlockType = ""
+			}
+		}
 		r.SyncCreatorActions(srv)
 		res, err := r.cfgMgr.Keymap(conn.ClientID(), req)
 		if err != nil {
 			return nil, true, server.ErrBadRequest(err.Error())
+		}
+		if conn != nil && conn.APIRevision() > 0 && conn.APIRevision() < 69 {
+			res = filterKeymapForRev68(res)
 		}
 		return res, true, nil
 
@@ -265,17 +434,29 @@ func (r *Router) handleM3(ctx context.Context, srv *server.Server, conn *server.
 			if ok && norm != keyStr {
 				cands = append(cands, norm)
 			}
-			handled, derr := r.cfgMgr.DispatchKey(lua.CallContext{
-				SessionID: in.SessionID,
-				BlockID:   in.BlockID,
-				ClientID:  conn.ClientID(),
-				Origin:    "key",
-			}, in.Prefix, cands)
-			if derr != nil {
-				return nil, true, derr
+			// Bypass Lua key functions on an exact block_type binding match so the
+			// block handles the key directly (API rev 69).
+			bypassLua := false
+			if in.SessionID != "" && in.BlockID != "" {
+				if sess, ok := srv.SessionByID(in.SessionID); ok {
+					if blk, ok := srv.BlockByID(sess, in.BlockID); ok {
+						bypassLua = r.cfgMgr.IsBlockTypeActionKey(conn.ClientID(), blk.CreatorName, cands)
+					}
+				}
 			}
-			if handled {
-				return map[string]any{"handled": true}, true, nil
+			if !bypassLua {
+				handled, derr := r.cfgMgr.DispatchKey(lua.CallContext{
+					SessionID: in.SessionID,
+					BlockID:   in.BlockID,
+					ClientID:  conn.ClientID(),
+					Origin:    "key",
+				}, in.Prefix, cands)
+				if derr != nil {
+					return nil, true, derr
+				}
+				if handled {
+					return map[string]any{"handled": true}, true, nil
+				}
 			}
 		}
 		if isObject && in.SessionID != "" && in.BlockID != "" {
@@ -420,4 +601,37 @@ func (h *ServerLuaHost) ResolveBlock(ctx context.Context, sessionID, target stri
 		}
 	}
 	return "", "", "", fmt.Errorf("block %q not found", target)
+}
+
+// filterKeymapForRev68 hides API rev 69 fields (actions[].keys, bindings[].block_type)
+// and rewrites block_type keys into the legacy chord format, omitting any key that
+// cannot be represented in it.
+func filterKeymapForRev68(in *keymap.Result) *keymap.Result {
+	out := *in
+	if len(in.Actions) > 0 {
+		acts := make([]keymap.ActionSpec, len(in.Actions))
+		for i, a := range in.Actions {
+			a.Keys = nil
+			acts[i] = a
+		}
+		out.Actions = acts
+	}
+	if len(in.Bindings) > 0 {
+		binds := make([]keymap.Binding, 0, len(in.Bindings))
+		for _, b := range in.Bindings {
+			if b.BlockType != "" {
+				b.BlockType = ""
+				if len(b.Keys) == 1 {
+					lk, ok := keymap.LegacyKeyFromBlockType(b.Keys[0])
+					if !ok {
+						continue
+					}
+					b.Keys = []string{lk}
+				}
+			}
+			binds = append(binds, b)
+		}
+		out.Bindings = binds
+	}
+	return &out
 }

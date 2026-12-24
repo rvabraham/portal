@@ -101,10 +101,12 @@ func (c *Creator) API() server.CreatorAPI {
 	var parsed struct {
 		Events  map[string]json.RawMessage `json:"events"`
 		Methods map[string]struct {
-			Description  string          `json:"description"`
-			InputSchema  json.RawMessage `json:"input_schema"`
-			OutputSchema json.RawMessage `json:"output_schema"`
+			Description  string                    `json:"description"`
+			InputSchema  json.RawMessage           `json:"input_schema"`
+			OutputSchema json.RawMessage           `json:"output_schema"`
+			Action       *server.CreatorActionMeta `json:"action"`
 		} `json:"methods"`
+		Keys []server.CreatorKey `json:"keys"`
 	}
 	if err := json.Unmarshal(cr.API, &parsed); err != nil {
 		return api
@@ -115,9 +117,10 @@ func (c *Creator) API() server.CreatorAPI {
 	for name, m := range parsed.Methods {
 		api.Methods = append(api.Methods, server.CreatorMethod{
 			Name: name, Description: m.Description, Invoke: brand.CreatorViewer + "." + name,
-			ArgsSchema: m.InputSchema, OutSchema: m.OutputSchema,
+			ArgsSchema: m.InputSchema, OutSchema: m.OutputSchema, Action: m.Action,
 		})
 	}
+	api.Keys = parsed.Keys
 	return api
 }
 
@@ -133,16 +136,17 @@ func (c *Creator) Create(flavor string, options json.RawMessage) (server.BlockIm
 		_ = json.Unmarshal(options, &opts)
 	}
 	return &block{
-		initPath:      expandHome(opts.Path),
-		halfBlockMode: opts.HalfBlock,
-		cols:          defaultCols,
-		rows:          defaultRows,
-		mode:          modeAuto,
-		dropTTL:       defaultDropTTL,
-		dropMaxBytes:  maxDropStreamBytes,
-		drops:         map[string]*dropStreamProvider{},
-		conns:         map[*consumer]bool{},
-		closeCh:       make(chan struct{}),
+		initPath:        expandHome(opts.Path),
+		halfBlockMode:   opts.HalfBlock,
+		cols:            defaultCols,
+		rows:            defaultRows,
+		mode:            modeAuto,
+		showTableHeader: true,
+		dropTTL:         defaultDropTTL,
+		dropMaxBytes:    maxDropStreamBytes,
+		drops:           map[string]*dropStreamProvider{},
+		conns:           map[*consumer]bool{},
+		closeCh:         make(chan struct{}),
 	}, nil
 }
 
@@ -222,10 +226,14 @@ type block struct {
 	tabMode       tabViewMode
 	showInfo      bool
 	forceHex      bool
-	showList      bool
-	listScroll    int
-	scroll        int
-	filterMode    bool
+	showList        bool
+	listScroll      int
+	scroll          int
+	scrollX         int
+	wrap            bool
+	showLineNumbers bool
+	showTableHeader bool
+	filterMode      bool
 	filterInput   string
 	filterQuery   string
 	collapsed     bool // JSON top-level collapse toggle
@@ -597,6 +605,9 @@ func (b *block) Method(ctx context.Context, name string, args json.RawMessage) (
 		return map[string]any{}, nil
 
 	default:
+		if res, ok, err := b.handleActionMethod(name, args); ok {
+			return res, err
+		}
 		return nil, server.ErrNotFound("unknown method: " + name)
 	}
 }
@@ -1163,6 +1174,25 @@ func (b *block) renderLocked() string {
 			end = total
 		}
 		visible = rawLines[b.scroll:end]
+		if (b.showLineNumbers || b.scrollX > 0) && !b.showInfo {
+			adj := make([]string, len(visible))
+			for i, ln := range visible {
+				s := ln
+				if b.scrollX > 0 {
+					rs := []rune(s)
+					if b.scrollX < len(rs) {
+						s = string(rs[b.scrollX:])
+					} else {
+						s = ""
+					}
+				}
+				if b.showLineNumbers {
+					s = fmt.Sprintf("%4d │ %s", b.scroll+i+1, s)
+				}
+				adj[i] = s
+			}
+			visible = adj
+		}
 
 		modeLabel := b.activeMode.String()
 		if b.showInfo {

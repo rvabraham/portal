@@ -28,6 +28,7 @@ type Status struct {
 	OpenUntil string          `json:"open_until,omitempty"`
 	Request   *PairingRequest `json:"request,omitempty"`
 	Devices   []PairedDevice  `json:"devices,omitempty"`
+	Guests    []Guest         `json:"guests,omitempty"`
 }
 
 // PairingRequest represents a pending device waiting for confirm/reject.
@@ -122,6 +123,8 @@ type Manager struct {
 	pending    *pendingPair
 	devices    map[string]*pairedRecord
 	devOrder   []string
+	guests     map[string]*guestRecord
+	guestOrder []string
 	active     map[string]*relayStreamConn
 	hostWS      *websocket.Conn
 	hostToken   string
@@ -145,6 +148,7 @@ func NewManager(id *Identity, relayURL string, onAccepted func(conn net.Conn, de
 		onAccepted: onAccepted,
 		state:      "off",
 		devices:    map[string]*pairedRecord{},
+		guests:     map[string]*guestRecord{},
 		active:     map[string]*relayStreamConn{},
 	}
 }
@@ -192,6 +196,15 @@ func (m *Manager) statusLocked() Status {
 				d.Connected = true
 			}
 			st.Devices = append(st.Devices, d)
+		}
+	}
+	for _, id := range m.guestOrder {
+		if rec, ok := m.guests[id]; ok {
+			g := rec.info
+			if rec.connected > 0 {
+				g.Connected = true
+			}
+			st.Guests = append(st.Guests, g)
 		}
 	}
 	return st
@@ -260,7 +273,7 @@ func (m *Manager) CloseWindow() Status {
 		}
 		m.pending = nil
 	}
-	if len(m.devices) == 0 {
+	if len(m.devices) == 0 && len(m.guests) == 0 {
 		m.state = "off"
 	}
 	st := m.statusLocked()
@@ -349,7 +362,7 @@ func (m *Manager) Remove(deviceID string) Status {
 			delete(m.active, sid)
 		}
 	}
-	if len(m.devices) == 0 && m.openToken == "" {
+	if len(m.devices) == 0 && len(m.guests) == 0 && m.openToken == "" {
 		m.state = "off"
 	}
 	st := m.statusLocked()
@@ -374,6 +387,17 @@ func (m *Manager) Shutdown() {
 	m.hostWS = nil
 	streams := m.active
 	m.active = map[string]*relayStreamConn{}
+	var guestDrops []func()
+	for id, rec := range m.guests {
+		if rec.timer != nil {
+			rec.timer.Stop()
+		}
+		if rec.onDrop != nil {
+			guestDrops = append(guestDrops, rec.onDrop)
+		}
+		delete(m.guests, id)
+	}
+	m.guestOrder = nil
 	m.mu.Unlock()
 	if cancel != nil {
 		cancel()
@@ -383,6 +407,9 @@ func (m *Manager) Shutdown() {
 	}
 	for _, sc := range streams {
 		_ = sc.Close()
+	}
+	for _, fn := range guestDrops {
+		fn()
 	}
 }
 

@@ -76,6 +76,8 @@ func TestPairingRelayE2EConfirmConnectAndRevoke(t *testing.T) {
 
 	select {
 	case <-codeReady:
+	case perr := <-pairDone:
+		t.Fatalf("ClientPair failed before SAS code: %v", perr)
 	case <-ctx.Done():
 		t.Fatal("timed out waiting for SAS code on client")
 	}

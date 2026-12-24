@@ -64,21 +64,111 @@ func (m *ConfigManager) SetReloadCallback(fn func(gen int, hash string, plugins 
 	m.onReload = fn
 }
 
-// SetCreatorActions records block-creator methods/actions for keymap validation and listing.
-func (m *ConfigManager) SetCreatorActions(actions []keymap.ActionSpec) {
+// SetCreatorActions records block-creator methods/actions for keymap validation
+// and listing. It recomputes the combined config hash without bumping generation
+// and reports whether the hash changed (API rev 69).
+func (m *ConfigManager) SetCreatorActions(actions []keymap.ActionSpec) (changed bool, gen int, hash string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.creatorActions = append([]keymap.ActionSpec(nil), actions...)
+	var cfgLayer *keymap.Layer
+	if m.active != nil {
+		l := m.active.KeymapLayer("config")
+		cfgLayer = &l
+	}
+	newHash := keymap.ComputeActionsHash(cfgLayer, m.creatorActions)
+	if newHash != m.hash {
+		m.hash = newHash
+		changed = true
+	}
+	gen = m.generation
+	if gen == 0 {
+		gen = 1
+	}
+	return changed, gen, m.hash
 }
 
-// Status returns generation and hash for server.status.
+// ClientActions returns the actions last declared by clientID via client.keymap.
+func (m *ConfigManager) ClientActions(clientID string) []keymap.ActionSpec {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	acts := m.clientActions[clientID]
+	if len(acts) == 0 {
+		return nil
+	}
+	out := make([]keymap.ActionSpec, len(acts))
+	copy(out, acts)
+	return out
+}
+
+// IsBlockTypeActionKey reports whether any candidate chord matches a non-default
+// single-key mode-less binding targeting an action owned by blockType.
+func (m *ConfigManager) IsBlockTypeActionKey(clientID, blockType string, candidates []string) bool {
+	if blockType == "" || len(candidates) == 0 {
+		return false
+	}
+	m.mu.RLock()
+	cliRT := m.clientScripts[clientID]
+	cfgRT := m.active
+	creatorActs := append([]keymap.ActionSpec(nil), m.creatorActions...)
+	m.mu.RUnlock()
+
+	owned := map[string]bool{}
+	for _, a := range creatorActs {
+		if a.Kind == "block" && a.BlockType == blockType {
+			owned[a.Name] = true
+		}
+	}
+	if len(owned) == 0 {
+		return false
+	}
+	candSet := map[string]bool{}
+	for _, c := range candidates {
+		candSet[c] = true
+		if btk, ok := keymap.BlockTypeKeyFromChord(c); ok {
+			candSet[btk] = true
+		}
+	}
+	checkRT := func(rt *Runtime) bool {
+		if rt == nil {
+			return false
+		}
+		layer := rt.KeymapLayer("config")
+		for _, b := range layer.Bindings {
+			if b.Mode != "" || len(b.Keys) != 1 || !owned[b.Action] {
+				continue
+			}
+			if candSet[b.Keys[0]] {
+				return true
+			}
+			if btk, ok := keymap.BlockTypeKeyFromChord(b.Keys[0]); ok && candSet[btk] {
+				return true
+			}
+		}
+		return false
+	}
+	return checkRT(cliRT) || checkRT(cfgRT)
+}
+
+// Status returns generation and hash for server.status. Per API rev 69, hash
+// covers block types and is non-empty even when init.lua does not exist.
 func (m *ConfigManager) Status() (generation int, hash string) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	if m.generation == 0 {
-		return 1, ""
+	gen := m.generation
+	if gen == 0 {
+		gen = 1
 	}
-	return m.generation, m.hash
+	h := m.hash
+	if h == "" {
+		var cfgLayer *keymap.Layer
+		if m.active != nil {
+			l := m.active.KeymapLayer("config")
+			cfgLayer = &l
+		}
+		h = keymap.ComputeActionsHash(cfgLayer, m.creatorActions)
+	}
+	return gen, h
 }
 
 // Reload loads (or reloads) init.lua. On fatal Lua error, the previous working
@@ -97,18 +187,19 @@ func (m *ConfigManager) Reload() (gen int, hash string, diags []keymap.Diagnosti
 		if os.IsNotExist(statErr) {
 			m.mu.Lock()
 			m.exists = false
-			m.hash = ""
 			m.diagnostics = nil
 			if m.active != nil {
 				m.active.Close()
 				m.active = nil
 				m.lastGood = nil
 			}
+			newHash := keymap.ComputeActionsHash(nil, m.creatorActions)
+			m.hash = newHash
 			m.mu.Unlock()
 			if cb != nil {
-				cb(gen, "", nil, nil)
+				cb(gen, newHash, nil, nil)
 			}
-			return gen, "", nil, nil
+			return gen, newHash, nil, nil
 		}
 		d := keymap.Diagnostic{Severity: "error", Source: filepath.Base(path), Message: statErr.Error()}
 		m.mu.Lock()
@@ -138,7 +229,11 @@ func (m *ConfigManager) Reload() (gen int, hash string, diags []keymap.Diagnosti
 	}
 
 	layer := rt.KeymapLayer("config")
-	merged, mErr := keymap.Merge([]keymap.Layer{layer}, nil, rt.ActionSpecs())
+	m.mu.RLock()
+	creatorActs := append([]keymap.ActionSpec(nil), m.creatorActions...)
+	m.mu.RUnlock()
+	serverActs := append(rt.ActionSpecs(), creatorActs...)
+	merged, mErr := keymap.Merge([]keymap.Layer{layer}, nil, serverActs)
 	newHash := ""
 	if mErr == nil {
 		newHash = merged.Config.Hash
@@ -339,6 +434,18 @@ func (m *ConfigManager) Keymap(clientID string, req KeymapRequest) (*keymap.Resu
 	if err != nil {
 		return nil, err
 	}
+	// Apply resolved ActionSpec.Keys (defaults - removals + bindings) back onto serverActs.
+	if len(res.Actions) > 0 {
+		resolvedKeys := make(map[string][]keymap.ActionKey, len(res.Actions))
+		for _, a := range res.Actions {
+			resolvedKeys[a.Name] = a.Keys
+		}
+		for i := range serverActs {
+			if ks, ok := resolvedKeys[serverActs[i].Name]; ok {
+				serverActs[i].Keys = ks
+			}
+		}
+	}
 	res.Diagnostics = append(cfgDiags, res.Diagnostics...)
 	if cliRT != nil {
 		res.Diagnostics = append(res.Diagnostics, cliRT.Diagnostics...)
@@ -352,10 +459,12 @@ func (m *ConfigManager) Keymap(clientID string, req KeymapRequest) (*keymap.Resu
 		res.Actions = serverActs
 	}
 	if hash == "" {
-		hash = res.Config.Hash
-		if !exists {
-			hash = ""
+		var cfgLayer *keymap.Layer
+		if cfgRT != nil {
+			l := cfgRT.KeymapLayer("config")
+			cfgLayer = &l
 		}
+		hash = keymap.ComputeActionsHash(cfgLayer, creatorActs)
 	}
 	res.Config = keymap.ConfigInfo{
 		Path:       path,
